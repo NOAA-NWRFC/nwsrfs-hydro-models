@@ -77,3 +77,10 @@ python = "3.13.*"
 
 [feature.py314.dependencies]
 python = "3.14.*"
+
+# conda-forge's win-64 fortran-compiler >= 2.0.0_1 pulls in flang 21, which
+# moves flang_rt.runtime.dynamic.lib into the Clang resource directory where
+# MSVC link.exe cannot find it during mixed C/Fortran f2py links. Pin win-64 to
+# flang < 21 until the Windows toolchain configuration is updated (#50).
+[target.win-64.dependencies]
+flang = "<21"

@@ -64,7 +64,9 @@ jobs:
 
       - uses: r-lib/actions/setup-r-dependencies@v2
         with:
-          extra-packages: any::rcmdcheck
+          # Work around quarto-dev/quarto-r#217 on Windows, where quarto.exe
+          # drops R CMD build's temporary R_LIBS across the subprocess hop (#50).
+          extra-packages: "any::rcmdcheck${{ runner.os == 'Windows' && ', local::.' || '' }}"
           needs: check
           working-directory: nwsrfsr
 
