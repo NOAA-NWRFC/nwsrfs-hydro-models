@@ -95,4 +95,5 @@ For the sake of reproducibility, please also consider citing the specific versio
    :caption: Contents:
 
    modules
+   release_notes
    license

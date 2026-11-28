@@ -1,0 +1,125 @@
+Release notes
+=============
+
+1.1.0 (unreleased)
+------------------
+
+Simulation workflow
+~~~~~~~~~~~~~~~~~~~
+
+* Add supplied-ordinate unit hydrographs to ``NwsrfsRun``, alongside gamma
+  hydrographs. Select the method through ``type == 'uh'`` parameter rows:
+  ``unit_shape`` selects gamma, while consecutive ``uh_0``, ``uh_1``, ...
+  parameters select supplied ordinates. Ambiguous or incomplete definitions
+  raise an error.
+* Support one shared unit hydrograph across multiple SAC-Snow zones, as well
+  as one hydrograph per zone. Shared routing uses area-weighted runoff and
+  the combined zone area. Individual ``zone_area`` parameters are still
+  required for every SAC-Snow zone.
+* Calculate the fraction of precipitation falling as snow (PTPS) with
+  ``RSnwElev`` when it is not supplied in every forcing file. This requires
+  one ``area_elev*`` CSV and the zone parameters ``pxtemp``, ``talr``, and
+  snow-model ``elev``. Calculated PTPS is regenerated after parameter updates
+  and is not subjected to monthly PTPS forcing adjustments. Supplying both
+  complete PTPS inputs and an area-elevation CSV raises an ambiguity error.
+* Validate required parameters by model and zone, reporting missing or
+  duplicate entries and aligning arrays with the corresponding zones or
+  upstream reaches. Disabled forcing adjustments no longer require their
+  monthly limit parameters.
+* Make ``update_pars()`` preserve the existing model if validation or model
+  setup fails. Updates change existing parameter values while retaining
+  metadata; missing replacement values retain the previous value. Unknown,
+  duplicate, or missing parameter names are rejected.
+
+Updating simulation calls
+^^^^^^^^^^^^^^^^^^^^^^^^^
+
+Use ``NwsrfsRun.uh_pars`` instead of ``NwsrfsRun.gammauh_pars`` to access
+the selected hydrograph's parameters. ``uh``, ``return_uh()``, and
+``return_sf()`` now use the selected hydrograph method. With a shared
+hydrograph, hydrograph and routed-flow outputs have one column for the shared
+parameter set; SAC-Snow runoff and states retain their individual zone columns.
+
+See :class:`~nwsrfs_py.simulation.NwsrfsRun` for the input-file conventions.
+
+Model wrappers
+~~~~~~~~~~~~~~
+
+* Add ``OrdinatesUhPars`` and ``OrdinatesUh`` for routing runoff through
+  supplied unit hydrograph ordinates in cfs/in. Support multiple zones,
+  trailing NaN padding for shorter hydrographs, and timestep conversion
+  through ``return_uh()``. Validation checks nonnegative ordinates and a
+  hydrograph volume equivalent to one inch of runoff, within 0.1 inch.
+* Standardize timestep validation on whole-hour divisors of a day:
+  1, 2, 3, 4, 6, 8, 12, and 24 hours. ``FA`` supports only the subdaily
+  choices (1 through 12 hours); ``Consuse`` requires daily inputs.
+  Because local-flow ``NwsrfsRun`` configurations use ``FA``, they also
+  require a supported subdaily timestep, even with forcing adjustments off.
+* Reject fractional, boolean, or unsupported unit hydrograph timesteps
+  instead of silently truncating them. Pass integer values such as ``6``
+  rather than floats such as ``6.0``. Hydrograph output indexes express
+  elapsed hours as integers.
+* Fix invalid-timestamp checks in routing, forcing-adjustment, precipitation-
+  typing, and consumptive-use wrappers to raise ``ValueError`` rather than
+  failing on misspelled exception names.
+* Allow negative SAC-SMA ``SIDE`` values by excluding that parameter from
+  the general nonnegative-parameter check.
+* Add DataFrame accessors for inspecting input tables: ``FA.peadj_table``,
+  ``Consuse.peadj_table``, ``Chanloss.adj_table``, and
+  ``RSnwElev.area_elev_table``.
+
+AdjustQ
+~~~~~~~
+
+* Accept datetime-indexed DataFrames alongside existing observation CSVs and
+  autocalibration results directories. Any combination of daily observations,
+  instantaneous observations, and simulation can be supplied.
+* Support timesteps of 1, 2, 3, 4, 6, 8, 12, and 24 hours. Infer the timestep
+  from simulation when available, and preserve its grid alignment.
+* Build a regular output grid covering all supplied source periods, including
+  complete daily-observation dates. Retain missing output values as NaN and
+  warn when gaps remain. Simulation is used only within its supplied coverage.
+* Make gap interpolation and blending timestep-aware. Fall back to difference
+  interpolation when endpoint ratios are unsuitable, and preserve observed
+  endpoints during gap adjustment. Setting ``blend=0`` disables gap adjustment.
+* Correct subdaily flows to observed daily means using the selected timestep
+  and grid alignment. At 24 hours, assign available daily observations directly.
+  Setting ``max_iterations=0`` disables daily correction.
+
+Updating existing calls
+^^^^^^^^^^^^^^^^^^^^^^^
+
+The input arguments are now named ``daily_flow``, ``inst_flow``, and
+``nwsrfs_sim``. Update calls using the former ``daily_flow_path``,
+``inst_flow_path``, or ``ac_run_path`` keyword names. File-based inputs remain
+supported.
+
+Positional calls retain the same input order. If you used the interim
+``ac_run`` keyword during development, replace it with ``nwsrfs_sim`` as well.
+
+Supply ``dt_hours`` explicitly when simulation is omitted, for example:
+
+.. code-block:: python
+
+   from nwsrfs_py.adjustq import AdjustQ
+
+   model = AdjustQ(daily_flow=daily_df, inst_flow=inst_df, dt_hours=6)
+   flow = model.adjustq
+
+Inputs and parameters are validated before calculation. Supplied sources need
+at least two rows with valid, unique, increasing timestamps and nonnegative
+numeric flows. Missing observation values are allowed; simulation must be
+finite and regularly spaced. Fractional or boolean values are rejected for
+``blend`` and ``max_iterations`` instead of being silently converted to integers.
+
+``inst_mean_q_merge()`` is deprecated. Use :attr:`~nwsrfs_py.adjustq.AdjustQ.adjustq`
+for cached output or :meth:`~nwsrfs_py.adjustq.AdjustQ.adjustq_calc` to recalculate.
+
+Output coverage and adjusted values may differ from earlier versions,
+particularly near source boundaries and missing observations. Output can now
+extend beyond simulation coverage when observations cover a longer period;
+simulation endpoint values are not carried into those extra timestamps.
+Handle NaN values when downstream processing requires uninterrupted flow.
+See
+:class:`~nwsrfs_py.adjustq.AdjustQ` for input formats, parameter descriptions,
+and examples.
