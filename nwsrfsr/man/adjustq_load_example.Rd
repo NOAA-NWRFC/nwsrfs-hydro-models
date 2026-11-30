@@ -7,13 +7,32 @@
 adjustq_load_example(sim = TRUE, ...)
 }
 \arguments{
-\item{sim}{Logical; include simulation in AdjustQ. Default \code{TRUE}.}
+\item{sim}{Logical; include the bundled NRKW1 simulation (\code{TRUE}) or run an
+observation-only merge (\code{FALSE}). Default \code{TRUE}. When \code{FALSE}, pass
+\code{dt_hours} via \code{...} (the bundled NRKW1 observations are 6-hourly).}
 
-\item{...}{Additional arguments passed to \code{\link[=adjustq]{adjustq()}}.}
+\item{...}{Additional arguments passed to \code{\link[=adjustq]{adjustq()}} (such as \code{dt_hours},
+\code{blend}, \code{interp_type}, \code{error_tol}, or \code{max_iterations}).}
 }
 \value{
 A \code{data.frame} (see \code{\link[=adjustq]{adjustq()}}).
 }
 \description{
-Runs AdjustQ using bundled NRKW1 data.
+Runs \code{\link[=adjustq]{adjustq()}} using the bundled NRKW1 daily observations, instantaneous
+observations, and (optionally) model simulation.
+}
+\details{
+\strong{Breaking change in 1.1.0:} when \code{sim = FALSE}, you must supply \code{dt_hours}
+explicitly (for example, \code{adjustq_load_example(sim = FALSE, dt_hours = 6L)}),
+matching \code{\link[=adjustq]{adjustq()}} and the Python \code{AdjustQ.load_example()} interface.
+Previously \code{sim = FALSE} defaulted silently to a 6-hour timestep.
+}
+\examples{
+# With simulation (dt_hours inferred as 6L)
+aq_sim = adjustq_load_example(sim = TRUE)
+head(aq_sim)
+
+# Without simulation: supply dt_hours explicitly (breaking change in 1.1.0)
+aq_obs = adjustq_load_example(sim = FALSE, dt_hours = 6L)
+head(aq_obs)
 }

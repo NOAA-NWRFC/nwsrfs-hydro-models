@@ -66,61 +66,156 @@ test_that("SFLN2 simulation matches Python baseline within tolerance", {
 
 
 # %%
-# AdjustQ baselines (regenerated via dev/regenerate-adjustq-baselines.py)
+# AdjustQ live R vs Python parity (NRKW1 + all 7 combinations x 8 timesteps + edge cases)
+#
+# Uses dev/python-adjustq-parity.py to compare live R adjustq() against live
+# Python AdjustQ on complete timestamp indexes, missingness (NA/NaN), missing-data
+# warnings, and numeric flow values.
 
-test_that("adjustq with sim (canned results_por_02) matches Python baseline", {
-  # Mirror how Python's AdjustQ.load_example(sim=True) sources its
-  # sim_flow_dir: feed the bundled results_por_02 6hr simulation output
-  # directly into adjustq(), rather than re-running a live 43-year R
-  # simulation inside this test (that comparison is already covered above).
-  sim_csv = read_py_baseline(
-    file.path(py_data_dir, "NRKW1", "results_por_02", "optimal_6hr_inst.csv")
-  )
+generate_adjustq_parity = function() {
+  outdir = file.path(tempdir(), "py-adjustq-parity")
+  script = file.path(repo_root, "dev", "python-adjustq-parity.py")
+
+  cat("Generating live Python AdjustQ parity baselines ...\n")
+  status = system2("python", c(shQuote(script), shQuote(outdir)), stdout = FALSE)
+  if (!identical(status, 0L)) {
+    stop("dev/python-adjustq-parity.py failed (exit ", status, ").")
+  }
+  outdir
+}
+
+adjq_dir = generate_adjustq_parity()
+
+test_that("adjustq with identical NRKW1 simulation matches live Python to machine precision", {
+  py_sim = read_py_baseline(file.path(adjq_dir, "nrkw1_py_sim.csv"))
   sim_df = data.frame(
-    sim_csv[, c("year", "month", "day", "hour")],
-    flow_cfs = sim_csv$sim_flow_cfs
+    datetime = as.POSIXct(py_sim$datetime, tz = "UTC"),
+    flow_cfs = as.double(py_sim$flow_cfs)
   )
+  r_exact = adjustq(daily_flow = nrkw1_daily_flow, inst_flow = nrkw1_inst_flow, sim = sim_df)
+  py = read_py_baseline(file.path(adjq_dir, "nrkw1_w_sim.csv"))
 
-  r_result = adjustq(daily_flow = nrkw1_daily_flow, inst_flow = nrkw1_inst_flow, sim = sim_df)
-  r_result$datetime = as.POSIXct(r_result$datetime, tz = "UTC")
+  expect_equal(nrow(r_exact), nrow(py))
+  expect_identical(format(r_exact$datetime, "%Y-%m-%d %H:%M:%S", tz = "UTC"), py$datetime)
+  expect_identical(is.na(r_exact$flow_cfs), is.na(py$flow_cfs))
 
-  py = read_py_baseline(file.path(py_data_dir, "Adjustq_check", "NRKW1_w_sim.csv"))
-  py$datetime = as.POSIXct(py$datetime_local_tz, tz = "UTC")
-
-  cmp = merge(r_result, py, by = "datetime")
-  abs_diff = abs(cmp$flow_cfs - cmp$Inst_Streamflow_cfs)
-  total_diff = sum(abs_diff)
+  abs_diff = abs(r_exact$flow_cfs - py$flow_cfs)
+  total_diff = sum(abs_diff, na.rm = TRUE)
+  max_diff = max(abs_diff, na.rm = TRUE)
   cat(sprintf(
-    "adjustq w_sim total abs diff: %.4f cfs over %d matched rows (py has %d)\n",
+    "adjustq w_sim (identical sim input): %d rows, total abs diff %.6e cfs, max diff %.6e cfs\n",
+    nrow(r_exact),
     total_diff,
-    nrow(cmp),
-    nrow(py)
+    max_diff
   ))
 
-  expect_equal(nrow(cmp), nrow(py))
-  expect_lt(total_diff, 2)
+  expect_lt(max_diff, 1e-8)
+  expect_lt(total_diff, 1e-5)
+
+  # End-to-end adjustq_load_example(sim = TRUE) differs only by tiny R vs Python Fortran sim float32 noise
+  r_live = adjustq_load_example(sim = TRUE)
+  expect_identical(format(r_live$datetime, "%Y-%m-%d %H:%M:%S", tz = "UTC"), py$datetime)
+  live_diff = abs(r_live$flow_cfs - py$flow_cfs)
+  cat(sprintf(
+    "adjustq_load_example(sim = TRUE) vs live Python: total abs diff %.4f cfs, max diff %.6e cfs\n",
+    sum(live_diff, na.rm = TRUE),
+    max(live_diff, na.rm = TRUE)
+  ))
+  expect_lt(max(live_diff, na.rm = TRUE), 1e-2)
+  expect_lt(sum(live_diff, na.rm = TRUE), 2)
 })
 
 
-test_that("adjustq without sim matches Python baseline", {
-  r_result = adjustq_load_example(sim = FALSE)
-  r_result$datetime = as.POSIXct(r_result$datetime, tz = "UTC")
+test_that("adjustq without sim matches live Python exactly", {
+  r_result = adjustq_load_example(sim = FALSE, dt_hours = 6L)
+  py = read_py_baseline(file.path(adjq_dir, "nrkw1_wout_sim.csv"))
 
-  py = read_py_baseline(file.path(py_data_dir, "Adjustq_check", "NRKW1_wout_sim.csv"))
-  py$datetime = as.POSIXct(py$datetime_local_tz, tz = "UTC")
+  expect_equal(nrow(r_result), nrow(py))
+  expect_identical(format(r_result$datetime, "%Y-%m-%d %H:%M:%S", tz = "UTC"), py$datetime)
+  expect_identical(is.na(r_result$flow_cfs), is.na(py$flow_cfs))
 
-  cmp = merge(r_result, py, by = "datetime")
-  abs_diff = abs(cmp$flow_cfs - cmp$Inst_Streamflow_cfs)
-  total_diff = sum(abs_diff)
+  abs_diff = abs(r_result$flow_cfs - py$flow_cfs)
+  total_diff = sum(abs_diff, na.rm = TRUE)
+  max_diff = max(abs_diff, na.rm = TRUE)
   cat(sprintf(
-    "adjustq wout_sim total abs diff: %.4f cfs over %d matched rows (py has %d)\n",
+    "adjustq wout_sim vs live Python: %d rows, total abs diff %.6e cfs, max diff %.6e cfs\n",
+    nrow(r_result),
     total_diff,
-    nrow(cmp),
-    nrow(py)
+    max_diff
   ))
 
-  expect_equal(nrow(cmp), nrow(py))
-  expect_lt(total_diff, 50)
+  expect_lt(max_diff, 1e-6)
+  expect_lt(total_diff, 1e-3)
+})
+
+
+test_that("adjustq matches live Python across all 7 combinations, 8 timesteps, and edge cases", {
+  manifest = jsonlite::fromJSON(file.path(adjq_dir, "manifest.json"), simplifyVector = FALSE)
+
+  for (entry in manifest) {
+    cid = entry$case_id
+    cdir = file.path(adjq_dir, cid)
+
+    daily_df = if (!is.null(entry$daily_file)) {
+      d = read.csv(file.path(cdir, entry$daily_file), stringsAsFactors = FALSE)
+      data.frame(date = as.Date(d$date), flow_cfs = as.double(d$flow_cfs))
+    } else {
+      NULL
+    }
+    inst_df = if (!is.null(entry$inst_file)) {
+      d = read.csv(file.path(cdir, entry$inst_file), stringsAsFactors = FALSE)
+      data.frame(datetime = as.POSIXct(d$datetime, tz = "UTC"), flow_cfs = as.double(d$flow_cfs))
+    } else {
+      NULL
+    }
+    sim_df = if (!is.null(entry$sim_file)) {
+      d = read.csv(file.path(cdir, entry$sim_file), stringsAsFactors = FALSE)
+      data.frame(datetime = as.POSIXct(d$datetime, tz = "UTC"), flow_cfs = as.double(d$flow_cfs))
+    } else {
+      NULL
+    }
+
+    warns = character(0)
+    r_res = withCallingHandlers(
+      adjustq(
+        daily_flow = daily_df,
+        inst_flow = inst_df,
+        sim = sim_df,
+        blend = entry$blend,
+        interp_type = entry$interp_type,
+        error_tol = entry$error_tol,
+        max_iterations = entry$max_iterations,
+        dt_hours = entry$dt_hours
+      ),
+      warning = function(w) {
+        warns <<- c(warns, conditionMessage(w))
+        invokeRestart("muffleWarning")
+      }
+    )
+
+    py = read.csv(file.path(cdir, "expected.csv"), stringsAsFactors = FALSE)
+    py_flow = as.double(py$flow_cfs)
+
+    expect_equal(nrow(r_res), nrow(py), info = cid)
+    expect_identical(
+      format(r_res$datetime, "%Y-%m-%d %H:%M:%S", tz = "UTC"),
+      py$datetime,
+      info = cid
+    )
+    expect_identical(is.na(r_res$flow_cfs), is.na(py_flow), info = cid)
+    expect_identical(length(warns) > 0L, isTRUE(entry$expected_warn), info = cid)
+    if (isTRUE(entry$expected_warn)) {
+      expect_equal(length(warns), 1L, info = cid)
+    }
+
+    non_na = !is.na(py_flow)
+    if (any(non_na)) {
+      max_err = max(abs(r_res$flow_cfs[non_na] - py_flow[non_na]))
+      expect_lt(max_err, 1e-9, label = paste0(cid, " max_err"))
+    }
+  }
+
+  cat(sprintf("All %d synthetic AdjustQ R-vs-Python parity cases matched exactly.\n", length(manifest)))
 })
 
 

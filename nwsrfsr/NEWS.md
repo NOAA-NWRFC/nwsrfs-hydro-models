@@ -35,10 +35,33 @@
 * Validate area-elevation curve dimensions, monotonic area/elevation values,
   and positive temperature lapse rates (`talr > 0`) in `rsnwelev()`, matching
   the Python `RSnwElevPars` checks.
-* Guard `adjustq()` against non-finite observation/simulation ratios in small
-  gap interpolation (falling back to difference interpolation when simulated
-  flow is zero) and preserve observed gap endpoints when `blend = 0` or a blend
-  window is clipped at the series boundary.
+* **Breaking change in `adjustq()` and `adjustq_load_example()`:** `dt_hours`
+  is now required whenever `sim = NULL` (or `sim = FALSE` in
+  `adjustq_load_example()`), rather than defaulting silently to `6L`. Update
+  observation-only calls to pass `dt_hours` explicitly, e.g.
+  `adjustq_load_example(sim = FALSE, dt_hours = 6L)`.
+* Refactor `adjustq()` to match the `nwsrfspy` 1.1.0 implementation reference
+  (`dev/adjustq-behavior-contract.md`):
+  - Make `daily_flow`, `inst_flow`, and `sim` all optional (requiring at least
+    one) and unify all seven non-empty combinations onto one calculation path.
+  - Accept `date` (`Date` or midnight `POSIXct`) and `datetime` (`POSIXct`)
+    columns alongside `year`/`month`/`day`[/`hour`] columns, enabling
+    sub-hourly instantaneous observations for the 15-minute snapping window.
+  - Validate supplied inputs strictly (at least two rows, valid unique strictly
+    increasing timestamps, consistent timezones, real non-negative flows, finite
+    simulation values, and midnight daily timestamps).
+  - Build one regular output time axis covering the union of all supplied input
+    periods (preserving simulation time-of-day alignment, or midnight without
+    simulation), stop extrapolating simulation values beyond the simulation
+    dates, retain `NA` rows instead of dropping them, and emit a single warning
+    reporting the number of missing timesteps.
+  - Preserve observed gap endpoints during both small-gap interpolation and
+    large-gap blending, require valid simulation support across gaps before
+    adjusting, guard against non-finite ratios (falling back to difference
+    interpolation when simulated flow is zero), directly assign available daily
+    observations at `dt_hours = 24L` when `max_iterations > 0`, detect exact
+    midnight (`00:00:00`), and adjust complete phase-shifted calendar days even
+    when other days are incomplete.
 
 # nwsrfsr 1.0.4
 

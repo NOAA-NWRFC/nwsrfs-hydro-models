@@ -5,8 +5,8 @@
 \title{AdjustQ: Create upstream flow timeseries from observations and simulation}
 \usage{
 adjustq(
-  daily_flow,
-  inst_flow,
+  daily_flow = NULL,
+  inst_flow = NULL,
   sim = NULL,
   blend = 10L,
   interp_type = "ratio",
@@ -16,36 +16,103 @@ adjustq(
 )
 }
 \arguments{
-\item{daily_flow}{Data.frame with columns \code{year}, \code{month}, \code{day}, \code{flow_cfs}
-(daily mean observations).}
+\item{daily_flow}{Optional \code{data.frame} of daily mean observations containing
+\code{flow_cfs} and either a \code{date} (\code{Date} or midnight \code{POSIXct}), a \code{datetime}
+(midnight \code{POSIXct}), or integer \code{year}, \code{month}, \code{day} columns. Must have
+at least two rows with valid, unique, strictly increasing dates and
+non-negative numeric flows (\code{NA} allowed). Default \code{NULL}.}
 
-\item{inst_flow}{Data.frame with columns \code{year}, \code{month}, \code{day}, \code{hour},
-\code{flow_cfs} (instantaneous observations).}
+\item{inst_flow}{Optional \code{data.frame} of instantaneous gauge observations
+containing \code{flow_cfs} and either a \code{datetime} (\code{POSIXct}) column or integer
+\code{year}, \code{month}, \code{day}, \code{hour} columns. Using a \code{POSIXct} \code{datetime} column
+supports sub-hourly readings for the 15-minute snapping window. Must have
+at least two rows with valid, unique, strictly increasing timestamps and
+non-negative numeric flows (\code{NA} allowed). Default \code{NULL}.}
 
-\item{sim}{Data.frame with columns \code{year}, \code{month}, \code{day}, \code{hour}, \code{flow_cfs}
-(simulated flow), an \code{"nwsrfs_run"} object, or \code{NULL}. If provided,
-small/large gap filling uses simulation as fallback.}
+\item{sim}{Optional simulated flow: a \code{data.frame} containing \code{flow_cfs} and
+either a \code{datetime} (\code{POSIXct}) column or integer \code{year}, \code{month}, \code{day},
+\code{hour} columns, an \code{"nwsrfs_run"} object, or \code{NULL}. Must have at least two
+regularly spaced timestamps with finite, non-negative flows. Default \code{NULL}.}
 
-\item{blend}{Integer; threshold for small vs large gap in timesteps. Default \code{10L}.}
+\item{blend}{Non-negative integer; threshold separating short and long
+instantaneous observation gaps (in timesteps) and the linear blend window
+length for long gaps. Set \code{0L} to disable gap adjustment. Default \code{10L}.}
 
-\item{interp_type}{\code{"ratio"} or \code{"difference"}. Default \code{"ratio"}.}
+\item{interp_type}{\code{"ratio"} or \code{"difference"} for short-gap simulation
+adjustment. Default \code{"ratio"}.}
 
-\item{error_tol}{Numeric; daily volume matching tolerance (fraction). Default \code{0.01}.}
+\item{error_tol}{Non-negative finite numeric; daily volume matching tolerance
+as a fraction (\code{0.01} = 1\%). Default \code{0.01}.}
 
-\item{max_iterations}{Integer; max daily correction iterations. Default \code{15L}.}
+\item{max_iterations}{Non-negative integer; maximum passes for daily volume
+matching (\code{0L} disables daily volume matching, including direct 24-hour
+daily assignment). Default \code{15L}.}
 
 \item{dt_hours}{Optional integer model timestep in hours (\code{1}, \code{2}, \code{3}, \code{4},
-\code{6}, \code{8}, \code{12}, or \code{24}). When \code{sim} is supplied and \code{dt_hours = NULL},
-\code{dt_hours} is inferred from \code{sim} (and validated against \code{sim} when
-supplied). When \code{sim = NULL} and \code{dt_hours = NULL}, defaults to \code{6L}.}
+\code{6}, \code{8}, \code{12}, or \code{24}). Inferred from \code{sim} when \code{sim} is supplied and
+\code{dt_hours = NULL} (and validated against \code{sim} when supplied). \strong{Required}
+when \code{sim = NULL}.}
 }
 \value{
-A \code{data.frame} with columns \code{datetime} (\code{POSIXct}, UTC) and
-\code{flow_cfs} (adjusted flow in cfs).
+A \code{data.frame} with columns \code{datetime} (\code{POSIXct}) and \code{flow_cfs}
+(adjusted discharge in cfs; missing steps remain \code{NA}).
 }
 \description{
-Replicates the CHPS FEWS AdjustQ tool. Adjusts observed mean daily discharges
-using observed instantaneous and simulated discharges. If both observed mean
-daily and instantaneous data are missing, simulated discharge is used.
-Supports model timesteps of \code{1}, \code{2}, \code{3}, \code{4}, \code{6}, \code{8}, \code{12}, or \code{24} hours.
+Replicates the CHPS FEWS AdjustQ tool, combining any non-empty subset of
+daily mean observations (\code{daily_flow}), instantaneous gauge observations
+(\code{inst_flow}), and simulated discharge (\code{sim}) onto one evenly spaced output
+time axis at \code{1}, \code{2}, \code{3}, \code{4}, \code{6}, \code{8}, \code{12}, or \code{24}-hour timesteps.
+}
+\details{
+At least one of \code{daily_flow}, \code{inst_flow}, or \code{sim} must be supplied. All
+seven non-empty combinations are supported:
+\itemize{
+\item Single-input calls map that input onto the regular output time axis without
+gap filling or daily volume matching.
+\item Gap filling runs when both \code{inst_flow} and \code{sim} are supplied and
+\code{blend > 0}.
+\item Daily volume matching runs when \code{daily_flow} and at least one other input
+are supplied and \code{max_iterations > 0}.
+}
+
+Output timestamps cover the union of all supplied input periods (including
+full calendar days for \code{daily_flow} and rows whose observed flows are \code{NA}),
+aligned to \code{sim}'s time-of-day offset when \code{sim} is supplied or midnight
+(\code{00:00:00}) otherwise. Simulation values are never extrapolated beyond the
+supplied simulation timestamps. Flows are assembled in priority order:
+snapped instantaneous observations (nearest reading within 15 minutes,
+treating zero or \code{NA} as unavailable), gap-filled simulation, unadjusted
+simulation, and expanded daily means, followed by daily volume matching and
+clipping negative values to zero. Output rows with no available flow remain
+\code{NA} and trigger a single warning reporting the missing count.
+
+\strong{Breaking change in 1.1.0:} \code{dt_hours} is now required whenever
+\code{sim = NULL} (previously \code{adjustq()} defaulted to \code{6L}). Calls without
+simulation must specify \code{dt_hours} explicitly, e.g.
+\code{adjustq(daily_flow, inst_flow, dt_hours = 6L)}.
+}
+\examples{
+# With simulation (dt_hours inferred from the 6-hour simulation)
+run = load_example("NRKW1")
+aq_sim = adjustq(
+  daily_flow = nrkw1_daily_flow,
+  inst_flow = nrkw1_inst_flow,
+  sim = run
+)
+head(aq_sim)
+
+# Without simulation: dt_hours must be supplied explicitly (breaking change in 1.1.0)
+aq_obs = adjustq(
+  daily_flow = nrkw1_daily_flow,
+  inst_flow = nrkw1_inst_flow,
+  dt_hours = 6L
+)
+head(aq_obs)
+
+# Daily-only or Date/POSIXct inputs are also supported
+daily_sub = data.frame(
+  date = as.Date(c("2020-01-01", "2020-01-02", "2020-01-03")),
+  flow_cfs = c(100, 120, 110)
+)
+adjustq(daily_flow = daily_sub, dt_hours = 6L)
 }

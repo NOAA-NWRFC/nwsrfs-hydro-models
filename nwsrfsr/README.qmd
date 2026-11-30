@@ -298,15 +298,17 @@ AdjustQ Preprocessing
 
 [AdjustQ](https://noaa-nwrfc.github.io/nwsrfs-hydro-models/r/reference/adjustq.html)
 replicates the CHPS FEWS AdjustQ tool, creating upstream flow time series (at
-`1`, `2`, `3`, `4`, `6`, `8`, `12`, or `24`-hour model timesteps) from daily and
-instantaneous observations, optionally blended with simulation output.
+`1`, `2`, `3`, `4`, `6`, `8`, `12`, or `24`-hour model timesteps) from any
+non-empty combination of daily observations, instantaneous observations, and
+simulation output. Inputs accept either `year`/`month`/`day`[/`hour`] columns
+or `date` (`Date`) / `datetime` (`POSIXct`) columns.
 
 The quickest way to run it is with
 [`adjustq_load_example()`](https://noaa-nwrfc.github.io/nwsrfs-hydro-models/r/reference/adjustq_load_example.html),
 which uses bundled NRKW1 data:
 
 ```r
-# With simulation (runs load_example("NRKW1") internally)
+# With simulation (runs load_example("NRKW1") internally; dt_hours inferred as 6L)
 aq = adjustq_load_example(sim = TRUE)
 head(aq)
 #>              datetime flow_cfs
@@ -317,14 +319,14 @@ head(aq)
 #> 5 1979-10-02 00:00:00 1032.968
 #> 6 1979-10-02 06:00:00 1029.565
 
-# Without simulation (observation-only merge)
-aq2 = adjustq_load_example(sim = FALSE)
+# Without simulation (observation-only merge; dt_hours is required in 1.1.0+)
+aq2 = adjustq_load_example(sim = FALSE, dt_hours = 6L)
 ```
 
 To call [`adjustq()`](https://noaa-nwrfc.github.io/nwsrfs-hydro-models/r/reference/adjustq.html)
-manually with your own data (passing either an `nwsrfs_run` object or a
-`year`/`month`/`day`/`hour`/`flow_cfs` data.frame as `sim`, or specifying
-`dt_hours` when `sim = NULL`):
+manually with your own data (supplying any non-empty subset of `daily_flow`,
+`inst_flow`, and `sim` as an `nwsrfs_run` object or data.frame, and passing
+`dt_hours` explicitly whenever `sim = NULL`):
 
 ```r
 run = load_example("NRKW1")

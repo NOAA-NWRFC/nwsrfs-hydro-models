@@ -1,277 +1,320 @@
-# AdjustQ optional-input behavior contract
+# AdjustQ Implementation Reference
 
-Status: approved behavior implemented in Python; reference for the R handoff.
-Updated: 2026-11-28.
+Status: approved shared behavior for Python (`nwsrfspy`) and R (`nwsrfsr`).
+Updated: 2026-11-29.
 
-Python implementation: [df195d9bd5ca28b6e56acdbaa9cd539211c7e06f](https://github.com/NOAA-NWRFC/nwsrfs-hydro-models/commit/df195d9bd5ca28b6e56acdbaa9cd539211c7e06f),
+Python reference implementation:
+[df195d9bd5ca28b6e56acdbaa9cd539211c7e06f](https://github.com/NOAA-NWRFC/nwsrfs-hydro-models/commit/df195d9bd5ca28b6e56acdbaa9cd539211c7e06f)
 in `nwsrfs_py/nwsrfs_py/adjustq.py`.
 
-That commit incorporates the timestep-aware numerical changes developed in R,
-plus the optional-input refactor and deliberate behavior changes described here.
-It is not a claim of exact equivalence with the current R implementation.
-Use this document with the Python code when adapting `nwsrfsr/R/adjustq.R`;
-Python classes, argument names, caching, and pandas-specific implementation details
-need not be copied literally into the R API.
+`AdjustQ` combines up to three discharge time series into one evenly spaced
+upstream flow series (in cfs):
 
-This document and the expanded Python tests were not included in the referenced
-commit. Publish this document with the handoff; review and commit the tests
-separately before treating them as shared acceptance fixtures.
+1. **Daily mean observed flow** (`daily_flow`)
+2. **Instantaneous observed gauge flow** (`inst_flow`)
+3. **Model-simulated flow** (`nwsrfs_sim` in Python, `sim` in R)
 
-## Suggested implementation order for R
+Python and R can keep their own language-idiomatic APIs (argument names,
+classes, CSV/DataFrame/`nwsrfs_run` loaders, caching), as long as they match
+the observable behavior described below: identical output timestamps, missing
+(`NaN`/`NA`) positions, flow values, validation errors, and missing-data
+warnings.
 
-1. Make sources optional, require at least one, and validate supplied sources.
-2. Build one regular grid covering all represented source periods; preserve
-   simulation phase, daily-boundary conventions, and missing rows.
-3. Format each source independently, without simulation extrapolation.
-4. Unify source selection and dispatch gap/daily corrections by source availability.
-5. Preserve observed gap endpoints and require usable simulation support; apply
-   direct 24-hour daily assignment and complete-day subdaily correction.
-6. Finalize output with negative-flow clipping and a warning for remaining gaps.
-7. Compare complete timestamp indexes and values on identical synthetic inputs
-   before updating historical baselines.
+## Implementation checklist
 
-## 1. Inputs and timestep
+1. Make all three flow inputs optional, require at least one, and validate
+   every supplied input.
+2. Build one evenly spaced output timestamp axis covering the full time span
+   of all supplied inputs, preserving simulation time-of-day alignment,
+   daily-boundary conventions, and missing rows.
+3. Map each supplied flow input independently onto that output time axis,
+   without extrapolating simulation values beyond the simulation's dates.
+4. Assemble the flow series in priority order (instantaneous observations,
+   gap-filled simulation, unadjusted simulation, daily mean fallback) and run
+   gap-filling and daily volume matching only when the required inputs exist.
+5. Keep observed gap endpoints untouched and require valid simulated flow
+   before applying gap interpolation or blending; apply direct daily
+   assignment at 24-hour timesteps and complete-day volume matching at
+   subdaily timesteps.
+6. Clip negative flows to zero (leaving missing values missing) and issue one
+   warning if any missing timesteps remain.
+7. Verify exact timestamp, missing-value, and numeric parity between Python
+   and R on identical synthetic test cases before regenerating historical
+   NRKW1 baseline files.
 
-- `daily_flow`, `inst_flow`, and `nwsrfs_sim` are optional. At least one must be supplied.
-- Omission means `None`, not an empty dataset or an observation dataset whose values
-  are all NaN. Track availability through the corresponding attributes being `None`.
-- Preserve existing path/DataFrame input forms and validation for supplied datasets:
-  at least two rows, valid unique increasing timestamps, real nonnegative flows,
-  missing observations allowed, and finite simulation values. Daily timestamps
-  must be midnight. Optional inputs do not imply relaxing these requirements.
-- Preserve supported `dt_hours`: 1, 2, 3, 4, 6, 8, 12, 24. Infer it from regular
-  simulation spacing when omitted; require it explicitly without simulation.
-- An explicit timestep must match simulation spacing. Do not infer a simulation
-  timestep from irregular instantaneous observations.
-- Require nonnegative whole-number `blend` and `max_iterations`, rejecting
-  booleans and fractions; require finite, nonnegative `error_tol`.
-- Preserve naive timestamps without attaching UTC or converting clock times.
-  This refactor does not introduce new timezone conversion behavior.
+## 1. Inputs, options, and timestep rules
 
-## 2. One output grid
+- **Optional flow inputs:** `daily_flow`, `inst_flow`, and simulated flow are
+  all optional, and at least one must be supplied. All seven non-empty
+  combinations are supported.
+- **Omitted vs. empty or all-missing:** Omitting an input means passing
+  `None` (Python) or `NULL` (R), not an empty table or an observation table
+  whose flow values are all missing.
+- **Per-input validation:** Every supplied flow input must have:
+  - at least two rows,
+  - valid, unique, strictly increasing timestamps (no missing, duplicate, or
+    out-of-order timestamps),
+  - real, non-negative flow values (reject booleans, non-numeric, complex,
+    infinite, and negative flows).
+  - Missing flow values (`NaN`/`NA`) are allowed in observations (`daily_flow`
+    and `inst_flow`), while simulated flow must be finite at every row.
+  - Daily observation timestamps must fall on calendar dates / midnight
+    (`00:00:00`).
+  - All supplied inputs must share the same timezone convention. Preserve
+    naive timestamps without attaching UTC or shifting clock times.
+- **Supported timesteps (`dt_hours`):** Whole-hour divisors of a day:
+  `1`, `2`, `3`, `4`, `6`, `8`, `12`, or `24` hours.
+  - When simulation is supplied and `dt_hours` is omitted, infer `dt_hours`
+    from the simulation's spacing and require every consecutive step to equal
+    `dt_hours`.
+  - When both simulation and `dt_hours` are supplied, verify that every
+    simulation interval equals `dt_hours`.
+  - When simulation is omitted, `dt_hours` must be passed explicitly; do not
+    default to 6 hours or infer a timestep from irregular instantaneous
+    readings.
+- **Tuning options:**
+  - `blend` and `max_iterations` must be non-negative whole numbers (reject
+    booleans and fractions such as `2.5`).
+  - `error_tol` must be a finite, non-negative real number (e.g., `0.01` = 1%).
+  - `interp_type` must be `"ratio"` or `"difference"`.
 
-- Every combination produces one ordered regular grid with spacing `dt_hours`.
-- The output covers the combined represented periods of all supplied sources,
-  not just simulation or daily-observation coverage.
-- Bounds depend on timestamps, including timestamps whose observation values are
-  NaN. Do not shorten the grid to the first or last usable flow.
-- Preserve every grid row. Internal gaps, including gaps between disjoint source
-  periods, remain NaN when no source can supply a value.
-- Arbitrary instantaneous timestamps cannot all appear literally on a regular
-  grid; their values are mapped using the agreed nearest-observation rule.
+## 2. Shared output time axis
 
-### Phase and bounds
+Every input combination produces one evenly spaced output timestamp vector with
+step size `dt_hours`.
 
-1. **Approved phase selection (2026-11-27):** use simulation phase when simulation
-   is supplied; otherwise set `phase = pd.Timedelta(0)` (a midnight-aligned grid).
-   Do not infer phase from instantaneous observations. This applies to daily-only,
-   instantaneous-only, and daily-plus-instantaneous inputs. Phase and total output
-   coverage are separate decisions. The 15-minute instantaneous snapping tolerance
-   remains unchanged, so observations outside that tolerance leave grid values
-   unavailable for subsequent fallback or a missing-output warning.
-2. Determine each source's represented coverage, take the earliest start and latest
-   end, and round outward to this single phase-aligned grid.
-3. Daily observations represent calendar days, not merely midnight point samples.
-   Their coverage must include the full final daily date.
-4. Instantaneous coverage runs from its first to last supplied timestamp. Round
-   outward to grid points; this can introduce unavailable boundary samples.
-5. **Approved removal of simulation extension (2026-11-27):** simulation supplies
-   values only at its original timestamps. Do not add complete-day boundary
-   samples or extrapolate its first/last values. Its represented coverage runs
-   from its first through its last supplied timestamp, for all timesteps.
-   Other sources may extend the shared output grid; simulation contributes NaN
-   outside its supplied coverage. Retain observational fallback: eligible
-   instantaneous observations and mapped daily means may supply those values.
-   If no source supplies a grid point, retain NaN and issue the output-gap warning.
+### Alignment (time-of-day offset) and span
 
-**Approved daily-boundary convention (2026-11-27):** preserve the current
-interval-ending convention. For midnight-aligned subdaily grids, each daily mean
-supplies values from one timestep after that date's midnight through the following
-midnight. For example, January 1 at a six-hour timestep supplies January 1 at
-06:00, 12:00, 18:00 and January 2 at 00:00. Do not add an extra initial midnight
-sample for daily-only output.
+1. **Time-of-day alignment (approved 2026-11-27):** If simulation is supplied,
+   the output timestamps keep the simulation's time-of-day offset within
+   `dt_hours` (for example, a 12-hour simulation at `06:00` and `18:00` keeps
+   a 6-hour offset from midnight). Without simulation, the output aligns to
+   midnight (`offset = 0`). Never infer the offset from instantaneous
+   observations.
+2. **Union span across all supplied inputs:** Determine the time span covered
+   by each supplied input, take the earliest start and latest end across all
+   of them, and round outward to the nearest aligned output timestamps.
+   - Use the supplied timestamps even if their flow values are missing
+     (`NaN`/`NA`); do not shrink the output to the first or last non-missing
+     flow.
+   - Never drop rows from the output. Any internal or boundary gap where no
+     input provides a value stays `NaN`/`NA`.
+3. **Daily observation span and mapping (approved 2026-11-27):** Daily
+   observations represent complete calendar days, not point samples at
+   midnight.
+   - **Subdaily, midnight-aligned (`dt_hours < 24`, `offset = 0`):** Keep the
+     interval-ending convention. Each daily mean covers the timestamps from
+     one timestep after that day's midnight through the following midnight
+     (for 6-hour output, Jan 1 supplies `Jan 1 06:00, 12:00, 18:00` and
+     `Jan 2 00:00`). The represented span runs from `first_date + dt_hours`
+     through `last_date + 1 day`, so the final daily record covers its full
+     day without adding an extra initial midnight before the first day.
+   - **Subdaily, shifted off midnight (`dt_hours < 24`, `offset > 0`):** Each
+     daily mean maps to the aligned timestamps inside that calendar day
+     (`24 / dt_hours` points per day). The span runs from
+     `first_date + offset` through `last_date + 1 day - dt_hours + offset`.
+   - **24-hour timestep (`dt_hours = 24`):** Each daily mean maps to the
+     single aligned timestamp on that calendar date (`first_date + offset`
+     through `last_date + offset`).
 
-Define the combined range from each source's represented period, rather than its
-raw timestamps. Other sources may extend the shared grid earlier or later than
-the daily represented period. At 24 hours, retain the existing convention of one
-value at each daily observation's calendar date.
-
-**Approved phase-shifted daily mapping (2026-11-27):** when phase is nonzero,
-assign each daily mean to the phase-aligned timestamps within that calendar day.
-At 24 hours, assign the mean at that date's phase-aligned timestamp. Each daily
-record supplies exactly `24 / dt_hours` samples. Phase-zero subdaily expansion
-continues to use the interval-ending convention above.
-
-| Timestep | Phase | Samples supplied by the January 1 daily mean |
+| Timestep | Alignment offset | Timestamps supplied by the January 1 daily mean |
 | --- | --- | --- |
-| 6 hours | 0 hours | Jan 1 at 06:00, 12:00, 18:00; Jan 2 at 00:00 |
+| 6 hours | 0 hours (midnight) | Jan 1 at 06:00, 12:00, 18:00; Jan 2 at 00:00 |
 | 6 hours | 3 hours | Jan 1 at 03:00, 09:00, 15:00, 21:00 |
 | 12 hours | 6 hours | Jan 1 at 06:00 and 18:00 |
 | 24 hours | 6 hours | Jan 1 at 06:00 |
 
-Determine daily represented bounds after this mapping. For January 1–3 daily
-records on a 12-hour grid with a six-hour phase, the daily source contributes
-from January 1 at 06:00 through January 3 at 18:00. Do not add another daily
-sample by rounding these already aligned bounds outward. Missing dates retain
-NaN, and daily values remain unavailable outside their represented coverage;
-other sources may supply values there. This mapping agrees with calendar-day
-arithmetic correction on nonzero-phase grids.
+4. **Instantaneous observation span:** Runs from the first to last supplied
+   instantaneous timestamp, rounded outward to the aligned output time axis.
+   Irregular readings cannot all land directly on the regular output axis and
+   are snapped using the 15-minute rule in Section 3; rounding outward can
+   introduce missing boundary points if the nearest reading is more than
+   15 minutes away.
+5. **Simulation span — no edge extrapolation (approved 2026-11-27):**
+   Simulation covers only its own first through last timestamp. Do not pad
+   simulation out to complete days or carry its first/last value past its
+   actual dates. Other inputs may extend the output time axis beyond the
+   simulation; simulation is simply `NaN`/`NA` outside its own dates, where
+   observations can still fill in.
 
-## 3. Source formatting
+## 3. Mapping each flow input onto the output time axis
 
-Each formatter receives its own source and the shared grid. Source availability
-must not silently change the formatter's rules. Formatting preserves original
-inputs and produces aligned Series; an absent source contributes no values.
+Map each supplied input independently onto the shared output timestamps without
+mutating the caller's inputs. An omitted input contributes all `NaN`/`NA`.
 
-- Daily: expand observed daily means using the approved boundary convention.
-  Reindex missing dates as NaN; never forward-fill across absent daily dates.
-- Instantaneous: select the nearest observation within 15 minutes, inclusive;
-  ties favor the earlier timestamp. Select first, then reject missing or zero
-  flow as unavailable. Do not substitute a farther positive observation.
-  Missing, duplicate, and unsorted timestamps remain input errors.
-- Simulation: reindex supplied values onto the shared grid without extending or
-  extrapolating them. Leave NaN outside the original simulation coverage.
+- **Daily mean observations:** Look up each output timestamp's assigned
+  calendar date using the convention in Section 2 (for subdaily
+  midnight-aligned output, exact `00:00:00` uses the previous day's mean;
+  all other subdaily and 24-hour timestamps use their own calendar date).
+  Absent dates and dates outside the daily record stay `NaN`/`NA` — never
+  forward-fill across missing days.
+- **Instantaneous observations:** For each output timestamp, find the nearest
+  supplied instantaneous observation within **15 minutes inclusive** (ties
+  favor the earlier observation). Inspect that nearest reading first; if its
+  flow is missing (`NaN`/`NA`) or zero (`0`), treat the output step as
+  unavailable (`NaN`/`NA`) rather than reaching for a farther positive
+  reading.
+- **Simulation:** Match simulated values by exact timestamp only. Output
+  timestamps outside the simulation's dates stay `NaN`/`NA`.
 
-## 4. Flow selection and adjustment
+## 4. Flow priority, gap filling, and daily volume matching
 
-**Approved precedence (2026-11-27):** preserve instantaneous or gap-adjusted flow where usable,
-then use available simulation, then expanded daily means for remaining unavailable
-values. Apply daily correction afterward. This preserves simulation shape where
-available, while daily observations define correction targets. Output coverage
-must not be confused with flow-value precedence.
+### Flow selection priority (approved 2026-11-27)
 
-The sequence is: use instantaneous observations; fill eligible gaps with adjusted
-simulation; fill remaining unavailable values with unadjusted simulation; then
-fill remaining unavailable values with expanded daily means. Apply daily
-correction only after this selection sequence. Initial instantaneous precedence
-does not freeze those values: daily correction may rescale them.
+Assemble the time series in one unified path using this priority order:
 
-For example, at a 24-hour timestep with instantaneous flow of 120 cfs, simulation
-of 90 cfs, and an observed daily mean of 100 cfs, initial selection chooses 120
-cfs. Enabled daily correction directly assigns 100 cfs. With `max_iterations=0`
-or a missing daily observation, the selected 120 cfs remains unchanged.
+1. Snapped instantaneous gauge observations (where positive and within 15 min)
+2. Gap-filled simulation (only when both `inst_flow` and simulation are
+   supplied, and `blend > 0`)
+3. Unadjusted simulation (where still missing)
+4. Expanded daily mean observations (where still missing)
 
-| Supplied sources | Calculation |
+Apply daily volume matching **after** this assembly step. Selecting an
+instantaneous observation first does not lock it against later daily volume
+rescaling.
+
+For example, at `dt_hours = 24` with instantaneous flow = 120 cfs, simulation =
+90 cfs, and observed daily mean = 100 cfs: initial selection picks 120 cfs, and
+then enabled daily matching directly assigns 100 cfs. If `max_iterations = 0`
+or the daily observation is missing, the selected 120 cfs stays unchanged.
+
+| Supplied flow inputs | Processing performed |
 | --- | --- |
-| Daily | Format daily means; no gap or daily correction |
-| Instantaneous | Snap observations; no invented interpolation between them |
-| Simulation | Format simulation; no observation-based correction |
-| Daily + instantaneous | Combine observations, then daily correction |
-| Daily + simulation | Simulation shape with daily fallback outside its coverage, then daily correction |
-| Instantaneous + simulation | Gap adjustment, then remaining simulation fallback |
-| All three | Gap adjustment, simulation/daily fallback, then daily correction |
+| Daily only | Map daily means onto the output axis; no gap filling or daily matching |
+| Instantaneous only | Snap gauge readings within 15 min; no invented interpolation between readings |
+| Simulation only | Place simulation on the output axis; no observation-based adjustments |
+| Daily + instantaneous | Combine snapped gauge readings with daily fallback, then daily volume matching |
+| Daily + simulation | Use simulation shape with daily fallback outside sim dates, then daily volume matching |
+| Instantaneous + simulation | Fill gauge gaps using simulation, fill remaining missing steps with simulation |
+| All three | Fill gauge gaps using simulation, apply sim then daily fallback, then daily volume matching |
 
-- Invoke gap adjustment only when both instantaneous and simulation inputs exist.
-  Their presence does not guarantee overlapping coverage: a correction needs
-  usable simulation support. Do not erase valid observations outside simulation.
-  Small-gap interpolation requires simulation at both observed endpoints; if
-  either is unavailable, skip interpolation and use ordinary source fallback.
-  Large-gap blending can use either supported endpoint independently. Blend
-  windows update only interior timestamps with simulation support, never the
-  observed endpoints. Retain back-before-front weighting where windows overlap.
-- Retain timestep-based blend lengths, nonfinite-ratio safeguards, chronological
-  processing, and back-before-front blending. `blend=0` disables blending.
-  Gap length counts intervals between observed endpoints. Short gaps have
-  length less than `blend`; all others use the large-gap routine. Interpolate
-  endpoint ratios linearly unless difference interpolation is requested, either
-  ratio is nonfinite, their absolute difference exceeds 2, or either exceeds 5.
-  Blend weights decline linearly from 1 at an endpoint to 0 at `blend` intervals
-  away. Front-window values win where the two windows overlap. With `blend=0`,
-  leave all gaps for ordinary source fallback.
-- Invoke daily correction only when daily input and another source are supplied.
-  Match observations by date, and skip unavailable daily targets.
-- Preserve weighted midnight-boundary correction and arithmetic correction of
-  complete phase-shifted days. Subdaily correction requires complete, usable
-  daily coverage: all required samples must be present and their calculated mean
-  must be finite and positive. Observational fallback can complete boundary days;
-  otherwise those days cannot supply correction ratios. Do not manufacture
-  boundary simulation values to make a day complete. Shared midnight samples can
-  still receive an available adjacent day's ratio, and iterative effects may
-  propagate into neighboring days.
-- At 24 hours, directly assign available daily observations, retaining fallback
-  values where observations are absent.
-- `max_iterations=0` disables daily correction, including direct 24-hour assignment.
-  It does not disable daily formatting or daily fallback.
+### Gap filling (requires both instantaneous obs and simulation)
 
-For subdaily correction, let `k = 24 / dt_hours`. Midnight-aligned days use
-`k + 1` samples: half-weight both midnight endpoints, full-weight the interiors,
-and divide by `k`. Apply the day's observed/calculated ratio to its interior
-samples; at midnight, average the available adjacent-day ratios. Detect exact
-midnight, not merely hour zero. Grids without midnight use arithmetic means of
-the `k` samples within each complete calendar date. For each pass, measure
-`abs(calculated - observed) / calculated` before applying ratios, then stop if
-the maximum eligible error meets `error_tol`. Stop also when no eligible days
-remain or the iteration limit is reached. Final clipping follows correction.
+Identify gaps between consecutive valid snapped instantaneous observations,
+measuring gap length in timestep intervals between the two observed endpoints.
+Process gaps in chronological order:
 
-## 5. Final output
+- **`blend = 0`:** Skip all gap filling; leave missing steps for ordinary
+  simulation/daily fallback.
+- **Short gaps (`gap_length < blend`):**
+  - Require non-missing simulated flow across the entire span from the start
+    observed endpoint through the end observed endpoint. If any simulated value
+    in that span is missing, skip the gap and let ordinary fallback handle it.
+  - Linearly interpolate endpoint `obs / sim` ratios across the gap unless
+    `interp_type == "difference"`, either endpoint ratio is non-finite (e.g.,
+    simulated flow is zero), `abs(start_ratio - end_ratio) > 2`, or
+    `max(start_ratio, end_ratio) > 5`; in any of those cases, linearly
+    interpolate endpoint `obs - sim` differences instead.
+  - Write adjusted values **only to the interior missing timestamps**,
+    leaving both observed endpoints untouched.
+- **Large gaps (`gap_length >= blend`):**
+  - Blend simulated flow toward each observed endpoint over up to `blend`
+    timesteps using linearly decaying weights `1 - distance_in_steps / blend`
+    applied to `obs - sim` at that endpoint.
+  - Each endpoint is handled independently: if one endpoint has simulated flow
+    and the other does not, the supported end still blends.
+  - Apply the **back window before the front window** so the front window wins
+    where the two windows overlap (when `gap_length < 2 * blend`).
+  - Update **only interior timestamps where simulated flow is present**, never
+    the observed endpoints (even when `gap_length == blend`).
 
-- Keep the common grid intact; clip negative calculated values to zero, preserving NaN.
-- Issue one UserWarning per calculation when output contains NaN, reporting the
-  number of missing timesteps. The message must not assume simulation is absent:
-  supplied simulation can cover only part of the combined period.
-- Cache the resulting Series. Reading the cached property does not recalculate
-  or repeat the warning. Preserve existing output naming conventions.
-- Consolidate calculation in `adjustq_calc()` and delegate `.adjustq` to it.
-  **Approved compatibility measure (2026-11-27):** retain `inst_mean_q_merge()`
-  as a thin forwarding wrapper, without a second implementation. Each explicit
-  call emits a `DeprecationWarning` with `stacklevel=2`, directing callers to
-  `.adjustq` or `adjustq_calc()`, then returns `self.adjustq_calc()`.
-  The wrapper supports the same input combinations as the unified calculation.
-  Normal `.adjustq` access must not route through the deprecated wrapper.
-  Python may hide DeprecationWarning under its default warning filters; tests
-  should explicitly capture it. No removal version has been selected.
+### Daily volume matching (requires daily obs + at least one other input)
 
-## 6. Acceptance examples
+- **`max_iterations = 0`:** Skip all daily volume matching (including direct
+  24-hour assignment), while keeping daily fallback from the assembly step.
+- **24-hour timestep (`dt_hours = 24`):** Directly assign available observed
+  daily means by calendar date (even if the assembled flow was zero or
+  missing), keeping fallback values where daily observations are missing.
+- **Subdaily timesteps (`dt_hours < 24`):** Let `k = 24 / dt_hours`.
+  - **Midnight-aligned grids** (detected by exact `00:00:00` timestamps, not
+    merely `hour == 0`): Each complete calendar day uses `k + 1` consecutive
+    samples starting at that day's midnight and ending at the next day's
+    midnight. Compute the trapezoidal daily mean with half weight on both
+    midnights and full weight on the `k - 1` interior samples, divided by `k`.
+    Apply each eligible day's `observed / calculated` ratio to its interior
+    samples, and at each midnight average the available adjacent-day ratios
+    (using whichever single adjacent ratio exists at boundaries or next to an
+    ineligible day).
+  - **Shifted grids without midnight:** Each complete calendar day has `k`
+    samples within that calendar date; compute the unweighted arithmetic mean
+    and apply the day's `observed / calculated` ratio to all `k` samples.
+    Complete days are still adjusted even if other days are incomplete.
+  - **Day eligibility:** A day is eligible only when all of its required
+    samples are present (no `NaN`/`NA`), its calculated daily mean is finite
+    and strictly positive (`> 0`), and its observed daily mean is present.
+    Never manufacture edge simulation values to make a boundary day complete.
+    (A shared midnight next to an ineligible day can still receive the
+    adjacent eligible day's ratio, and iterative passes may propagate small
+    adjustments across adjacent midnights.)
+  - **Stopping rule:** On each pass (up to `max_iterations`), compute
+    `max(abs(calculated - observed) / calculated)` across eligible days before
+    applying that pass's ratios, apply the ratios, and stop if no eligible days
+    remain or that pass's max error is `<= error_tol`.
 
-These illustrate coverage requirements using the approved daily-boundary
-convention and approved phase-shifted daily mapping.
+## 5. Final output, warnings, and compatibility
 
-- Daily data cover Jan 1–3; simulation covers Jan 2 only: output includes all
-  three daily periods. Simulation does not restrict the range or extend its values
-  indefinitely into the other periods.
-- Instantaneous data extend before and after simulation: retain the surrounding
-  grid and usable observations. Unsupported intervening values remain NaN.
-- Daily data cover Jan 1 and Jan 3 with Jan 2 absent: retain Jan 2's grid points;
-  use instantaneous/simulated values if available, otherwise retain NaN and warn.
-- Instantaneous-only data at 03:00 and 09:00 with `dt_hours=6`: under the approved
-  midnight phase, neither observation is within 15 minutes of a grid point.
-  Output therefore contains NaN and warns. Inferring instantaneous phase would
-  be a separate design change, not an implicit fallback.
-- A 12-hour simulation at 06:00/18:00 defines that phase for the entire union,
-  even where only daily or instantaneous observations contribute values.
+- Keep every row of the shared output time axis intact.
+- Clip negative calculated values to `0`, keeping `NaN`/`NA` unchanged.
+- Emit **one warning per calculation** when the output contains missing values,
+  reporting the number of missing timesteps. Do not assume simulation was
+  omitted (simulation may simply cover only part of the output span).
+- **Python API notes:**
+  - Cache the output Series (`AdjustQ_Inst` on index `datetime_local_tz`) so
+    repeated `.adjustq` reads neither recalculate nor repeat the warning.
+  - Consolidate calculation in `adjustq_calc()`. Retain
+    `inst_mean_q_merge()` as a thin deprecated wrapper (approved 2026-11-27)
+    emitting `DeprecationWarning` (`stacklevel=2`) and forwarding directly to
+    `self.adjustq_calc()`. Normal `.adjustq` access must not call the
+    deprecated wrapper.
+- **R API notes:**
+  - `adjustq(daily_flow = NULL, inst_flow = NULL, sim = NULL, ...)` returns a
+    `data.frame` with columns `datetime` (`POSIXct`) and `flow_cfs` (`numeric`).
+  - `sim` continues to accept either a flow `data.frame` or an `"nwsrfs_run"`
+    object.
+  - Flow `data.frame` inputs accept either the traditional
+    `year`/`month`/`day` (`+ hour` for subdaily) columns or a `date` (`Date`) /
+    `datetime` (`POSIXct`) column alongside `flow_cfs` so sub-hourly
+    instantaneous gauge readings and arbitrary clock offsets work natively.
 
-## 7. R handoff and acceptance
+## 6. Worked test scenarios (cross-language acceptance cases)
 
-The R handoff should include this reviewed contract, source-specific coverage
-examples, and shared input/expected-output fixtures. R parity is judged against
-approved shared behavior, not against every result of the existing R implementation.
+Use these concrete scenarios to verify identical timestamps, missing-value
+positions, and flow values between Python and R:
 
-Changes for R to adopt include optional sources, unified union coverage and routing,
-strict observation timestamp validation, removal of simulation edge extension,
-explicit timestep without simulation,
-retained NaN grid points and warnings, direct 24-hour daily assignment, exact
-midnight detection, and correction of complete phase-shifted days even when other
-days are incomplete. Python paths, classes, and attribute names are API choices.
+- **Partial simulation overlap:** Daily obs cover Jan 1–3; simulation covers
+  Jan 2 only. Output spans all three daily periods; simulation is not extended
+  into Jan 1 or Jan 3 (which fall back to daily means).
+- **Instantaneous extending past simulation:** Valid gauge readings before and
+  after the simulation are retained; intervening steps with neither gauge nor
+  simulation stay `NaN`/`NA` and trigger one warning.
+- **Missing day in daily obs:** Daily obs contain Jan 1 and Jan 3 with Jan 2
+  omitted. Jan 2's output timestamps stay in the output; instantaneous or
+  simulated values fill them if available, otherwise they stay `NaN`/`NA` and
+  warn.
+- **Off-grid instantaneous-only readings:** Instantaneous-only readings at
+  `03:00` and `09:00` with `dt_hours = 6`. Without simulation, the output axis
+  aligns to midnight (`00:00, 06:00, 12:00`), so neither reading is within
+  15 minutes of an output timestamp; output is all `NaN`/`NA` and warns.
+- **Shifted simulation alignment:** A 12-hour simulation at `06:00`/`18:00`
+  sets that alignment for the entire union output, including dates where only
+  daily or instantaneous observations supply flow.
+- **Full matrix:** All 7 source combinations × all 8 timesteps (`1, 2, 3, 4, 6,
+  8, 12, 24` h); differing and disjoint date ranges; alignment shifts; 15-min
+  boundary snapping and ties; zero instantaneous and zero daily flows; all-NaN
+  observation tables; `blend = 0`; `gap_length == blend`; `max_iterations = 0`;
+  complete-day matching alongside incomplete days; warning behavior; and
+  non-mutation of caller inputs.
 
-Acceptance tests cover all seven combinations and eight timesteps; differing and
-disjoint source ranges; phase shifts; boundary snapping; absent daily dates;
-all-NaN observations; zero flows; `blend=0`; `max_iterations=0`; complete-day
-correction; warning behavior; and unchanged inputs. Update historical baselines
-only after expected behavior changes have been reviewed.
-
-All identified behavior decisions are approved. Record any additional decisions
-here as individual implementation steps are reviewed.
-
+Update historical NRKW1 baseline files only after cross-language parity on
+complete timestamp indexes, missingness, and values is verified.
 
 ## Implementation and verification status
 
-Python now uses `_build_output_grid()`, three source formatters, and one
-`adjustq_calc()` path. Gap correction requires instantaneous observations and
-simulation; daily correction requires daily observations and another source.
-`inst_mean_q_merge()` remains a deprecated compatibility wrapper.
-
-The local expanded AdjustQ suite passed 551 tests during implementation. Those
-test changes are separate from the referenced commit and do not establish R/Python
-parity. Historical baseline files have not been regenerated. Cross-language
-acceptance must compare the complete output index as well as values, including
-missingness; an inner join alone can conceal extra or missing timestamps.
+- **Python (`nwsrfspy`):** Implemented in `nwsrfs_py/nwsrfs_py/adjustq.py`
+  (`_build_output_grid()`, three independent input mappers, unified
+  `adjustq_calc()`, deprecated `inst_mean_q_merge()` wrapper). Local expanded
+  Python tests passed 551 checks during implementation; those tests and
+  regenerated NRKW1 baselines are tracked separately from commit `df195d9`.
+- **R (`nwsrfsr`):** Implemented in `nwsrfsr/R/adjustq.R` with unit tests in
+  `nwsrfsr/tests/testthat/test-adjustq.R` and live R-vs-Python cross-package
+  parity checks in `dev/test-cross-package.R`.
