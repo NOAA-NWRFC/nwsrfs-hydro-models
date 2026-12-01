@@ -10,6 +10,15 @@
   hydrograph routing in `uh()` and `nwsrfs_run()`, plus exported
   `uh_ordinates()` with S-hydrograph and monotone cubic Hermite (PCHIP)
   timestep resampling and updated `plot_uh()` support.
+* Make SNOW-17 optional in both `nwsrfs_run()` and low-level `sac_snow()` /
+  `fa_nwrfc()` (matching `nwsrfspy` 1.1.0, interim solution for #25). Omit all
+  `type == "snow"` parameters except `alat` (still required by `fa_nwrfc()` /
+  `nwsrfs_run()` for PET calculation), along with `ptps` forcing columns and
+  `area_elev*` CSV files, to model all precipitation as rain using dummy snow
+  parameters, zero initial SWE, and zero `ptps` with monthly `"ptps"` forcing
+  adjustments disabled. Exposes `snow17_logic` on `"nwsrfs_run"` objects,
+  validates zone counts against forcing files, preserves routing-only runs, and
+  handles snowless runs cleanly in plotting helpers.
 * Integrate `area_elev*.csv` precipitation typing via `rsnwelev()` into
   `nwsrfs_run()` and `update_pars()` (`ptps_logic`, `area_elev_logic`,
   `area_elev`), automatically excluding `ptps` from `fa_nwrfc()` adjustments

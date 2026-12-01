@@ -287,3 +287,57 @@ test_that("multi-timestep validation and SAC/FA/LagK/Consuse bounds work", {
   res_cu2 = consuse(cu_in, cu_p2, cfs = TRUE)
   expect_equal(res_cu1, res_cu2)
 })
+
+
+test_that("sac_snow() and fa_nwrfc() support optional SNOW-17 (rain-only SAC-SMA)", {
+  data("nrkw1_forcing", package = "nwsrfsr")
+  data("nrkw1_pars", package = "nwsrfsr")
+
+  # 1-year subset (all 12 calendar months) with ptps removed
+  f_no_ptps = lapply(nrkw1_forcing, \(df) {
+    out = df[seq_len(1464L), ]
+    out[["ptps"]] = NULL
+    out
+  })
+
+  # Omit all type == "snow" params except alat, and drop ptps FA limit rows
+  pars_no_snow = nrkw1_pars[
+    !(nrkw1_pars$type == "snow" & nrkw1_pars$name != "alat") &
+      !grepl("^ptps_(lower|upper)_", nrkw1_pars$name),
+  ]
+
+  # Low-level pipe without SNOW-17 parameters or ptps columns
+  fa_rain = fa_nwrfc(6L, f_no_ptps, pars_no_snow)
+  expect_true(all(fa_rain[["NRKW1-1"]]$ptps == 0))
+  expect_true(all(fa_rain[["NRKW1-2"]]$ptps == 0))
+
+  tci_rain = sac_snow(6L, fa_rain, pars_no_snow)
+  st_rain = sac_snow_states(6L, fa_rain, pars_no_snow)
+  expect_true(is.matrix(tci_rain) && all(is.finite(tci_rain)) && any(tci_rain > 0))
+  expect_true(all(st_rain$swe_1 == 0) && all(st_rain$swe_2 == 0))
+  expect_true(all(st_rain$psfall_1 == 0) && all(st_rain$psfall_2 == 0))
+  expect_equal(st_rain$prain_1, st_rain$raim_1, tolerance = 1e-6)
+
+  # Standalone sac_snow() also works when ptps column and even alat are omitted
+  fa_no_ptps_col = lapply(fa_rain, \(df) {
+    df[["ptps"]] = NULL
+    df
+  })
+  pars_sac_only = pars_no_snow[pars_no_snow$type != "snow", ]
+  expect_equal(sac_snow(6L, fa_no_ptps_col, pars_sac_only), tci_rain)
+
+  # fa_nwrfc() still requires alat for PET calculation
+  expect_error(fa_nwrfc(6L, f_no_ptps, pars_sac_only), "alat")
+
+  # sac_snow() rejects nonzero ptps when SNOW-17 parameters are absent
+  fa_nonzero_ptps = fa_rain
+  fa_nonzero_ptps[["NRKW1-1"]]$ptps[1L] = 0.5
+  expect_error(sac_snow(6L, fa_nonzero_ptps, pars_no_snow), "SNOW-17 parameters are absent")
+
+  # Partial snow parameters (e.g. scf present without the rest) still fail validation
+  pars_partial_snow = rbind(
+    pars_no_snow,
+    nrkw1_pars[nrkw1_pars$type == "snow" & nrkw1_pars$name == "scf", ]
+  )
+  expect_error(sac_snow(6L, fa_rain, pars_partial_snow), "mfmax|missing")
+})

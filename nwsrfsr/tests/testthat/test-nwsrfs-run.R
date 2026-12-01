@@ -187,6 +187,7 @@ test_that("nwsrfs_run exposes UH metadata, lookup tables, and chanloss wraparoun
   expect_equal(nrkw1$uh_type, "gamma")
   expect_equal(nrkw1$uh_zone_names, c("NRKW1-1", "NRKW1-2"))
   expect_false(nrkw1$shared_uh_logic)
+  expect_true(nrkw1$snow17_logic)
   expect_true(nrkw1$ptps_logic)
   expect_false(nrkw1$area_elev_logic)
   expect_null(nrkw1$area_elev)
@@ -435,4 +436,112 @@ test_that("high-level and low-level model pipelines compose with R native pipe |
     nrkw1_pars
   )
   expect_equal(local_piped + routed_piped, direct_total)
+})
+
+
+test_that("nwsrfs_run supports optional SNOW-17 (rain-only) and routing-only configurations", {
+  data("nrkw1_pars", package = "nwsrfsr")
+  data("nrkw1_forcing", package = "nwsrfsr")
+  data("nrkw1_upflow", package = "nwsrfsr")
+  data("nrkw1_daily_flow", package = "nwsrfsr")
+  data("area_elev_curve", package = "nwsrfsr")
+
+  td = tempfile("autocalb_nosnow_")
+  dir.create(file.path(td, "results_por_02"), recursive = TRUE)
+  on.exit(unlink(td, recursive = TRUE), add = TRUE)
+
+  n_sub = 1464L # 1 full year (all 12 calendar months)
+  for (z in names(nrkw1_forcing)) {
+    df = nrkw1_forcing[[z]][seq_len(n_sub), c("year", "month", "day", "hour", "map_mm", "mat_degc")]
+    write.csv(df, file.path(td, paste0("forcing_por_", z, ".csv")), row.names = FALSE)
+  }
+  for (r in names(nrkw1_upflow)) {
+    write.csv(
+      nrkw1_upflow[[r]][seq_len(n_sub), ],
+      file.path(td, paste0("upflow_", r, ".csv")),
+      row.names = FALSE
+    )
+  }
+  write.csv(nrkw1_daily_flow[1:366, ], file.path(td, "flow_daily_NRKW1.csv"), row.names = FALSE)
+
+  # Omit all snow parameters except alat and remove ptps FA parameters/limits
+  pars_nosnow = nrkw1_pars[
+    !(nrkw1_pars$type == "snow" & nrkw1_pars$name != "alat") &
+      !(nrkw1_pars$type == "fa" & grepl("^ptps_", nrkw1_pars$name)) &
+      !(nrkw1_pars$type == "fa_limit" & grepl("^ptps_", nrkw1_pars$name)),
+  ]
+  write.csv(pars_nosnow, file.path(td, "results_por_02", "pars_optimal.csv"), row.names = FALSE)
+
+  run_ns = nwsrfs_run(td, "results_por_02")
+  expect_true(run_ns$localflow_logic)
+  expect_false(run_ns$snow17_logic)
+  expect_false(run_ns$ptps_logic)
+  expect_false(run_ns$area_elev_logic)
+  expect_false("ptps" %in% names(run_ns$forcing_raw[[1L]]))
+  expect_true(all(run_ns$forcings[["NRKW1-1"]]$ptps == 0))
+  expect_true(all(run_ns$forcings[["NRKW1-2"]]$ptps == 0))
+  expect_true(all(is.finite(run_ns$sim)) && any(run_ns$sim > 0))
+
+  # Explicit ptps in forcing_adj is silently dropped when snow is disabled
+  run_ns_subset = nwsrfs_run(td, "results_por_02", forcing_adj = c("map", "mat", "ptps", "pet"))
+  expect_equal(run_ns_subset$sim, run_ns$sim)
+
+  # update_pars works cleanly on snowless runs
+  run_ns2 = update_pars(run_ns, data.frame(p_name = "uztwm_NRKW1-1", value = 90))
+  expect_false(run_ns2$snow17_logic)
+  expect_false(identical(run_ns2$sim, run_ns$sim))
+
+  # print.nwsrfs_run reports SNOW-17: FALSE and RSnwElev (PTPS): FALSE
+  out_txt = paste(capture.output(print(run_ns)), collapse = "\n")
+  expect_match(out_txt, "SNOW-17:\\s+FALSE")
+  expect_match(out_txt, "RSnwElev \\(PTPS\\):\\s+FALSE")
+
+  # Rejects area_elev CSV when SNOW-17 is disabled
+  ae_nrk = area_elev_curve
+  names(ae_nrk)[-1L] = c("NRKW1-1", "NRKW1-2")
+  write.csv(ae_nrk, file.path(td, "area_elev_NRKW1.csv"), row.names = FALSE)
+  expect_error(nwsrfs_run(td, "results_por_02"), "without SNOW-17 model parameters")
+  unlink(file.path(td, "area_elev_NRKW1.csv"))
+
+  # Rejects ptps column (even in only one forcing file) when SNOW-17 is disabled
+  df_with_ptps = nrkw1_forcing[["NRKW1-1"]][seq_len(n_sub), ]
+  write.csv(df_with_ptps, file.path(td, "forcing_por_NRKW1-1.csv"), row.names = FALSE)
+  expect_error(nwsrfs_run(td, "results_por_02"), "without SNOW-17 model parameters")
+  write.csv(
+    nrkw1_forcing[["NRKW1-1"]][seq_len(n_sub), c("year", "month", "day", "hour", "map_mm", "mat_degc")],
+    file.path(td, "forcing_por_NRKW1-1.csv"),
+    row.names = FALSE
+  )
+
+  # Rejects missing alat when SNOW-17 is disabled
+  pars_no_alat = pars_nosnow[pars_nosnow$name != "alat", ]
+  write.csv(pars_no_alat, file.path(td, "results_por_02", "pars_optimal.csv"), row.names = FALSE)
+  expect_error(nwsrfs_run(td, "results_por_02"), "alat")
+
+  # Rejects partial SNOW-17 parameters
+  pars_partial = rbind(pars_nosnow, nrkw1_pars[nrkw1_pars$name == "scf", ])
+  write.csv(pars_partial, file.path(td, "results_por_02", "pars_optimal.csv"), row.names = FALSE)
+  expect_error(nwsrfs_run(td, "results_por_02"), "Precipitation typing requires")
+
+  # Rejects mismatched zone count between pars and forcing files
+  write.csv(pars_nosnow, file.path(td, "results_por_02", "pars_optimal.csv"), row.names = FALSE)
+  write.csv(
+    nrkw1_forcing[["NRKW1-1"]][seq_len(n_sub), c("year", "month", "day", "hour", "map_mm", "mat_degc")],
+    file.path(td, "forcing_por_NRKW1-3.csv"),
+    row.names = FALSE
+  )
+  expect_error(nwsrfs_run(td, "results_por_02"), "number of zones")
+  unlink(file.path(td, "forcing_por_NRKW1-3.csv"))
+
+  # Routing-only basin (Lag-K only, no SAC-SMA/SNOW-17 parameters, forcing files lack ptps)
+  pars_route = nrkw1_pars[nrkw1_pars$type == "lagk", ]
+  write.csv(pars_route, file.path(td, "results_por_02", "pars_optimal.csv"), row.names = FALSE)
+  run_route = nwsrfs_run(td, "results_por_02")
+  expect_false(run_route$localflow_logic)
+  expect_null(run_route$snow17_logic)
+  expect_true(run_route$upflow_logic)
+  expect_equal(
+    run_route$sim,
+    lagk(6L, lapply(nrkw1_upflow, \(df) df[seq_len(n_sub), ]), pars_route, sum_routes = TRUE)
+  )
 })

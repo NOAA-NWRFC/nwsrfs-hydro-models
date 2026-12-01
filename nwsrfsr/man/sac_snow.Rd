@@ -9,9 +9,10 @@ sac_snow(dt_hours, forcing, pars, return_states = FALSE)
 \arguments{
 \item{dt_hours}{timestep in hours (1, 2, 3, 4, 6, 8, 12, or 24)}
 
-\item{forcing}{data frame list with columns for forcing inputs}
+\item{forcing}{data frame list with columns for forcing inputs (\code{map_mm},
+\code{mat_degc}, \code{etd_mm}, plus \code{ptps} when SNOW-17 parameters are present)}
 
-\item{pars}{sac and snow parameters}
+\item{pars}{sac and optional snow parameters}
 
 \item{return_states}{logical value indicating if the states should be output as well as the tci}
 }
@@ -21,7 +22,12 @@ Matrix (1 column per zone) of unrouted channel inflow (\code{tci}), or a
 \code{return_states = TRUE}.
 }
 \description{
-Execute SAC-SMA, SNOW17, return total channel inflow per zone, and model states
+Runs the coupled SNOW-17 and SAC-SMA Fortran wrapper. To model precipitation
+strictly as rain (disabling SNOW-17), omit all \code{type == "snow"} parameters
+from \code{pars} (except \code{alat} if also passing \code{pars} to \code{\link[=fa_nwrfc]{fa_nwrfc()}} or
+\code{\link[=nwsrfs_run]{nwsrfs_run()}}) and omit \code{ptps} (or supply all zeros) in \code{forcing}. In that
+configuration, the combined wrapper runs with dummy snow parameters, zero
+initial snow storage, and zero \code{ptps}.
 }
 \examples{
 # Simple: full model chain via the bundled example

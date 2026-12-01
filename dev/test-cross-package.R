@@ -407,4 +407,20 @@ test_that("multi-timestep (12-hour) NRKW1 and SFLN2 simulations match Python", {
   expect_lt(sum(abs(r_s12$sim - py_s12)) / sum(abs(py_s12)), 1e-6)
 })
 
+test_that("optional SNOW-17 (rain-only) nwsrfs_run matches Python (#25)", {
+  r_nrk_ns = nwsrfs_run(file.path(v110_dir, "case_nrkw1_nosnow"), "results_por_02")
+  py_nrk_ns = read_py_baseline(file.path(v110_dir, "sim_case_nrkw1_nosnow.csv"))$sim
+  expect_true(r_nrk_ns$localflow_logic)
+  expect_false(r_nrk_ns$snow17_logic)
+  expect_false(r_nrk_ns$ptps_logic)
+  expect_lt(sum(abs(r_nrk_ns$sim - py_nrk_ns)) / sum(abs(py_nrk_ns)), 1e-6)
+
+  r_sfl_ns = nwsrfs_run(file.path(v110_dir, "case_sfln2_nosnow"), "results_por_01")
+  py_sfl_ns = read_py_baseline(file.path(v110_dir, "sim_case_sfln2_nosnow.csv"))$sim
+  expect_true(r_sfl_ns$localflow_logic)
+  expect_false(r_sfl_ns$snow17_logic)
+  expect_false(r_sfl_ns$ptps_logic)
+  expect_lt(sum(abs(r_sfl_ns$sim - py_sfl_ns)) / sum(abs(py_sfl_ns)), 1e-6)
+})
+
 cat("All cross-package comparisons passed.\n")

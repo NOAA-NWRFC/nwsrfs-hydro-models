@@ -21,9 +21,9 @@ uses the first \verb{results_*} directory found.}
 \item{forcing_adj}{Apply monthly climatological forcing adjustments. \code{TRUE}
 adjusts all forcings, \code{FALSE} adjusts none, and a character vector naming a
 subset of \code{"map"}, \code{"mat"}, \code{"ptps"} and \code{"pet"} adjusts only those.
-When \code{ptps} is derived via \code{\link[=rsnwelev]{rsnwelev()}} from an \verb{area_elev*} CSV, \code{"ptps"}
-is automatically excluded from climatological forcing adjustments.
-Default \code{TRUE}.}
+When SNOW-17 is disabled or \code{ptps} is derived via \code{\link[=rsnwelev]{rsnwelev()}} from an
+\verb{area_elev*} CSV, \code{"ptps"} is automatically excluded from climatological
+forcing adjustments. Default \code{TRUE}.}
 
 \item{shift_sf}{Logical; shift UH-derived streamflow forward one timestep
 (required for NWRFC calibrations). Default \code{TRUE}.}
@@ -42,15 +42,29 @@ components are present, infers the simulation timestep, and runs the full
 chain: \code{(RSnwElev) -> FA -> SAC-SMA/SNOW17 -> UH -> Lag-K -> Chanloss -> Consuse}.
 }
 \details{
+\subsection{Optional SNOW-17}{
+
+To disable snow modeling and treat all precipitation as rain, omit all
+\code{type == "snow"} parameters from \code{pars_optimal.csv} except \code{alat} (which
+remains required for each zone by forcing adjustments and PET calculation),
+and omit \code{ptps} columns and \verb{area_elev*} CSV files. In this configuration
+(\code{snow17_logic = FALSE}), monthly \code{"ptps"} forcing adjustments are disabled
+and the combined SAC-Snow Fortran wrapper executes with dummy snow
+parameters, zero initial snow storage, and zero \code{ptps}.
+}
+
 \subsection{Precipitation typing (\code{ptps} vs \verb{area_elev*})}{
 
-Either every \code{forcing_por_*.csv} file must include a \code{ptps} column
-(\code{ptps_logic = TRUE}, \code{area_elev_logic = FALSE}), or none may include \code{ptps}
-and a single \code{area_elev*.csv} file must be present (\code{ptps_logic = FALSE},
+When SNOW-17 is enabled (\code{snow17_logic = TRUE}), either every
+\code{forcing_por_*.csv} file must include a \code{ptps} column (\code{ptps_logic = TRUE},
+\code{area_elev_logic = FALSE}), or none may include \code{ptps} and a single
+\code{area_elev*.csv} file must be present (\code{ptps_logic = FALSE},
 \code{area_elev_logic = TRUE}), in which case \code{\link[=rsnwelev]{rsnwelev()}} calculates \code{ptps} from
 unadjusted air temperature and \code{pars} (\code{pxtemp}, \code{talr} with
 \code{type == "rsnwelev"}, and \code{elev} with \code{type == "snow"}). Providing both
 complete \code{ptps} columns and an \code{area_elev*.csv} file is rejected as ambiguous.
+When SNOW-17 is disabled (\code{snow17_logic = FALSE}), providing \code{ptps} columns
+or an \code{area_elev*.csv} file is rejected as ambiguous.
 }
 
 \subsection{Unit hydrograph selection}{
@@ -90,8 +104,9 @@ SAC-Snow zone and channel inflow is area-weighted before routing.
 \item{uh_type}{\code{"gamma"}, \code{"ordinate"}, or \code{NULL}}
 \item{uh_zone_names}{Character vector of UH parameter-set zone names, or \code{NULL}}
 \item{shared_uh_logic}{Logical (\code{TRUE} when multiple SAC-Snow zones share one UH), or \code{NULL}}
-\item{ptps_logic}{Logical; \code{TRUE} when \code{ptps} was supplied in forcing inputs, \code{FALSE} when calculated via \code{\link[=rsnwelev]{rsnwelev()}}}
-\item{area_elev_logic}{Logical; \code{TRUE} when area-elevation data is used}
+\item{snow17_logic}{Logical (\code{TRUE} when SNOW-17 parameters other than \code{alat} are present, \code{FALSE} when SNOW-17 is disabled), or \code{NULL} for routing-only runs}
+\item{ptps_logic}{Logical; \code{TRUE} when \code{ptps} was supplied in every forcing file, \code{FALSE} otherwise}
+\item{area_elev_logic}{Logical; \code{TRUE} when an \verb{area_elev*} CSV is present}
 \item{upflow_names}{Character vector of upstream reach names, or \code{NULL}}
 \item{localflow_logic}{Logical; SAC-SMA/SNOW17/UH present}
 \item{upflow_logic}{Logical; Lag-K routing present}

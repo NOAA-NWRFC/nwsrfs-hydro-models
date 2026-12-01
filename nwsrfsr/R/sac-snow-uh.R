@@ -256,11 +256,38 @@ sac_snow_states <- function(dt_hours, forcing, pars) {
   as.double(vals)
 }
 
+.snow17_par_names = c(
+  "scf", "mfmax", "mfmin", "uadj", "si", "nmf", "tipm",
+  "mbase", "plwhc", "daygm", "adc_a", "adc_b", "adc_c"
+)
+
+# Dummy SNOW-17 parameters used when SNOW-17 is disabled (rain-only SAC-SMA).
+# Matches nwsrfspy's interim optional-snow configuration.
+.dummy_snow17_pars = c(1, 1, 0.3, 0.1, 9999, 0.1, 0.1, 0, 0.1, 0.1, 0.1, 0.1, 0.1)
+
+.has_snow17_pars = function(pars) {
+  if ("type" %in% names(pars) && "name" %in% names(pars)) {
+    return(any(!is.na(pars$type) & pars$type == "snow" & (is.na(pars$name) | pars$name != "alat")))
+  }
+  if ("name" %in% names(pars)) {
+    return(any(!is.na(pars$name) & pars$name %in% c(.snow17_par_names, "elev", "init_swe")))
+  }
+  TRUE
+}
+
 #' Execute SAC-SMA, SNOW17, return total channel inflow per zone, and model states
 #'
+#' Runs the coupled SNOW-17 and SAC-SMA Fortran wrapper. To model precipitation
+#' strictly as rain (disabling SNOW-17), omit all `type == "snow"` parameters
+#' from `pars` (except `alat` if also passing `pars` to [fa_nwrfc()] or
+#' [nwsrfs_run()]) and omit `ptps` (or supply all zeros) in `forcing`. In that
+#' configuration, the combined wrapper runs with dummy snow parameters, zero
+#' initial snow storage, and zero `ptps`.
+#'
 #' @param dt_hours timestep in hours (1, 2, 3, 4, 6, 8, 12, or 24)
-#' @param forcing data frame list with columns for forcing inputs
-#' @param pars sac and snow parameters
+#' @param forcing data frame list with columns for forcing inputs (`map_mm`,
+#'   `mat_degc`, `etd_mm`, plus `ptps` when SNOW-17 parameters are present)
+#' @param pars sac and optional snow parameters
 #' @param return_states logical value indicating if the states should be output as well as the tci
 #' @return Matrix (1 column per zone) of unrouted channel inflow (`tci`), or a
 #'   `data.frame` of SAC-SMA / SNOW-17 states and adjusted forcings when
@@ -290,50 +317,70 @@ sac_snow = function(dt_hours, forcing, pars, return_states = FALSE) {
   n_zones = length(forcing)
   sim_length = nrow(forcing[[1L]])
   zone_names = names(forcing)
+  snow17_logic = .has_snow17_pars(pars)
 
   sac_names = c(
     "uztwm", "uzfwm", "lztwm", "lzfpm", "lzfsm", "adimp",
     "uzk", "lzpk", "lzsk", "zperc", "rexp", "pctim",
     "pfree", "riva", "side", "rserv", "efc"
   )
-  snow_names = c(
-    "scf", "mfmax", "mfmin", "uadj", "si", "nmf", "tipm",
-    "mbase", "plwhc", "daygm", "adc_a", "adc_b", "adc_c"
-  )
 
   sac_pars = do.call(
     rbind,
     lapply(sac_names, \(nm) .align_zone_values(pars, nm, n_zones, zone_names, "sac", "sac_snow()"))
   )
-  snow_pars = do.call(
-    rbind,
-    lapply(snow_names, \(nm) .align_zone_values(pars, nm, n_zones, zone_names, "snow", "sac_snow()"))
-  )
-  latitude = .align_zone_values(pars, "alat", n_zones, zone_names, "snow", "sac_snow()")
-  elev = .align_zone_values(pars, "elev", n_zones, zone_names, "snow", "sac_snow()")
   peadj = .align_zone_values(pars, "peadj", n_zones, zone_names, "sac", "sac_snow()")
   pxadj = .align_zone_values(pars, "pxadj", n_zones, zone_names, "sac", "sac_snow()")
-  init_swe = .align_zone_values(pars, "init_swe", n_zones, zone_names, "snow", "sac_snow()")
 
-  nonneg_vals = c(
-    init_swe,
-    peadj,
-    pxadj,
-    as.vector(sac_pars[-match("side", sac_names), , drop = FALSE]),
-    as.vector(snow_pars)
-  )
-  if (any(nonneg_vals < 0)) {
-    stop(
-      "SAC-SMA and SNOW-17 parameters (excluding elev, alat, and side) must be >= 0.",
-      call. = FALSE
+  if (snow17_logic) {
+    snow_pars = do.call(
+      rbind,
+      lapply(.snow17_par_names, \(nm) .align_zone_values(pars, nm, n_zones, zone_names, "snow", "sac_snow()"))
     )
-  }
-  if (any(elev < 0) || any(latitude < 0)) {
-    warning("elev and/or alat values are below zero, verify this is correct.", call. = FALSE)
+    latitude = .align_zone_values(pars, "alat", n_zones, zone_names, "snow", "sac_snow()")
+    elev = .align_zone_values(pars, "elev", n_zones, zone_names, "snow", "sac_snow()")
+    init_swe = .align_zone_values(pars, "init_swe", n_zones, zone_names, "snow", "sac_snow()")
+
+    nonneg_vals = c(
+      init_swe,
+      peadj,
+      pxadj,
+      as.vector(sac_pars[-match("side", sac_names), , drop = FALSE]),
+      as.vector(snow_pars)
+    )
+    if (any(nonneg_vals < 0)) {
+      stop(
+        "SAC-SMA and SNOW-17 parameters (excluding elev, alat, and side) must be >= 0.",
+        call. = FALSE
+      )
+    }
+    if (any(elev < 0) || any(latitude < 0)) {
+      warning("elev and/or alat values are below zero, verify this is correct.", call. = FALSE)
+    }
+  } else {
+    nonneg_vals = c(
+      peadj,
+      pxadj,
+      as.vector(sac_pars[-match("side", sac_names), , drop = FALSE])
+    )
+    if (any(nonneg_vals < 0)) {
+      stop(
+        "SAC-SMA parameters (excluding side) must be >= 0.",
+        call. = FALSE
+      )
+    }
+    snow_pars = matrix(.dummy_snow17_pars, nrow = length(.snow17_par_names), ncol = n_zones)
+    latitude = rep(40, n_zones)
+    elev = rep(100, n_zones)
+    init_swe = rep(0, n_zones)
   }
 
+  req_f = if (snow17_logic) {
+    c("map_mm", "ptps", "mat_degc", "etd_mm")
+  } else {
+    c("map_mm", "mat_degc", "etd_mm")
+  }
   for (z in seq_len(n_zones)) {
-    req_f = c("map_mm", "ptps", "mat_degc", "etd_mm")
     miss_f = setdiff(req_f, names(forcing[[z]]))
     if (length(miss_f) > 0L) {
       stop(
@@ -348,9 +395,31 @@ sac_snow = function(dt_hours, forcing, pars, return_states = FALSE) {
   }
 
   map_mat = do.call("cbind", lapply(forcing, \(df) as.double(df[["map_mm"]])))
-  ptps_mat = do.call("cbind", lapply(forcing, \(df) as.double(df[["ptps"]])))
   mat_mat = do.call("cbind", lapply(forcing, \(df) as.double(df[["mat_degc"]])))
   etd_mat = do.call("cbind", lapply(forcing, \(df) as.double(df[["etd_mm"]])))
+  if (snow17_logic) {
+    ptps_mat = do.call("cbind", lapply(forcing, \(df) as.double(df[["ptps"]])))
+  } else {
+    ptps_cols = lapply(forcing, \(df) {
+      if ("ptps" %in% names(df)) {
+        v = as.double(df[["ptps"]])
+        if (any(!is.finite(v))) {
+          stop("sac_snow(): forcing column 'ptps' must contain finite values.", call. = FALSE)
+        }
+        if (any(v < 0 | v > 1)) {
+          stop("sac_snow(): ptps values must be between 0 and 1.", call. = FALSE)
+        }
+        if (any(v > 0)) {
+          stop(
+            "sac_snow(): SNOW-17 parameters are absent, so forcing 'ptps' must be omitted or all 0.",
+            call. = FALSE
+          )
+        }
+      }
+      numeric(sim_length)
+    })
+    ptps_mat = do.call("cbind", ptps_cols)
+  }
 
   if (any(!is.finite(map_mat)) || any(!is.finite(ptps_mat)) || any(!is.finite(mat_mat)) || any(!is.finite(etd_mat))) {
     stop("sac_snow(): all forcing columns (map_mm, ptps, mat_degc, etd_mm) must contain finite values.", call. = FALSE)
@@ -2072,6 +2141,10 @@ fa_nwrfc = function(
 
   adjust_types = if (isTRUE(dry_run)) character(0) else .fa_adjust_types(adjust)
   pars = as.data.frame(pars)
+  snow17_logic = .has_snow17_pars(pars)
+  if (!snow17_logic) {
+    adjust_types = setdiff(adjust_types, "ptps")
+  }
 
   ts_info = .validate_ts_list(
     forcing,
@@ -2086,7 +2159,7 @@ fa_nwrfc = function(
   sim_length = nrow(forcing[[1L]])
   zone_names = names(forcing)
 
-  req_cols = c("map_mm", "ptps", "mat_degc")
+  req_cols = if (snow17_logic) c("map_mm", "ptps", "mat_degc") else c("map_mm", "mat_degc")
   for (z in seq_len(n_zones)) {
     miss_c = setdiff(req_cols, names(forcing[[z]]))
     if (length(miss_c) > 0L) {
@@ -2102,8 +2175,15 @@ fa_nwrfc = function(
   }
 
   map_mat = do.call("cbind", lapply(forcing, \(df) as.double(df$map_mm)))
-  ptps_mat = do.call("cbind", lapply(forcing, \(df) as.double(df$ptps)))
   mat_mat = do.call("cbind", lapply(forcing, \(df) as.double(df$mat_degc)))
+  if (snow17_logic) {
+    ptps_mat = do.call("cbind", lapply(forcing, \(df) as.double(df$ptps)))
+  } else {
+    ptps_mat = do.call(
+      "cbind",
+      lapply(forcing, \(df) if ("ptps" %in% names(df)) as.double(df$ptps) else numeric(sim_length))
+    )
+  }
 
   if (any(!is.finite(map_mat)) || any(!is.finite(ptps_mat)) || any(!is.finite(mat_mat))) {
     stop("fa_nwrfc(): forcing columns 'map_mm', 'ptps', and 'mat_degc' must contain finite values.", call. = FALSE)

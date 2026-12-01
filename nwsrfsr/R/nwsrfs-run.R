@@ -15,9 +15,9 @@
 #' @param forcing_adj Apply monthly climatological forcing adjustments. `TRUE`
 #'   adjusts all forcings, `FALSE` adjusts none, and a character vector naming a
 #'   subset of `"map"`, `"mat"`, `"ptps"` and `"pet"` adjusts only those.
-#'   When `ptps` is derived via [rsnwelev()] from an `area_elev*` CSV, `"ptps"`
-#'   is automatically excluded from climatological forcing adjustments.
-#'   Default `TRUE`.
+#'   When SNOW-17 is disabled or `ptps` is derived via [rsnwelev()] from an
+#'   `area_elev*` CSV, `"ptps"` is automatically excluded from climatological
+#'   forcing adjustments. Default `TRUE`.
 #' @param shift_sf Logical; shift UH-derived streamflow forward one timestep
 #'   (required for NWRFC calibrations). Default `TRUE`.
 #' @param return_inst Logical; return instantaneous streamflow rather than
@@ -27,14 +27,26 @@
 #'   tables, and metadata. See Details.
 #'
 #' @details
+#' ## Optional SNOW-17
+#' To disable snow modeling and treat all precipitation as rain, omit all
+#' `type == "snow"` parameters from `pars_optimal.csv` except `alat` (which
+#' remains required for each zone by forcing adjustments and PET calculation),
+#' and omit `ptps` columns and `area_elev*` CSV files. In this configuration
+#' (`snow17_logic = FALSE`), monthly `"ptps"` forcing adjustments are disabled
+#' and the combined SAC-Snow Fortran wrapper executes with dummy snow
+#' parameters, zero initial snow storage, and zero `ptps`.
+#'
 #' ## Precipitation typing (`ptps` vs `area_elev*`)
-#' Either every `forcing_por_*.csv` file must include a `ptps` column
-#' (`ptps_logic = TRUE`, `area_elev_logic = FALSE`), or none may include `ptps`
-#' and a single `area_elev*.csv` file must be present (`ptps_logic = FALSE`,
+#' When SNOW-17 is enabled (`snow17_logic = TRUE`), either every
+#' `forcing_por_*.csv` file must include a `ptps` column (`ptps_logic = TRUE`,
+#' `area_elev_logic = FALSE`), or none may include `ptps` and a single
+#' `area_elev*.csv` file must be present (`ptps_logic = FALSE`,
 #' `area_elev_logic = TRUE`), in which case [rsnwelev()] calculates `ptps` from
 #' unadjusted air temperature and `pars` (`pxtemp`, `talr` with
 #' `type == "rsnwelev"`, and `elev` with `type == "snow"`). Providing both
 #' complete `ptps` columns and an `area_elev*.csv` file is rejected as ambiguous.
+#' When SNOW-17 is disabled (`snow17_logic = FALSE`), providing `ptps` columns
+#' or an `area_elev*.csv` file is rejected as ambiguous.
 #'
 #' ## Unit hydrograph selection
 #' Considering rows in `pars` where `type == "uh"`:
@@ -68,8 +80,9 @@
 #'   \item{uh_type}{`"gamma"`, `"ordinate"`, or `NULL`}
 #'   \item{uh_zone_names}{Character vector of UH parameter-set zone names, or `NULL`}
 #'   \item{shared_uh_logic}{Logical (`TRUE` when multiple SAC-Snow zones share one UH), or `NULL`}
-#'   \item{ptps_logic}{Logical; `TRUE` when `ptps` was supplied in forcing inputs, `FALSE` when calculated via [rsnwelev()]}
-#'   \item{area_elev_logic}{Logical; `TRUE` when area-elevation data is used}
+#'   \item{snow17_logic}{Logical (`TRUE` when SNOW-17 parameters other than `alat` are present, `FALSE` when SNOW-17 is disabled), or `NULL` for routing-only runs}
+#'   \item{ptps_logic}{Logical; `TRUE` when `ptps` was supplied in every forcing file, `FALSE` otherwise}
+#'   \item{area_elev_logic}{Logical; `TRUE` when an `area_elev*` CSV is present}
 #'   \item{upflow_names}{Character vector of upstream reach names, or `NULL`}
 #'   \item{localflow_logic}{Logical; SAC-SMA/SNOW17/UH present}
 #'   \item{upflow_logic}{Logical; Lag-K routing present}
@@ -124,11 +137,17 @@ nwsrfs_run = function(
   }
 
   forcing_files = find_csvs("^forcing_por_.*\\.csv$")
-  if (length(forcing_files) == 0L) {
+  upflow_files = find_csvs("^upflow_.*\\.csv$")
+  if (length(forcing_files) == 0L && length(upflow_files) == 0L) {
     stop("POR forcing csv files are missing. Files must start with forcing_por_*.", call. = FALSE)
   }
-  forcing_raw = lapply(forcing_files, \(f) read.csv(f, stringsAsFactors = FALSE))
-  names(forcing_raw) = sub("^forcing_por_", "", sub("\\.csv$", "", basename(forcing_files)))
+  forcing_raw = if (length(forcing_files) > 0L) {
+    fr = lapply(forcing_files, \(f) read.csv(f, stringsAsFactors = FALSE))
+    names(fr) = sub("^forcing_por_", "", sub("\\.csv$", "", basename(forcing_files)))
+    fr
+  } else {
+    NULL
+  }
 
   daily_flow_files = find_csvs("^flow_daily_.*\\.csv$")
   if (length(daily_flow_files) == 0L) {
@@ -163,37 +182,18 @@ nwsrfs_run = function(
     )
   }
   area_elev_logic = length(area_elev_files) == 1L
-
-  ptps_logic = all(vapply(forcing_raw, \(df) "ptps" %in% names(df), logical(1L)))
-  area_elev = NULL
-  if (ptps_logic && area_elev_logic) {
-    stop(
-      "Ambiguous precipitation typing inputs: every forcing file contains a ptps column, ",
-      "but an area_elev* CSV is also present. Remove the area_elev* CSV to use supplied PTPS, ",
-      "or remove the ptps columns from the forcing files to calculate PTPS with RSnwElev.",
-      call. = FALSE
-    )
-  } else if (!ptps_logic) {
-    if (!area_elev_logic) {
-      stop(
-        "Precipitation typing requires a ptps column in every forcing file or a single area_elev* csv file.",
-        call. = FALSE
-      )
-    }
-    forcing_raw = lapply(forcing_raw, \(df) {
-      df[["ptps"]] = NULL
-      df
-    })
+  area_elev = if (area_elev_logic) {
     ae_raw = read.csv(area_elev_files[1L], stringsAsFactors = FALSE, check.names = FALSE)
     if (ncol(ae_raw) < 2L) {
       stop("Area-elevation CSV must contain a quantile column and at least one zone column.", call. = FALSE)
     }
     names(ae_raw)[1L] = "quantile"
     zone_cols = sort(names(ae_raw)[-1L])
-    area_elev = ae_raw[, c("quantile", zone_cols), drop = FALSE]
+    ae_raw[, c("quantile", zone_cols), drop = FALSE]
+  } else {
+    NULL
   }
 
-  upflow_files = find_csvs("^upflow_.*\\.csv$")
   upflow = if (length(upflow_files) > 0L) {
     uf = lapply(upflow_files, \(f) read.csv(f, stringsAsFactors = FALSE))
     names(uf) = sub("^upflow_", "", sub("\\.csv$", "", basename(upflow_files)))
@@ -213,7 +213,7 @@ nwsrfs_run = function(
     return_inst = return_inst,
     area_elev = area_elev,
     area_elev_logic = area_elev_logic,
-    ptps_logic = ptps_logic
+    ptps_logic = NULL
   )
 }
 
@@ -467,11 +467,13 @@ update_pars = function(run, new_pars) {
   localflow_logic = n_zones > 0L
 
   if (localflow_logic) {
+    snow17_logic = .has_snow17_pars(pars)
     uh_spec = .detect_uh_spec(pars)
     uh_type = uh_spec$uh_type
     uh_zone_names = uh_spec$uh_zone_names
     shared_uh_logic = uh_spec$shared_uh_logic
   } else {
+    snow17_logic = NULL
     uh_type = NULL
     uh_zone_names = NULL
     shared_uh_logic = NULL
@@ -499,6 +501,12 @@ update_pars = function(run, new_pars) {
   if (localflow_logic) {
     if (is.null(forcing_raw) || length(forcing_raw) == 0L) {
       stop("Local flow zones are present in pars, but forcing_raw is missing.", call. = FALSE)
+    }
+    if (length(forcing_raw) != n_zones) {
+      stop(
+        "The number of zones in pars_optimal.csv must match the number of forcing files.",
+        call. = FALSE
+      )
     }
     miss_fz = setdiff(zone_names, names(forcing_raw))
     if (length(miss_fz) > 0L) {
@@ -543,12 +551,51 @@ update_pars = function(run, new_pars) {
     stop("No forcing or upflow data available", call. = FALSE)
   }
 
-  if (is.null(ptps_logic)) {
-    ptps_logic = if (localflow_logic) {
-      all(vapply(forcing_local, \(df) "ptps" %in% names(df), logical(1L)))
-    } else {
-      TRUE
+  if (localflow_logic) {
+    has_ptps_vec = vapply(forcing_local, \(df) "ptps" %in% names(df), logical(1L))
+    any_ptps = any(has_ptps_vec)
+    if (is.null(ptps_logic)) {
+      ptps_logic = all(has_ptps_vec)
     }
+
+    # Validate SNOW-17 and precipitation typing consistency (matches Python _typing_check)
+    if (!isTRUE(snow17_logic)) {
+      if (isTRUE(ptps_logic) || any_ptps || isTRUE(area_elev_logic)) {
+        stop(
+          "Ambiguous precipitation typing inputs: without SNOW-17 model parameters ",
+          "all ptps columns should be removed from forcing files. ",
+          "In addition remove any area_elev* CSV files.",
+          call. = FALSE
+        )
+      }
+    } else {
+      if (isTRUE(ptps_logic) && isTRUE(area_elev_logic)) {
+        stop(
+          "Ambiguous precipitation typing inputs: every forcing file contains a ptps column, ",
+          "but an area_elev* CSV is also present. Remove the area_elev* CSV to use supplied PTPS, ",
+          "or remove the ptps columns from the forcing files to calculate PTPS with RSnwElev.",
+          call. = FALSE
+        )
+      }
+      if (!isTRUE(ptps_logic) && !isTRUE(area_elev_logic)) {
+        stop(
+          "Precipitation typing requires a ptps column in every forcing file or a single area_elev* csv file.",
+          call. = FALSE
+        )
+      }
+      if (!isTRUE(ptps_logic) && any_ptps) {
+        forcing_local = lapply(forcing_local, \(df) {
+          df[["ptps"]] = NULL
+          df
+        })
+        forcing_raw = lapply(forcing_raw, \(df) {
+          df[["ptps"]] = NULL
+          df
+        })
+      }
+    }
+  } else if (is.null(ptps_logic)) {
+    ptps_logic = FALSE
   }
 
   sim_length = if (localflow_logic) nrow(forcing_local[[1L]]) else nrow(upflow_aligned[[1L]])
@@ -563,7 +610,14 @@ update_pars = function(run, new_pars) {
   if (localflow_logic) {
     fa_types = .fa_adjust_types(forcing_adj)
 
-    if (!isTRUE(ptps_logic)) {
+    if (!isTRUE(snow17_logic)) {
+      # Disable PTPS forcing adjustments and pass zero PTPS so all precip is rain
+      fa_types = setdiff(fa_types, "ptps")
+      forcing_local = lapply(forcing_local, \(df) {
+        df[["ptps"]] = numeric(nrow(df))
+        df
+      })
+    } else if (!isTRUE(ptps_logic)) {
       .parameter_arrays(pars, "rsnwelev", c("pxtemp", "talr"), zone_names, "RSnwElev")
       .parameter_arrays(pars, "snow", "elev", zone_names, "RSnwElev")
       if (is.null(area_elev)) {
@@ -609,19 +663,21 @@ update_pars = function(run, new_pars) {
         "pxadj", "peadj"
       ),
       zone_names,
-      "SacSnow"
+      "SAC-SMA"
     )
-    .parameter_arrays(
-      pars,
-      "snow",
-      c(
-        "scf", "mfmax", "mfmin", "uadj", "si",
-        "nmf", "tipm", "mbase", "plwhc", "daygm",
-        "adc_a", "adc_b", "adc_c", "alat", "elev"
-      ),
-      zone_names,
-      "SacSnow"
-    )
+    if (isTRUE(snow17_logic)) {
+      .parameter_arrays(
+        pars,
+        "snow",
+        c(
+          "scf", "mfmax", "mfmin", "uadj", "si",
+          "nmf", "tipm", "mbase", "plwhc", "daygm",
+          "adc_a", "adc_b", "adc_c", "alat", "elev", "init_swe"
+        ),
+        zone_names,
+        "SNOW-17"
+      )
+    }
 
     if (uh_type == "gamma") {
       .parameter_arrays(pars, "uh", "unit_shape", uh_zone_names, "GammaUh")
@@ -781,6 +837,7 @@ update_pars = function(run, new_pars) {
     uh_type = uh_type,
     uh_zone_names = uh_zone_names,
     shared_uh_logic = shared_uh_logic,
+    snow17_logic = snow17_logic,
     ptps_logic = ptps_logic,
     area_elev_logic = isTRUE(area_elev_logic),
     upflow_names = upflow_names,
@@ -826,7 +883,8 @@ print.nwsrfs_run = function(x, ...) {
   cat("  Components:\n")
   cat("    SAC-SMA/SNOW17/UH:", x$localflow_logic, "\n")
   if (isTRUE(x$localflow_logic)) {
-    cat("    RSnwElev (PTPS):  ", !isTRUE(x$ptps_logic), "\n")
+    cat("    SNOW-17:          ", isTRUE(x$snow17_logic), "\n")
+    cat("    RSnwElev (PTPS):  ", isTRUE(x$snow17_logic) && !isTRUE(x$ptps_logic), "\n")
   }
   cat("    Lag-K:            ", x$upflow_logic, "\n")
   cat("    Chanloss:         ", x$chanloss_logic, "\n")

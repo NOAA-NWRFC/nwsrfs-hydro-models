@@ -127,7 +127,14 @@ utils::globalVariables(".data")
     } else {
       f_in = x$forcing_raw[x$zone_names]
       fa_arg = x$.forcing_adj
-      if (identical(x$ptps_logic, FALSE)) {
+      if (identical(x$snow17_logic, FALSE)) {
+        f_in = lapply(f_in, \(df) {
+          df[["ptps"]] = numeric(nrow(df))
+          df
+        })
+        fa_types = setdiff(.fa_adjust_types(fa_arg), "ptps")
+        fa_arg = if (length(fa_types) == 0L) FALSE else fa_types
+      } else if (identical(x$ptps_logic, FALSE)) {
         f_in = rsnwelev(f_in, x$pars, x$area_elev)
         fa_types = setdiff(.fa_adjust_types(fa_arg), "ptps")
         fa_arg = if (length(fa_types) == 0L) FALSE else fa_types
@@ -659,6 +666,9 @@ plot_uh = function(x, dt_hours = NULL, include_cu = FALSE) {
 plot_adc = function(x, include_cu = FALSE) {
   .check_ggplot2()
   pars = .extract_pars(x)
+  if (!.has_snow17_pars(pars)) {
+    stop("No SNOW-17 areal depletion curve parameters found in 'pars' (SNOW-17 is disabled).", call. = FALSE)
+  }
   zones = .runoff_zones(pars, include_cu = include_cu)
   if (length(zones) == 0L) {
     stop("No SNOW-17 zones found in 'pars'.", call. = FALSE)
@@ -833,14 +843,23 @@ plot_forcing_adjust = function(
     dt_hours = x$dt_hours
     all_zones = x$zone_names[x$zone_names %in% names(x$forcing_raw)]
     f_raw_in = x$forcing_raw[all_zones]
-    if (identical(x$ptps_logic, FALSE)) {
+    if (identical(x$snow17_logic, FALSE)) {
+      f_raw_in = lapply(f_raw_in, \(df) {
+        df[["ptps"]] = numeric(nrow(df))
+        df
+      })
+    } else if (identical(x$ptps_logic, FALSE)) {
       f_raw_in = rsnwelev(f_raw_in, pars, x$area_elev)
     }
     f_unadj = fa_nwrfc(dt_hours, f_raw_in, pars, adjust = FALSE)
     f_adj = if (isTRUE(x$.forcing_adj) && !is.null(x$forcings)) {
       x$forcings
     } else {
-      fa_arg = if (identical(x$ptps_logic, FALSE)) c("map", "mat", "pet") else TRUE
+      fa_arg = if (identical(x$snow17_logic, FALSE) || identical(x$ptps_logic, FALSE)) {
+        c("map", "mat", "pet")
+      } else {
+        TRUE
+      }
       fa_nwrfc(dt_hours, f_raw_in, pars, adjust = fa_arg)
     }
   } else if (is.list(x) && !is.null(pars)) {

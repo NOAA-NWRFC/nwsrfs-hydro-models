@@ -112,4 +112,32 @@ test_that("all plotting utilities build valid ggplot objects on NRKW1 and SFLN2"
     )
   )
   assert_builds(plot_uh(shared_pars))
+
+  # Plotting helpers handle optional-SNOW-17 (rain-only) runs cleanly
+  pars_nosnow = nrkw1_pars[
+    !(nrkw1_pars$type == "snow" & nrkw1_pars$name != "alat") &
+      !(nrkw1_pars$type == "fa" & grepl("^ptps_", nrkw1_pars$name)) &
+      !(nrkw1_pars$type == "fa_limit" & grepl("^ptps_", nrkw1_pars$name)),
+  ]
+  f_nosnow = lapply(nrkw1_forcing, \(df) {
+    out = df[seq_len(2924L), ]
+    out[["ptps"]] = NULL
+    out
+  })
+  run_nosnow = nwsrfsr:::.run_model_chain(
+    pars = pars_nosnow,
+    forcing_raw = f_nosnow,
+    upflow = lapply(nrkw1_upflow, \(df) df[seq_len(2924L), ]),
+    daily_flow = nrkw1_daily_flow[1:731, ],
+    inst_flow = NULL,
+    forcing_adj = TRUE,
+    shift_sf = TRUE,
+    return_inst = TRUE
+  )
+  expect_false(run_nosnow$snow17_logic)
+  assert_builds(plot_forcing_adjust(run_nosnow))
+  assert_builds(plot_states(run_nosnow, water_year = 1981L))
+  assert_builds(plot_runoff_regime(run_nosnow))
+  assert_builds(plot_water_balance(run_nosnow, type = "bars"))
+  expect_error(plot_adc(run_nosnow), "SNOW-17 is disabled")
 })
