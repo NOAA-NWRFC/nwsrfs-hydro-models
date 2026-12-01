@@ -7,6 +7,13 @@ Release notes
 Simulation workflow
 ~~~~~~~~~~~~~~~~~~~
 
+* Make SNOW-17 optional in ``NwsrfsRun``. To model precipitation as rain,
+  omit all ``type == 'snow'`` parameters except ``alat``, which remains
+  required for each zone by forcing adjustments and PET calculation. Also
+  omit ``ptps`` columns and ``area_elev*`` CSV files. This interim solution
+  uses the combined SAC-Snow wrapper with dummy snow parameters, zero initial
+  snow storage, and zero PTPS; monthly PTPS adjustments are disabled.
+  Separating the SNOW-17 and SAC-SMA Fortran wrappers remains future work.
 * Add supplied-ordinate unit hydrographs to ``NwsrfsRun``, alongside gamma
   hydrographs. Select the method through ``type == 'uh'`` parameter rows:
   ``unit_shape`` selects gamma, while consecutive ``uh_0``, ``uh_1``, ...
@@ -16,8 +23,9 @@ Simulation workflow
   as one hydrograph per zone. Shared routing uses area-weighted runoff and
   the combined zone area. Individual ``zone_area`` parameters are still
   required for every SAC-Snow zone.
-* Calculate the fraction of precipitation falling as snow (PTPS) with
-  ``RSnwElev`` when it is not supplied in every forcing file. This requires
+* When SNOW-17 is enabled, calculate the fraction of precipitation falling
+  as snow (PTPS) with ``RSnwElev`` when it is not supplied in every forcing
+  file. This requires
   one ``area_elev*`` CSV and the zone parameters ``pxtemp``, ``talr``, and
   snow-model ``elev``. Calculated PTPS is regenerated after parameter updates
   and is not subjected to monthly PTPS forcing adjustments. Supplying both
