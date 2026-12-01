@@ -29,7 +29,18 @@ class _NwrfcAcPrep:
 
     Supported model time steps are 1, 2, 3, 4, 6, 8, 12, or 24 hours.
 
+    .. rubric:: Optional SNOW-17
+
+    To disable snow modeling, omit all parameters with ``type == 'snow'``
+    except ``alat``, which remains required for each zone by forcing adjustments
+    and PET calculation. Omit PTPS columns and area-elevation CSV files in this
+    configuration. Precipitation is treated as rain and PTPS adjustments are
+    disabled. The combined SAC-Snow wrapper still runs with dummy snow parameters
+    and zero initial snow storage.
+
     .. rubric:: PTPS input
+
+    The following precipitation typing requirements apply when SNOW-17 is enabled.
 
     The ``ptps`` column supplies the fraction of precipitation falling as snow
     and must be present in every ``forcing_por*`` CSV file to use supplied
@@ -141,6 +152,9 @@ class _NwrfcAcPrep:
             #Catalog nwsrfs model being utilized
             self._interrogate_pars()
 
+            #Validate SNOW-17 and precipitation typing logic
+            self._typing_check()
+
             #Extract time vectors
             self.dates = self.forcings_raw['map'].index.rename('datetime')
             self.year = self.forcings_raw['map'].index.year.to_numpy()
@@ -244,21 +258,13 @@ class _NwrfcAcPrep:
         forcings_import = self._read_tsfiles(self.forcings_por_df, drop_cols)
         #PTPS is usable only when it is supplied for every forcing file.
         self.ptps_logic = all('ptps' in forcing.columns for forcing in forcings_import)
-        self.area_elev = None
-        if self.ptps_logic and self.area_elev_logic:
-            raise ValueError(
-                'Ambiguous precipitation typing inputs: every forcing file contains '
-                'a ptps column, but an area_elev* CSV is also present. '
-                'Remove the area_elev* CSV to use supplied PTPS, or remove the '
-                'ptps columns from the forcing files to calculate PTPS with RSnwElev.')
-        elif not self.ptps_logic:
-            if not self.area_elev_logic:
-                raise ValueError(
-                    'Precipitation typing requires a ptps column in every forcing file '
-                    'or a single area_elev* csv file.')
+        #Validate typing inputs after identifying whether SNOW-17 is enabled.
+        if self.area_elev_logic:
             self.area_elev = pd.read_csv(self.area_elev_path, index_col=0)
             self.area_elev.index.name = 'quantile'
             self.area_elev = self.area_elev.sort_index(axis=1)
+        else:
+            self.area_elev = None
 
         #Create lists for each type of forcing
         map_list, mat_list, ptps_list = [], [], []
@@ -308,7 +314,19 @@ class _NwrfcAcPrep:
         else:
             self.localflow_logic = False
         
+        #raise error if the zones listed in pars_optimal.csv doesn't match the zones with a forcing file
+        if self.localflow_logic and self.n_zones != len(self.forcings_por_df):
+            raise ValueError(
+                    "The number of zones in pars_optimal.csv must match the number of forcing files.")
+
         if self.localflow_logic:
+
+            #Identify if snow17 parameters are provided.
+            if self.pars.loc[self.pars.name!='alat'].type.eq('snow').any():
+                self.snow17_logic = True
+            else:
+                self.snow17_logic = False
+
             #Identify the unit hydrograph from parameter names in the UH rows.
             uh_names = self.pars.loc[self.pars.type == 'uh', 'name']
             has_shape = uh_names.eq('unit_shape').any()
@@ -343,7 +361,7 @@ class _NwrfcAcPrep:
                         "Provide one shared UH parameter set or one set per SAC-Snow zone."
                     )
         else:
-            self.uh_type = self.uh_zone_names = self.shared_uh_logic = None
+            self.uh_type = self.uh_zone_names = self.shared_uh_logic = self.snow17_logic = None
 
         #Catalog routing, if present
         if self.upflow_logic:
@@ -368,6 +386,33 @@ class _NwrfcAcPrep:
             self.chanloss_logic = True
         else:
             self.chanloss_logic = False
+
+    def _typing_check(self):
+        '''
+        Evaluates logic attributes regarding typing and throws an error when ambiguous inputs are passed
+        (e.g. typing forcing with no SNOW-17 parameters, both RSnwElev parameter AND ptps forcings)
+        '''
+
+        if not self.localflow_logic:
+            return
+
+        #Raise error if PTPS forcings or area elevation curve is supplied without SNOW-17 parameters
+        if not self.snow17_logic and (self.ptps_logic or self.area_elev_logic):
+            raise ValueError(
+                'Ambiguous precipitation typing inputs: without SNOW-17 model parameters '
+                'all ptps columns should be removed from forcing files. '
+                'In addition remove any area_elev* CSV files.')
+        elif self.snow17_logic:
+            if self.ptps_logic and self.area_elev_logic:
+                raise ValueError(
+                    'Ambiguous precipitation typing inputs: every forcing file contains '
+                    'a ptps column, but an area_elev* CSV is also present. '
+                    'Remove the area_elev* CSV to use supplied PTPS, or remove the '
+                    'ptps columns from the forcing files to calculate PTPS with RSnwElev.')
+            elif not (self.ptps_logic or self.area_elev_logic):
+                raise ValueError(
+                    'Precipitation typing requires a ptps column in every forcing file '
+                    'or a single area_elev* csv file.')
 
     def _cl_parfile_edits(self, pars:pd.DataFrame):
         '''
@@ -456,7 +501,18 @@ class NwsrfsRun(_NwrfcAcPrep,
 
     Supported model time steps are 1, 2, 3, 4, 6, 8, 12, or 24 hours.
 
+    .. rubric:: Optional SNOW-17
+
+    To disable snow modeling, omit all parameters with ``type == 'snow'``
+    except ``alat``, which remains required for each zone by forcing adjustments
+    and PET calculation. Omit PTPS columns and area-elevation CSV files in this
+    configuration. Precipitation is treated as rain and PTPS adjustments are
+    disabled. The combined SAC-Snow wrapper still runs with dummy snow parameters
+    and zero initial snow storage.
+
     .. rubric:: PTPS input
+
+    The following precipitation typing requirements apply when SNOW-17 is enabled.
 
     The ``ptps`` column supplies the fraction of precipitation falling as snow
     and must be present in every ``forcing_por*`` CSV file to use supplied
@@ -557,8 +613,11 @@ class NwsrfsRun(_NwrfcAcPrep,
         chanloss_logic (bool): Logic if :class:`~nwsrfs_py.nwsrfs.Chanloss` model exist in configuration.
         consuse_logic (bool): Logic if :class:`~nwsrfs_py.nwsrfs.Consuse` model exist in configuration.
         n_zones (integer):  Number of zones in the configuration.
+        snow17_logic (bool): ``True`` when SNOW-17 parameters other than ``alat``
+            are present; otherwise ``False`` for local-flow configurations.
         ptps_logic (bool): ``True`` when every forcing CSV contains a ``ptps``
-            column; otherwise ``False`` and area-elevation data is required.
+            column; otherwise ``False``. Area-elevation data is required only
+            when SNOW-17 is enabled.
         area_elev_logic (bool): ``True`` when a single ``area_elev*`` CSV is
             present in the input file inventory, regardless of whether it is loaded.
         shared_uh_logic (bool | None): ``True`` when multiple SAC-Snow zones
@@ -628,7 +687,10 @@ class NwsrfsRun(_NwrfcAcPrep,
                 self.forcing_adj_types = tuple(forcing_types.intersection(forcing_adj))
             else:
                 msg = f'One or more string forcing_adj argument string not understood, expecting: {", ".join(forcing_types)}'
-                raise ValueError(msg)   
+                raise ValueError(msg)
+        #if no SNOW-17 parameters then do not perform forcing adjustments to ptps
+        if not self.snow17_logic and 'ptps' in self.forcing_adj_types:
+            self.forcing_adj_types = tuple(forcing for forcing in self.forcing_adj_types if forcing != 'ptps')
 
     def nwsrfs_run(self):
         '''
@@ -644,8 +706,11 @@ class NwsrfsRun(_NwrfcAcPrep,
         if not self.localflow_logic:
             self.fa_factors = self.forcings_climo = None            
         else:
-            if not self.ptps_logic:
+            if not self.ptps_logic and self.snow17_logic:
                 self._rsnwelev_run()
+            elif not self.snow17_logic:
+                #if not SNOW-17 parameters, set dummy ptps values equal to 0 for all timesteps
+                self.forcings_raw['ptps'] = self.forcings_raw['mat'].multiply(0)
 
             self._fa_run()
             self._sacsnow_run()
@@ -929,31 +994,42 @@ class NwsrfsRun(_NwrfcAcPrep,
         sac_names = ['uztwm', 'uzfwm', 'lztwm', 'lzfpm', 'lzfsm', 'adimp',
                      'uzk', 'lzpk', 'lzsk', 'zperc', 'rexp', 'pctim',
                      'pfree', 'riva', 'side', 'rserv', 'efc']
-        snow_names = ['scf', 'mfmax', 'mfmin', 'uadj', 'si', 'nmf', 'tipm',
-                      'mbase', 'plwhc', 'daygm', 'adc_a', 'adc_b', 'adc_c']
-        required = {
-            'sac': sac_names + ['pxadj', 'peadj'],
-            'snow': snow_names + ['alat', 'elev', 'init_swe']
-        }
-        pars_dict = {
-            par_type: self._parameter_arrays(par_type, names, self.zone_names, 'SacSnow')
-            for par_type, names in required.items()
-        }
+        sac_required = sac_names + ['pxadj', 'peadj']
+        #Check for missing parameters
+        sac_pars_dict = self._parameter_arrays('sac', sac_required, self.zone_names, 'SAC-SMA')
+        #Format required dataclass inputs for sac_pars
+        sac_pars = np.stack([sac_pars_dict[name] for name in sac_names])
 
-        #Format required dataclass inputs sac_pars and snow_pars
-        sac_pars = np.stack([pars_dict['sac'][name] for name in sac_names])
-        snow_pars = np.stack([pars_dict['snow'][name] for name in snow_names])
+        if self.snow17_logic:
+            snow_names = ['scf', 'mfmax', 'mfmin', 'uadj', 'si', 'nmf', 'tipm',
+                          'mbase', 'plwhc', 'daygm', 'adc_a', 'adc_b', 'adc_c']
+            snow_required = snow_names + ['alat', 'elev', 'init_swe']
+            #Check for missing parameters
+            snow_pars_dict = self._parameter_arrays('snow', snow_required, self.zone_names, 'SNOW-17')
+            #Format required dataclass inputs for snow_pars
+            snow_pars = np.stack([snow_pars_dict[name] for name in snow_names])
+        else:
+            #create dummy parameters
+            snow_pars_dict = {'alat': np.repeat(40,self.n_zones),
+                        'elev':np.repeat(100,self.n_zones),
+                        'init_swe':np.repeat(0,self.n_zones)}
+            snow_pars = np.array([[1],[1],[0.3],[0.1],[9999],[0.1],[0.1],
+                                [0],[0.1],[0.1],[0.1],[0.1],[0.1]])
+            snow_pars = np.repeat(snow_pars,self.n_zones,axis=1)
+
+        #Retrieve adjusted forcings once for all dataclass inputs.
+        forcings = self.forcings
 
         #Initate SacSnowPars data class
         sacsnow_dc = nwsrfs.SacSnowPars(year = self.year,month =self.month,day = self.day,hour = self.hour,
-                                alat = pars_dict['snow']['alat'], elev = pars_dict['snow']['elev'], 
+                                alat = snow_pars_dict['alat'], elev = snow_pars_dict['elev'], 
                                 sac_pars =  sac_pars, snow_pars = snow_pars,
-                                init_swe = pars_dict['snow']['init_swe'], 
-                                pxadj =  pars_dict['sac']['pxadj'], peadj = pars_dict['sac']['peadj'],
-                                forcings_map = self.forcings['map'].to_numpy(),
-                                forcings_mat = self.forcings['mat'].to_numpy(),
-                                forcings_ptps = self.forcings['ptps'].to_numpy(),
-                                forcings_etd = self.forcings['etd'].to_numpy())
+                                init_swe = snow_pars_dict['init_swe'], 
+                                pxadj =  sac_pars_dict['pxadj'], peadj = sac_pars_dict['peadj'],
+                                forcings_map = forcings['map'].to_numpy(),
+                                forcings_mat = forcings['mat'].to_numpy(),
+                                forcings_ptps = forcings['ptps'].to_numpy(),
+                                forcings_etd = forcings['etd'].to_numpy())
 
         #Initiate sacsnow wrapper class
         nwsrfs.SacSnow.__init__(self,
