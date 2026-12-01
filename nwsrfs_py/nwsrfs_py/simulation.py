@@ -22,8 +22,10 @@ class _NwrfcAcPrep:
     This function reads in forcing, streamflow, and optimized parameters from the NWRFC autocalibration process.  
 
     Files and folders in ``autocalb_dir`` must follow file conventions of the NOAA-NWRFC/nwsrfs-hydro-autocalibration repository 
-    optimization tools. The forcing csv files must be in the directory ``'forcing_por_*'``, even if it is a routing only reach 
-    (i.e. no local inflow modeled by SAC-SMA, Snow17, UH).
+    optimization tools. Local-flow zones require ``forcing_por_*`` CSV files.
+    Routing-only runs use the timestamps in ``upflow_*`` CSV files and do not
+    require forcing files or precipitation typing. Existing forcing files are
+    ignored for routing-only runs. Daily observations remain required.
 
     If no ``run_dir`` is provided, the first ``'results_*'`` directory found within the ``autocalb_dir`` path will be used.
 
@@ -156,11 +158,16 @@ class _NwrfcAcPrep:
             self._typing_check()
 
             #Extract time vectors
-            self.dates = self.forcings_raw['map'].index.rename('datetime')
-            self.year = self.forcings_raw['map'].index.year.to_numpy()
-            self.month = self.forcings_raw['map'].index.month.to_numpy()
-            self.day = self.forcings_raw ['map'].index.day.to_numpy()
-            self.hour = self.forcings_raw['map'].index.hour.to_numpy()
+            if not self.localflow_logic and not self.upflow_logic:
+                raise ValueError('No local-flow zones or upstream flow inputs are available.')
+            time_source = self.forcings_raw['map'] if self.localflow_logic else self.upflow
+            self.dates = time_source.index.rename('datetime')
+            self.year = self.dates.year.to_numpy()
+            self.month = self.dates.month.to_numpy()
+            self.day = self.dates.day.to_numpy()
+            self.hour = self.dates.hour.to_numpy()
+            if self.upflow_logic and not self.upflow.index.equals(self.dates):
+                raise ValueError('Forcing and upstream flow timestamps must match.')
 
             #Model timestep in hours
             self.dt_hours = int(utils._define_timestep_sec(self.year, self.month, self.day, self.hour)/3600)
@@ -201,9 +208,6 @@ class _NwrfcAcPrep:
         #Check for forcing files
         self.forcings_por_df = self.autocalb_files.loc[self.autocalb_files.file_name.str.startswith('forcing_por')].copy()
         self.forcings_por_df.sort_values(by='file_name',inplace=True)
-        if len(self.forcings_por_df) == 0:
-            msg = 'POR forcing csv files are missing. Files must start with forcing_por_*.'
-            raise ValueError(msg)
 
         #Check for an optional area-elevation file used for precipitation typing
         area_elev_df = self.autocalb_files.loc[
@@ -254,33 +258,40 @@ class _NwrfcAcPrep:
         self.daily_flow.drop(drop_cols,axis=1,inplace=True,errors='ignore')
         self.daily_flow =self.daily_flow.resample('6h').ffill()
 
-        #Read forcing file data as DataFrame and reconstruct as a dictionary with each forcing as a key
-        forcings_import = self._read_tsfiles(self.forcings_por_df, drop_cols)
-        #PTPS is usable only when it is supplied for every forcing file.
-        self.ptps_logic = all('ptps' in forcing.columns for forcing in forcings_import)
-        #Validate typing inputs after identifying whether SNOW-17 is enabled.
-        if self.area_elev_logic:
-            self.area_elev = pd.read_csv(self.area_elev_path, index_col=0)
-            self.area_elev.index.name = 'quantile'
-            self.area_elev = self.area_elev.sort_index(axis=1)
-        else:
-            self.area_elev = None
+        localflow = ((self.pars.type == 'sac') & self.pars.zone.str.contains('-')).any()
+        if localflow and self.forcings_por_df.empty:
+            raise ValueError('POR forcing csv files are missing. Files must start with forcing_por_*.')
+        self.forcings_raw = None
+        self.ptps_logic = False
+        self.area_elev = None
+        if localflow:
+            #Read forcing file data as DataFrame and reconstruct as a dictionary with each forcing as a key
+            forcings_import = self._read_tsfiles(self.forcings_por_df, drop_cols)
+            #PTPS is usable only when it is supplied for every forcing file.
+            self.ptps_logic = all('ptps' in forcing.columns for forcing in forcings_import)
+            #Validate typing inputs after identifying whether SNOW-17 is enabled.
+            if self.area_elev_logic:
+                self.area_elev = pd.read_csv(self.area_elev_path, index_col=0)
+                self.area_elev.index.name = 'quantile'
+                self.area_elev = self.area_elev.sort_index(axis=1)
+            else:
+                self.area_elev = None
 
-        #Create lists for each type of forcing
-        map_list, mat_list, ptps_list = [], [], []
-        for i, forcing in enumerate(forcings_import):
-            map_list.append(forcing.loc[:, 'map_mm'].rename(f'zone_{i}'))
-            mat_list.append(forcing.loc[:, 'mat_degc'].rename(f'zone_{i}'))
+            #Create lists for each type of forcing
+            map_list, mat_list, ptps_list = [], [], []
+            for i, forcing in enumerate(forcings_import):
+                map_list.append(forcing.loc[:, 'map_mm'].rename(f'zone_{i}'))
+                mat_list.append(forcing.loc[:, 'mat_degc'].rename(f'zone_{i}'))
+                if self.ptps_logic:
+                    ptps_list.append(forcing.loc[:, 'ptps'].rename(f'zone_{i}'))
+
+            #PTPS will be calculated separately when area-elevation data is needed.
+            self.forcings_raw = {
+                'map': pd.concat(map_list, axis=1),
+                'mat': pd.concat(mat_list, axis=1)
+            }
             if self.ptps_logic:
-                ptps_list.append(forcing.loc[:, 'ptps'].rename(f'zone_{i}'))
-
-        #PTPS will be calculated separately when area-elevation data is needed.
-        self.forcings_raw = {
-            'map': pd.concat(map_list, axis=1),
-            'mat': pd.concat(mat_list, axis=1)
-        }
-        if self.ptps_logic:
-            self.forcings_raw['ptps'] = pd.concat(ptps_list, axis=1)
+                self.forcings_raw['ptps'] = pd.concat(ptps_list, axis=1)
 
         #If exists, read in instantaneous flow file
         if self.inst_flow_logic:
@@ -293,9 +304,20 @@ class _NwrfcAcPrep:
         #If exists, read in upflow flow files and reconstruct as a single DataFrame
         if self.upflow_logic:
             upflow_import = self._read_tsfiles(self.upflow_df, drop_cols)
-            self.upflow = pd.DataFrame(index=upflow_import[0].index)
-            for i in range(len(upflow_import)):
-                self.upflow  = pd.concat([self.upflow,upflow_import[i].flow_cfs.rename(f'upflow_{i}')],axis=1)
+            reference = upflow_import[0].index
+            if len(reference) < 2 or not reference.is_unique or not reference.is_monotonic_increasing:
+                raise ValueError('Upstream flow timestamps must be unique, increasing, and contain at least two rows.')
+            reach_names = [os.path.splitext(name)[0].removeprefix('upflow_')
+                           for name in self.upflow_df.file_name]
+            expected = set(self.pars.loc[self.pars.type == 'lagk', 'zone'])
+            if len(set(reach_names)) != len(reach_names) or set(reach_names) != expected:
+                raise ValueError('Upstream flow filenames must match the Lag-K parameter reaches.')
+            for frame in upflow_import:
+                if not frame.index.equals(reference):
+                    raise ValueError('All upstream flow files must have identical timestamps.')
+            self.upflow = pd.concat(
+                [frame.flow_cfs.rename(name) for frame, name in zip(upflow_import, reach_names)],
+                axis=1).reindex(columns=sorted(expected))
         else:
             self.upflow = None
 
@@ -365,7 +387,7 @@ class _NwrfcAcPrep:
 
         #Catalog routing, if present
         if self.upflow_logic:
-           self.upflow_names = tuple(self.pars.loc[self.pars.type=='lagk'].zone.unique())
+           self.upflow_names = tuple(sorted(self.pars.loc[self.pars.type=='lagk'].zone.unique()))
            self.n_upflow = len(self.upflow_names)
         else:
            self.upflow_names = None
@@ -703,9 +725,9 @@ class NwsrfsRun(_NwrfcAcPrep,
         self._uh = None
 
         #Prepare forcing adjustments, SAC-SMA, SNOW17, and the selected UH.
-        if not self.localflow_logic:
-            self.fa_factors = self.forcings_climo = None            
-        else:
+        if not self.localflow_logic and self.consuse_logic:
+            raise ValueError('Consuse requires local forcing inputs for PET.')
+        if self.localflow_logic:
             if not self.ptps_logic and self.snow17_logic:
                 self._rsnwelev_run()
             elif not self.snow17_logic:
@@ -949,6 +971,27 @@ class NwsrfsRun(_NwrfcAcPrep,
             ptps_dataclass = fa_dc['ptps'],
             pet_dataclass = fa_dc['pet'],
             validate = validate)
+
+    @property
+    def fa_factors(self) -> pd.DataFrame | None:
+        """Return forcing diagnostics, or None when local-flow modeling is disabled."""
+        if not self.localflow_logic:
+            return None
+        return nwsrfs.FA.fa_factors.fget(self)
+
+    @property
+    def forcings_climo(self) -> pd.DataFrame | None:
+        """Return forcing diagnostics, or None when local-flow modeling is disabled."""
+        if not self.localflow_logic:
+            return None
+        return nwsrfs.FA.forcings_climo.fget(self)
+
+    @property
+    def peadj_table(self) -> pd.DataFrame | None:
+        """Return forcing diagnostics, or None when local-flow modeling is disabled."""
+        if not self.localflow_logic:
+            return None
+        return nwsrfs.FA.peadj_table.fget(self)
 
     @property
     def forcings(self) -> dict[str, pd.DataFrame]:
