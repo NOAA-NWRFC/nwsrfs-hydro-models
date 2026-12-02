@@ -40,6 +40,11 @@ class _NwrfcAcPrep:
     disabled. The combined SAC-Snow wrapper still runs with dummy snow parameters
     and zero initial snow storage.
 
+    Local-flow inputs require exactly one ``forcing_por_<zone>.csv`` per
+    SAC-SMA zone, with ``map_mm`` and ``mat_degc`` columns in every file.
+    Filenames must match the parameter zone names; columns are aligned by
+    those identities rather than file position.
+
     .. rubric:: PTPS input
 
     The following precipitation typing requirements apply when SNOW-17 is enabled.
@@ -151,37 +156,8 @@ class _NwrfcAcPrep:
             #Read in files
             self._load_files()
 
-            #Catalog nwsrfs model being utilized
-            self._interrogate_pars()
-
-            #Validate SNOW-17 and precipitation typing logic
-            self._typing_check()
-
-            #Extract time vectors
-            if not self.localflow_logic and not self.upflow_logic:
-                raise ValueError('No local-flow zones or upstream flow inputs are available.')
-            time_source = self.forcings_raw['map'] if self.localflow_logic else self.upflow
-            self.dates = time_source.index.rename('datetime')
-            self.year = self.dates.year.to_numpy()
-            self.month = self.dates.month.to_numpy()
-            self.day = self.dates.day.to_numpy()
-            self.hour = self.dates.hour.to_numpy()
-            if self.upflow_logic and not self.upflow.index.equals(self.dates):
-                raise ValueError('Forcing and upstream flow timestamps must match.')
-
-            #Model timestep in hours
-            self.dt_hours = int(utils._define_timestep_sec(self.year, self.month, self.day, self.hour)/3600)
-
-            # If a routing only reach only set forcings to None, otherwise assign zones to each DataFrame's column names
-            if not self.localflow_logic:
-                self.forcings_raw = None
-            else:
-                self.forcings_raw = {key: df.set_axis(self.zone_names, axis=1) for key, df in self.forcings_raw.items()}
-
-            #If a routing component, assign upflow names to columns
-            if self.upflow_logic:
-                self.upflow = self.upflow.set_axis(self.upflow_names, axis=1)
-
+            #Get time attributes
+            self._interrogate_time()
 
     def _validate_contents(self):
 
@@ -251,6 +227,13 @@ class _NwrfcAcPrep:
         #Make par file edits for CHANLOSS
         self.pars = self._cl_parfile_edits(self.pars)
 
+        #Catalog nwsrfs model being utilized
+        self._interrogate_pars()
+
+        #Reject configurations with neither local flow nor upstream inputs.
+        if not self.localflow_logic and not self.upflow_logic:
+            raise ValueError('No local-flow zones or upstream flow inputs are available.')
+
         #Read daily flow file
         self.daily_flow = pd.read_csv(self.daily_flow_path)
         self.daily_flow.index = pd.to_datetime(self.daily_flow[['year', 'month', 'day']])
@@ -258,32 +241,39 @@ class _NwrfcAcPrep:
         self.daily_flow.drop(drop_cols,axis=1,inplace=True,errors='ignore')
         self.daily_flow =self.daily_flow.resample('6h').ffill()
 
-        localflow = ((self.pars.type == 'sac') & self.pars.zone.str.contains('-')).any()
-        if localflow and self.forcings_por_df.empty:
+        if self.localflow_logic and self.forcings_por_df.empty:
             raise ValueError('POR forcing csv files are missing. Files must start with forcing_por_*.')
         self.forcings_raw = None
         self.ptps_logic = False
         self.area_elev = None
-        if localflow:
+        if self.localflow_logic:
+            #Validate forcing file names.
+            forcing_zones = [os.path.splitext(name)[0].removeprefix('forcing_por_')
+                             for name in self.forcings_por_df.file_name]
+            if len(self.zone_names) != len(forcing_zones) or set(forcing_zones) != set(self.zone_names):
+                raise ValueError(
+                    'Forcing filenames must match the SAC-SMA parameter zones exactly: '
+                    'provide one forcing_por_<zone>.csv per zone. '
+                    f'Expected {self.zone_names}; found {forcing_zones}.')
             #Read forcing file data as DataFrame and reconstruct as a dictionary with each forcing as a key
             forcings_import = self._read_tsfiles(self.forcings_por_df, drop_cols)
             #PTPS is usable only when it is supplied for every forcing file.
-            self.ptps_logic = all('ptps' in forcing.columns for forcing in forcings_import)
-            #Validate typing inputs after identifying whether SNOW-17 is enabled.
-            if self.area_elev_logic:
-                self.area_elev = pd.read_csv(self.area_elev_path, index_col=0)
-                self.area_elev.index.name = 'quantile'
-                self.area_elev = self.area_elev.sort_index(axis=1)
-            else:
-                self.area_elev = None
+            has_ptps = ['ptps' in forcing.columns for forcing in forcings_import]
+            self.ptps_logic = all(has_ptps)
+            self._typing_check(any_ptps=any(has_ptps))
 
             #Create lists for each type of forcing
             map_list, mat_list, ptps_list = [], [], []
-            for i, forcing in enumerate(forcings_import):
-                map_list.append(forcing.loc[:, 'map_mm'].rename(f'zone_{i}'))
-                mat_list.append(forcing.loc[:, 'mat_degc'].rename(f'zone_{i}'))
+            for zone, forcing in zip(forcing_zones, forcings_import):
+                missing = {'map_mm', 'mat_degc'} - set(forcing.columns)
+                if missing:
+                    raise ValueError(
+                        f'Forcing file for zone {zone} is missing required columns: '
+                        + ', '.join(sorted(missing)) + '.')
+                map_list.append(forcing.loc[:, 'map_mm'].rename(zone))
+                mat_list.append(forcing.loc[:, 'mat_degc'].rename(zone))
                 if self.ptps_logic:
-                    ptps_list.append(forcing.loc[:, 'ptps'].rename(f'zone_{i}'))
+                    ptps_list.append(forcing.loc[:, 'ptps'].rename(zone))
 
             #PTPS will be calculated separately when area-elevation data is needed.
             self.forcings_raw = {
@@ -292,6 +282,13 @@ class _NwrfcAcPrep:
             }
             if self.ptps_logic:
                 self.forcings_raw['ptps'] = pd.concat(ptps_list, axis=1)
+            self.forcings_raw = {key: frame.reindex(columns=self.zone_names)
+                                 for key, frame in self.forcings_raw.items()}
+
+            if self.area_elev_logic:
+                self.area_elev = pd.read_csv(self.area_elev_path, index_col=0)
+                self.area_elev.index.name = 'quantile'
+                self.area_elev = self.area_elev.sort_index(axis=1)
 
         #If exists, read in instantaneous flow file
         if self.inst_flow_logic:
@@ -307,17 +304,17 @@ class _NwrfcAcPrep:
             reference = upflow_import[0].index
             if len(reference) < 2 or not reference.is_unique or not reference.is_monotonic_increasing:
                 raise ValueError('Upstream flow timestamps must be unique, increasing, and contain at least two rows.')
+            #Validate upstream flow file names.
             reach_names = [os.path.splitext(name)[0].removeprefix('upflow_')
                            for name in self.upflow_df.file_name]
-            expected = set(self.pars.loc[self.pars.type == 'lagk', 'zone'])
-            if len(set(reach_names)) != len(reach_names) or set(reach_names) != expected:
+            if len(reach_names) != len(self.upflow_names) or set(reach_names) != set(self.upflow_names):
                 raise ValueError('Upstream flow filenames must match the Lag-K parameter reaches.')
             for frame in upflow_import:
                 if not frame.index.equals(reference):
                     raise ValueError('All upstream flow files must have identical timestamps.')
             self.upflow = pd.concat(
                 [frame.flow_cfs.rename(name) for frame, name in zip(upflow_import, reach_names)],
-                axis=1).reindex(columns=sorted(expected))
+                axis=1).reindex(columns=self.upflow_names)
         else:
             self.upflow = None
 
@@ -336,11 +333,6 @@ class _NwrfcAcPrep:
         else:
             self.localflow_logic = False
         
-        #raise error if the zones listed in pars_optimal.csv doesn't match the zones with a forcing file
-        if self.localflow_logic and self.n_zones != len(self.forcings_por_df):
-            raise ValueError(
-                    "The number of zones in pars_optimal.csv must match the number of forcing files.")
-
         if self.localflow_logic:
 
             #Identify if snow17 parameters are provided.
@@ -409,17 +401,21 @@ class _NwrfcAcPrep:
         else:
             self.chanloss_logic = False
 
-    def _typing_check(self):
+    def _typing_check(self, any_ptps: bool):
         '''
         Evaluates logic attributes regarding typing and throws an error when ambiguous inputs are passed
-        (e.g. typing forcing with no SNOW-17 parameters, both RSnwElev parameter AND ptps forcings)
+        (e.g. typing forcing with no SNOW-17 parameters, both RSnwElev parameter AND ptps forcings).
+
+        Args:
+            any_ptps (bool): Whether any forcing file contains a PTPS column.
+                Unlike ptps_logic, this also detects partial PTPS coverage.
         '''
 
         if not self.localflow_logic:
             return
 
         #Raise error if PTPS forcings or area elevation curve is supplied without SNOW-17 parameters
-        if not self.snow17_logic and (self.ptps_logic or self.area_elev_logic):
+        if not self.snow17_logic and (any_ptps or self.area_elev_logic):
             raise ValueError(
                 'Ambiguous precipitation typing inputs: without SNOW-17 model parameters '
                 'all ptps columns should be removed from forcing files. '
@@ -435,6 +431,37 @@ class _NwrfcAcPrep:
                 raise ValueError(
                     'Precipitation typing requires a ptps column in every forcing file '
                     'or a single area_elev* csv file.')
+
+    def _interrogate_time(self):
+        '''
+        Set simulation time attributes after input files have been loaded.
+
+        Use the precipitation forcing index for local-flow configurations and
+        the upstream flow index for routing-only configurations. Set ``dates``
+        with index name ``datetime``, derive the ``year``, ``month``, ``day``,
+        and ``hour`` arrays, and calculate ``dt_hours`` from the mean interval
+        between timestamps, converted to integer hours.
+
+        When upstream inputs accompany local forcings, their timestamp indexes
+        must match exactly. This method does not validate timestep regularity
+        or supported timestep values; model wrappers perform those checks.
+
+        Raises:
+            ValueError: Forcing and upstream flow timestamp indexes differ.
+        '''
+
+        time_source = self.forcings_raw['map'] if self.localflow_logic else self.upflow
+        self.dates = time_source.index.rename('datetime')
+        self.year = self.dates.year.to_numpy()
+        self.month = self.dates.month.to_numpy()
+        self.day = self.dates.day.to_numpy()
+        self.hour = self.dates.hour.to_numpy()
+        if self.upflow_logic and not self.upflow.index.equals(self.dates):
+            raise ValueError('Forcing and upstream flow timestamps must match.')
+
+        #Model timestep in hours
+        self.dt_hours = int(utils._define_timestep_sec(self.year, self.month, self.day, self.hour)/3600)
+
 
     def _cl_parfile_edits(self, pars:pd.DataFrame):
         '''
@@ -531,6 +558,11 @@ class NwsrfsRun(_NwrfcAcPrep,
     configuration. Precipitation is treated as rain and PTPS adjustments are
     disabled. The combined SAC-Snow wrapper still runs with dummy snow parameters
     and zero initial snow storage.
+
+    Local-flow inputs require exactly one ``forcing_por_<zone>.csv`` per
+    SAC-SMA zone, with ``map_mm`` and ``mat_degc`` columns in every file.
+    Filenames must match the parameter zone names; columns are aligned by
+    those identities rather than file position.
 
     .. rubric:: PTPS input
 
