@@ -4,6 +4,15 @@ Release notes
 1.1.0 (unreleased)
 ------------------
 
+Compatibility and installation
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+* Require Python 3.11 or newer, dropping Python 3.10 support. Extend CI and
+  wheel builds through Python 3.14.
+* Build macOS wheels with static Fortran runtime libraries from a macOS 11
+  toolchain to match their deployment target. Add checks that the compiled
+  extension targets macOS 11 and does not depend on Fortran runtime dylibs.
+
 Simulation workflow
 ~~~~~~~~~~~~~~~~~~~
 
@@ -38,6 +47,17 @@ Simulation workflow
   setup fails. Updates change existing parameter values while retaining
   metadata; missing replacement values retain the previous value. Unknown,
   duplicate, or missing parameter names are rejected.
+* Fix routing-only initialization without local forcing files. These runs use
+  upstream-flow timestamps and ignore existing forcing files; precipitation
+  typing is not required. Daily observations remain required. The
+  ``fa_factors``, ``forcings_climo``, and ``peadj_table`` diagnostics return
+  ``None``. Consumptive use requires local forcings for PET and is rejected
+  in routing-only configurations.
+* Match forcing files to SAC-SMA zones and upstream-flow files to Lag-K
+  reaches by name rather than position. Require ``map_mm`` and ``mat_degc``
+  in every local forcing file. Upstream timestamps must be unique,
+  increasing, contain at least two rows, and agree across reaches and with
+  local forcing timestamps when local flow is modeled.
 
 Updating simulation calls
 ^^^^^^^^^^^^^^^^^^^^^^^^^
@@ -48,7 +68,25 @@ the selected hydrograph's parameters. ``uh``, ``return_uh()``, and
 hydrograph, hydrograph and routed-flow outputs have one column for the shared
 parameter set; SAC-Snow runoff and states retain their individual zone columns.
 
+Rename input files if needed so that each ``forcing_por_<zone>.csv`` matches
+a SAC-SMA parameter zone and each ``upflow_<reach>.csv`` matches a Lag-K
+parameter reach. Missing, extra, or mismatched files now raise an error.
+
 See :class:`~nwsrfs_py.simulation.NwsrfsRun` for the input-file conventions.
+
+Bundled examples
+~~~~~~~~~~~~~~~~
+
+* Add four calibrated datasets to ``NwsrfsRun.load_example()`` alongside
+  ``NRKW1`` and ``SFLN2``:
+
+  * ``DSBT2``: One zone at a 3-hour timestep, with SNOW-17 disabled and a
+    supplied-ordinate unit hydrograph.
+  * ``FSSO3``: One zone at a 6-hour timestep, with PTPS calculated from
+    temperature and an area-elevation distribution, and a gamma hydrograph.
+  * ``WCHW1``: Two zones at a 6-hour timestep sharing one gamma hydrograph.
+  * ``WGCM8``: Two zones at a 6-hour timestep sharing one supplied-ordinate
+    hydrograph.
 
 Model wrappers
 ~~~~~~~~~~~~~~
@@ -63,13 +101,18 @@ Model wrappers
   choices (1 through 12 hours); ``Consuse`` requires daily inputs.
   Because local-flow ``NwsrfsRun`` configurations use ``FA``, they also
   require a supported subdaily timestep, even with forcing adjustments off.
+* Fix Lag-K routing to use the selected timestep instead of hardcoded
+  six-hour timing. Correct pure-lag routing when attenuation is zero, expand
+  storage and carryover capacity for long lags and short runs, and prevent
+  negative intermediate flows during quarter-step attenuation calculations.
 * Reject fractional, boolean, or unsupported unit hydrograph timesteps
   instead of silently truncating them. Pass integer values such as ``6``
   rather than floats such as ``6.0``. Hydrograph output indexes express
   elapsed hours as integers.
-* Fix invalid-timestamp checks in routing, forcing-adjustment, precipitation-
-  typing, and consumptive-use wrappers to raise ``ValueError`` rather than
-  failing on misspelled exception names.
+* Fix invalid-timestamp checks in SAC-Snow, routing, forcing-adjustment,
+  precipitation-typing, and consumptive-use wrappers to raise ``ValueError``
+  rather than failing on misspelled exception names. Also fix the ``FAPars``
+  check for insufficient monthly coverage when climatology is not supplied.
 * Allow negative SAC-SMA ``SIDE`` values by excluding that parameter from
   the general nonnegative-parameter check.
 * Add DataFrame accessors for inspecting input tables: ``FA.peadj_table``,
