@@ -159,7 +159,7 @@ class SacSnowPars:
 
         #check to make there are no gaps in the timeseries
         if not utils._validate_timestep(self.dt_seconds,self.year, self.month, self.day, self.hour):
-            raise Values("Time arrays (year, month, day, hour) cannot have gaps or duplicates")
+            raise ValueError("Time arrays (year, month, day, hour) cannot have gaps or duplicates")
 
         #When using spin up a minmum one water year is required
         # min_required_steps = int(365 * (86400 / self.dt_seconds))
@@ -1836,7 +1836,7 @@ class FAPars:
 
         #Check that the run is longer than one year when climo is none
         if (self.climo is None) and (len(np.unique(self.month)) < 12):
-            raise ValuesError("When climo is not supplied, Time arrays (year, month, day, hour) must at least be one year long")
+            raise ValueError("When climo is not supplied, Time arrays (year, month, day, hour) must at least be one year long")
 
         #check that pars, area, alat are a 1d array
         if not utils._validate_nd_array(self.pars, self.area, self.alat):
