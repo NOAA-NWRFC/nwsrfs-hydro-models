@@ -106,7 +106,7 @@ def adjustq_w_sim_baseline():
 @pytest.fixture(scope="session")
 def adjustq_wout_sim():
     """Provides a pre-loaded adjustq without simulation file."""
-    return adjustq.AdjustQ.load_example(sim=False)
+    return adjustq.AdjustQ.load_example(sim=False, dt_hours=6)
 
 @pytest.fixture(scope="session")
 def adjustq_wout_sim_baseline():

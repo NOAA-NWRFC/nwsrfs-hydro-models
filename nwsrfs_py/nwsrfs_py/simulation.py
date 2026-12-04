@@ -650,6 +650,7 @@ class NwsrfsRun(_NwrfcAcPrep,
 
         zone_names (tuple):  Names of zones modeled in basin.
         cu_names (tuple):  Names of consuse zones modeled in basin.
+        n_zones (integer):  Number of zones in the configuration.
         daily_flow (pd.DataFrame):  Daily mean observed flow.
         inst_flow (pd.DataFrame|None):  Instantaneous observed flow.
         upflow (pd.DataFrame|None): Upstream flow derived from the :class:`adjustq.AdjustQ`.
@@ -666,7 +667,6 @@ class NwsrfsRun(_NwrfcAcPrep,
         upflow_logic (bool): Logic if :class:`~nwsrfs_py.nwsrfs.Lagk` model exist in configuration.
         chanloss_logic (bool): Logic if :class:`~nwsrfs_py.nwsrfs.Chanloss` model exist in configuration.
         consuse_logic (bool): Logic if :class:`~nwsrfs_py.nwsrfs.Consuse` model exist in configuration.
-        n_zones (integer):  Number of zones in the configuration.
         snow17_logic (bool): ``True`` when SNOW-17 parameters other than ``alat``
             are present; otherwise ``False`` for local-flow configurations.
         ptps_logic (bool): ``True`` when every forcing CSV contains a ``ptps``
@@ -1640,32 +1640,88 @@ class NwsrfsRun(_NwrfcAcPrep,
 
     @classmethod
     def load_example(cls, lid:str='NRKW1', **kwargs):
-        '''
-        Generates a :class:`NwsrfsRun` for the package provided example data.
+        """
+        Load and run a bundled example using its calibrated parameters.
 
-        Example data are NWRFC auto calibration results for two locations:
+        Six examples demonstrate different model configurations. Timesteps are
+        inferred from the forcing data, and the model components are selected
+        from the parameter files.
 
-        * **NRKW1**: Nooksack River at North Cedarville, WA (USGS-12210700).  The following models are being utilized: :class:`~nwsrfs_py.nwsrfs.SacSnow`, :class:`~nwsrfs_py.nwsrfs.GammaUh`, :class:`~nwsrfs_py.nwsrfs.Lagk`.
-        * **SFLN2**: Salmon Falls Creek NR San Jacinto NV (USGS 13105000).  The following models are being utilized: :class:`~nwsrfs_py.nwsrfs.SacSnow`, :class:`~nwsrfs_py.nwsrfs.GammaUh`, :class:`~nwsrfs_py.nwsrfs.Chanloss`, :class:`~nwsrfs_py.nwsrfs.Consuse`.
+        * **DSBT2**: Sabana River near De Leon, TX (USGS 08099300).
+          One zone with a 3-hour timestep. Uses
+          :class:`~nwsrfs_py.nwsrfs.SacSnow` and
+          :class:`~nwsrfs_py.nwsrfs.OrdinatesUh`, with snow modeling disabled
+          (``snow17_logic = False``).
+        * **FSSO3**: Nehalem River at Foss, OR (USGS 14301000).
+          One zone with a 6-hour timestep. Uses
+          :class:`~nwsrfs_py.nwsrfs.RSnwElev`,
+          :class:`~nwsrfs_py.nwsrfs.SacSnow`, and
+          :class:`~nwsrfs_py.nwsrfs.GammaUh`. Precipitation typing is derived
+          from temperature and the area-elevation distribution.
+        * **NRKW1**: Nooksack River at North Cedarville, WA (USGS 12210700).
+          Two zones with a 6-hour timestep. Uses
+          :class:`~nwsrfs_py.nwsrfs.SacSnow`,
+          :class:`~nwsrfs_py.nwsrfs.GammaUh`, and
+          :class:`~nwsrfs_py.nwsrfs.Lagk` to include upstream flow.
+        * **SFLN2**: Salmon Falls Creek near San Jacinto, NV (USGS 13105000).
+          Two basin zones and one consumptive-use zone with a 6-hour timestep.
+          Uses :class:`~nwsrfs_py.nwsrfs.SacSnow`,
+          :class:`~nwsrfs_py.nwsrfs.GammaUh`,
+          :class:`~nwsrfs_py.nwsrfs.Chanloss`, and
+          :class:`~nwsrfs_py.nwsrfs.Consuse`.
+        * **WCHW1**: Sauk River above White Chuck River, WA (USGS 12186000).
+          Two zones with a 6-hour timestep. Uses
+          :class:`~nwsrfs_py.nwsrfs.SacSnow` and a shared
+          :class:`~nwsrfs_py.nwsrfs.GammaUh` (``shared_uh_logic = True``).
+        * **WGCM8**: Middle Fork Flathead River near West Glacier, MT
+          (USGS 12358500). Two zones with a 6-hour timestep. Uses
+          :class:`~nwsrfs_py.nwsrfs.SacSnow` and a shared
+          :class:`~nwsrfs_py.nwsrfs.OrdinatesUh` (``shared_uh_logic = True``).
 
-        Any optional arguments associated with :class:`NwsrfsRun`, can be passed.
+        Monthly climatological forcing adjustments are enabled by default via
+        :class:`~nwsrfs_py.nwsrfs.FA`. For **DSBT2**, the bundled FA parameters
+        leave the forcings unchanged, effectively disabling these adjustments
+        even when ``forcing_adj=True``. Optional arguments to
+        :class:`NwsrfsRun` can be passed as keyword arguments.
 
         Args:
-            lid (str):  Five letter identifier of example data.  Input can either be ``'NRKW1'`` or ``'SFLN2'``.  Default: ``'NRKW1'``.
-            **kwargs: Optional keyword arguments passed to :class:`NwsrfsRun`. 
+            lid (str): Case-insensitive, five-character station identifier.
+                Available examples are ``'DSBT2'``, ``'FSSO3'``, ``'NRKW1'``,
+                ``'SFLN2'``, ``'WCHW1'``, and ``'WGCM8'``.
+                Defaults to ``'NRKW1'``.
+            **kwargs: Optional keyword arguments passed to :class:`NwsrfsRun`.
 
                 Common options include:
 
-                * **forcing_adj** (bool | list[str]): Apply monthly climatological adjustments. Default: ``True``. 
-                * **return_inst** (bool): Return instantaneous vs. period-average flow. Default: ``True``. 
-                * **shift_sf** (bool): Shift streamflow forward one timestep. Default: ``True``.
-        '''
+                * **forcing_adj** (bool | list[str]): Apply monthly
+                  climatological forcing adjustments. Defaults to ``True``.
+                * **return_inst** (bool): Return instantaneous flow when
+                  ``True``, or period-average flow when ``False``.
+                  Defaults to ``True``.
+                * **shift_sf** (bool): Shift streamflow forward one timestep.
+                  Defaults to ``True``.
+
+        Returns:
+            NwsrfsRun: Initialized model with the example simulation completed.
+
+        Raises:
+            ValueError: If ``lid`` is not a recognized station identifier.
+
+        Examples:
+            >>> model = NwsrfsRun.load_example('FSSO3', forcing_adj=False)
+            >>> model.dt_hours
+            6
+        """
 
         lid = lid.upper()
         # Define the mapping within the method to keep it clean
         config = {
+            'DSBT2': 'results_por_01',
+            'FSSO3': 'results_por_01',
             'NRKW1': 'results_por_02',
-            'SFLN2': 'results_por_01'
+            'SFLN2': 'results_por_01',
+            'WCHW1': 'results_por_01',
+            'WGCM8': 'results_por_01',
         }
 
         #Throw an error if the lid argument passed is not recognized.

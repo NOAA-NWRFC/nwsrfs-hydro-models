@@ -1722,6 +1722,11 @@ class FAPars:
 
     pet is calculated from adjusted MAT using the Hargreaves–Samani method and zone latitude. Pass forcings=None for PET and supply peadj_m to convert adjusted PET to evaporation demand.
 
+    Use ``-999.0`` in ``limits`` to select the default climatology-based bounds
+    instead of explicit FA limits. For example, ``np.full((12, 2), -999.0)``
+    selects default lower and upper bounds for all 12 months. Default bounds are 10% below and above climatology for MAP,
+    MAT, and PET, and 25% below and above climatology for PTPS.
+
     This class supports vectorized execution across multiple zones and timesteps simultaneously. 
     Input arrays should adhere to the following shape conventions:
     
@@ -1762,7 +1767,8 @@ class FAPars:
 
         area (np.ndarray): Array of each zone's area (units: km**2).
         alat (np.ndarray): Array of each zone's centroid latitude (units: decimal degrees).
-        limits (np.ndarray): Contains the forcing adjustment upper and lower limits for each of the 12 months. Units vary by forcing type (see above).
+        limits (np.ndarray): Monthly forcing adjustment limits, with lower bounds in column 0 and upper bounds in column 1.
+            Use ``-999.0`` to select the default climatology-based bounds (see above). Units vary by forcing type.
         forcings (np.ndarray | None):  Input forcings to adjust using pars and limits. ``None`` must be passed for pet.  Units vary by forcing type (see above).
         peadj_m (np.ndarray | None):  Input required for ``PET`` forcing adjustment.  Contains potential evaporation adjustment factors [pet -> etd] for each of the 12 months [Not required for other forcing types] (units: NA).
         climo (np.ndarray | None): Optional input to provide the monthly climatology which will be used the limits parameter to establish allowable adjustments.  Otherwise climatology 

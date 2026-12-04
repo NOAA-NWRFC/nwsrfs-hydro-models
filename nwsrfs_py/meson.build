@@ -203,6 +203,57 @@ all_package_files = files(
   'nwsrfs_py/data/NRKW1/results_por_02/optimal_states_6hr.csv',
   'nwsrfs_py/data/NRKW1/results_por_02/lagk_tables.csv',
 
+  # DSBT2 Data
+  'nwsrfs_py/data/DSBT2/__init__.py',
+  'nwsrfs_py/data/DSBT2/FIXED_UHG_pars_default.csv',
+  'nwsrfs_py/data/DSBT2/FIXED_UHG_pars_limits.csv',
+  'nwsrfs_py/data/DSBT2/flow_daily_DSBT2.csv',
+  'nwsrfs_py/data/DSBT2/flow_instantaneous_DSBT2.csv',
+  'nwsrfs_py/data/DSBT2/forcing_por_DSBT2-1.csv',
+
+  # DSBT2 Results
+  'nwsrfs_py/data/DSBT2/results_por_01/__init__.py',
+  'nwsrfs_py/data/DSBT2/results_por_01/pars_optimal.csv',
+
+  # FSSO3 Data
+  'nwsrfs_py/data/FSSO3/__init__.py',
+  'nwsrfs_py/data/FSSO3/area_elevation_FSSO3.csv',
+  'nwsrfs_py/data/FSSO3/flow_daily_FSSO3.csv',
+  'nwsrfs_py/data/FSSO3/flow_instantaneous_FSSO3.csv',
+  'nwsrfs_py/data/FSSO3/forcing_por_FSSO3-1.csv',
+  'nwsrfs_py/data/FSSO3/pars_default.csv',
+  'nwsrfs_py/data/FSSO3/pars_limits.csv',
+
+  # FSSO3 Results
+  'nwsrfs_py/data/FSSO3/results_por_01/__init__.py',
+  'nwsrfs_py/data/FSSO3/results_por_01/pars_optimal.csv',
+
+  # WCHW1 Data
+  'nwsrfs_py/data/WCHW1/__init__.py',
+  'nwsrfs_py/data/WCHW1/flow_daily_WCHW1.csv',
+  'nwsrfs_py/data/WCHW1/flow_instantaneous_WCHW1.csv',
+  'nwsrfs_py/data/WCHW1/forcing_por_WCHW1-1.csv',
+  'nwsrfs_py/data/WCHW1/forcing_por_WCHW1-2.csv',
+  'nwsrfs_py/data/WCHW1/pars_default.csv',
+  'nwsrfs_py/data/WCHW1/pars_limits.csv',
+
+  # WCHW1 Results
+  'nwsrfs_py/data/WCHW1/results_por_01/__init__.py',
+  'nwsrfs_py/data/WCHW1/results_por_01/pars_optimal.csv',
+
+  # WGCM8 Data
+  'nwsrfs_py/data/WGCM8/__init__.py',
+  'nwsrfs_py/data/WGCM8/flow_daily_WGCM8.csv',
+  'nwsrfs_py/data/WGCM8/flow_instantaneous_WGCM8.csv',
+  'nwsrfs_py/data/WGCM8/forcing_por_WGCM8-1.csv',
+  'nwsrfs_py/data/WGCM8/forcing_por_WGCM8-2.csv',
+  'nwsrfs_py/data/WGCM8/pars_default.csv',
+  'nwsrfs_py/data/WGCM8/pars_limits.csv',
+
+  # WGCM8 Results
+  'nwsrfs_py/data/WGCM8/results_por_01/__init__.py',
+  'nwsrfs_py/data/WGCM8/results_por_01/pars_optimal.csv',
+
   # Adjustq check
   'nwsrfs_py/data/Adjustq_check/__init__.py',
   'nwsrfs_py/data/Adjustq_check/NRKW1_w_sim.csv',
