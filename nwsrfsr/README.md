@@ -1,84 +1,74 @@
 # nwsrfsr
 
-
 <!-- badges: start -->
-
-[![CRAN
-status](https://www.r-pkg.org/badges/version/nwsrfsr.png)](https://cran.r-project.org/package=nwsrfsr)
-[![Test R
-Package](https://github.com/NOAA-NWRFC/nwsrfs-hydro-models/actions/workflows/test-r.yml/badge.svg)](https://github.com/NOAA-NWRFC/nwsrfs-hydro-models/actions/workflows/test-r.yml)
+[![CRAN status](https://www.r-pkg.org/badges/version/nwsrfsr)](https://cran.r-project.org/package=nwsrfsr)
+[![Test R Package](https://github.com/NOAA-NWRFC/nwsrfs-hydro-models/actions/workflows/test-r.yml/badge.svg)](https://github.com/NOAA-NWRFC/nwsrfs-hydro-models/actions/workflows/test-r.yml)
 <!-- badges: end -->
 
-R package interface to the NWSRFS (National Weather Service River
-Forecast System) Fortran hydrologic models: SAC-SMA, SNOW-17, Unit
-Hydrograph, Lag-K, Chanloss, and Consuse.
+R package interface to the NWSRFS (National Weather Service River Forecast System)
+Fortran hydrologic models: SAC-SMA, SNOW-17, Unit Hydrograph, Lag-K, Chanloss, and Consuse.
 
-Provides both [low-level Fortran
-wrappers](#running-individual-model-components) and a [high-level
-orchestration layer](#quick-start) that reads NWRFC autocalibration
-directories, auto-detects model components, and runs the full model
-chain. Also includes [plotting and validation
-utilities](#plotting-and-validation-utilities) (`ggplot2`) and an
-[AdjustQ module](#adjustq-preprocessing) for preprocessing upstream
-flow.
+Provides both [low-level Fortran wrappers](#running-individual-model-components) and a
+[high-level orchestration layer](#quick-start) that reads NWRFC autocalibration
+directories, auto-detects model components, and runs the full model chain. Also includes
+[plotting and validation utilities](#plotting-and-validation-utilities) (`ggplot2`) and
+an [AdjustQ module](#adjustq-preprocessing) for preprocessing upstream flow.
 
-[Full
-documentation](https://noaa-nwrfc.github.io/nwsrfs-hydro-models/r/) \|
-`vignette("nwsrfsr")`
+[Full documentation](https://noaa-nwrfc.github.io/nwsrfs-hydro-models/r/) | `vignette("nwsrfsr")`
 
 ## Installation
 
 From [CRAN](https://cran.r-project.org/package=nwsrfsr):
 
-``` r
+```r
 install.packages("nwsrfsr")
 ```
 
-For development, using [pixi](https://pixi.prefix.dev/) to run the repo
-tasks:
+For development, using [pixi](https://pixi.prefix.dev/) to run the repo tasks:
 
-``` bash
+```bash
 pixi run install-r
 ```
 
-R itself is a system install, not managed by pixi. See the [top-level
-README](https://github.com/NOAA-NWRFC/nwsrfs-hydro-models#development-environment-for-compiling-from-source)
-and `dev/README.md` for one time setup.
+R itself is a system install, not managed by pixi. See the
+[top-level README](https://github.com/NOAA-NWRFC/nwsrfs-hydro-models#development-environment-for-compiling-from-source)
+and `dev/README.md` for one-time setup.
 
 Or the development version from R:
 
-``` r
+```r
 # install.packages("devtools")
 devtools::install_github("NOAA-NWRFC/nwsrfs-hydro-models", subdir = "nwsrfsr")
 ```
 
 Or from a local clone:
 
-``` bash
+```bash
 R CMD INSTALL nwsrfsr
 ```
 
-Installing from source requires `gfortran` for compiling the Fortran
-code.
+Installing from source requires `gfortran` for compiling the Fortran code.
 
 ## Quick Start
 
 [`load_example()`](https://noaa-nwrfc.github.io/nwsrfs-hydro-models/r/reference/load_example.html)
-runs the full model chain on bundled data and returns an `nwsrfs_run`
-object:
+runs the full model chain on bundled data and returns an `nwsrfs_run` object:
 
-``` r
+```r
 library(nwsrfsr)
 
-# NRKW1: Nooksack River — 2 SAC-SMA/SNOW17 zones + 3 Lag-K upstream tribs
+# NRKW1: Nooksack River — 2 SAC-SMA/SNOW-17 zones + 3 Lag-K upstream tribs
 run = load_example("NRKW1")
 print(run)
 #> NWSRFS Model Run
 #>   Zones:     NRKW1-1, NRKW1-2
+#>   UH type:   gamma
 #>   Timestep:  6 hours
 #>   Length:    62820 timesteps
 #>   Components:
 #>     SAC-SMA/SNOW17/UH: TRUE
+#>     SNOW-17:           TRUE
+#>     RSnwElev (PTPS):   FALSE
 #>     Lag-K:             TRUE
 #>     Chanloss:          FALSE
 #>     Consuse:           FALSE
@@ -88,19 +78,21 @@ run2 = load_example("SFLN2")
 print(run2)
 #> NWSRFS Model Run
 #>   Zones:     SFLN2-1, SFLN2-2, SFLN2-CU
+#>   UH type:   gamma
 #>   Timestep:  6 hours
 #>   Length:    62828 timesteps
 #>   Components:
 #>     SAC-SMA/SNOW17/UH: TRUE
+#>     SNOW-17:           TRUE
+#>     RSnwElev (PTPS):   FALSE
 #>     Lag-K:             FALSE
 #>     Chanloss:          TRUE
 #>     Consuse:           TRUE
 ```
 
-The `$sim` element is the simulated streamflow vector (cfs, 6-hour
-timestep):
+The `$sim` element is the simulated streamflow vector (cfs, at the model timestep):
 
-``` r
+```r
 summary(run$sim)
 #>    Min. 1st Qu.  Median    Mean 3rd Qu.    Max.
 #>   561.6  1894.5  2888.4  3590.3  4302.7 52279.9
@@ -111,24 +103,22 @@ plot(run$sim, type = "l", ylab = "Flow (cfs)", main = "NRKW1 Simulated Flow")
 You can also run from an NWRFC autocalibration directory on disk via
 [`nwsrfs_run()`](https://noaa-nwrfc.github.io/nwsrfs-hydro-models/r/reference/nwsrfs_run.html):
 
-``` r
-# example, assuming you have downloaded the sameple data: https://doi.org/10.5281/zenodo.18829935
+```r
+# Example, assuming you have downloaded the sample data: https://doi.org/10.5281/zenodo.18829935
 run = nwsrfs_run("nwsrfs-ac-sample-runs/1zone/FSSO3")
 ```
 
 Sample autocalibration data for 5 basins is available from the
-[autocalibration
-repository](https://github.com/NOAA-NWRFC/nwsrfs-hydro-autocalibration)
-and archived on [Zenodo (DOI:
-10.5281/zenodo.18829935)](https://doi.org/10.5281/zenodo.18829935).
+[autocalibration repository](https://github.com/NOAA-NWRFC/nwsrfs-hydro-autocalibration)
+and archived on [Zenodo (DOI: 10.5281/zenodo.18829935)](https://doi.org/10.5281/zenodo.18829935).
 
 ## Exploring Bundled Data
 
-The package ships example data for two stations. The parameter tables
-have columns `p_name` (unique ID), `name`, `type` (model component),
-`zone`, and `value`:
+The package ships example data for six calibrated basins (see
+[Bundled Datasets](#bundled-datasets)). The parameter tables have columns
+`p_name` (unique ID), `name`, `type` (model component), `zone`, and `value`:
 
-``` r
+```r
 head(nrkw1_pars)
 #>            p_name      name type  zone       value
 #> 1   init_co_MFNW1   init_co lagk MFNW1 247.4027145
@@ -139,10 +129,10 @@ head(nrkw1_pars)
 #> 6    ktbl_b_MFNW1    ktbl_b lagk MFNW1  -0.1514212
 ```
 
-Forcing data is a named list of data.frames, one per zone, with 6-hour
-timesteps:
+Forcing data is a named list of data.frames, one per zone, with 6-hour timesteps
+(3-hour for `DSBT2`):
 
-``` r
+```r
 names(nrkw1_forcing)
 #> [1] "NRKW1-1" "NRKW1-2"
 
@@ -156,10 +146,9 @@ head(nrkw1_forcing[["NRKW1-1"]])
 #> 6 1979    10   2    6      0   10.907    0
 ```
 
-Upstream flow data (NRKW1 only) is a named list of data.frames for each
-Lag-K reach:
+Upstream flow data (`NRKW1`) is a named list of data.frames for each Lag-K reach:
 
-``` r
+```r
 names(nrkw1_upflow)
 #> [1] "MFNW1" "NFNW1" "NSSW1"
 
@@ -175,12 +164,12 @@ head(nrkw1_upflow[["MFNW1"]])
 
 ## Running Individual Model Components
 
-The model chain can be run step-by-step using the low-level wrappers.
-This follows the same sequence the high-level
+The model chain can be run step-by-step using the low-level wrappers. This follows
+the same sequence the high-level
 [`load_example()`](https://noaa-nwrfc.github.io/nwsrfs-hydro-models/r/reference/load_example.html)
-uses internally: FA -\> SAC-SMA/SNOW17 -\> UH -\> Lag-K.
+uses internally: FA -> SAC-SMA/SNOW-17 -> UH -> Lag-K.
 
-``` r
+```r
 library(nwsrfsr)
 dt_hours = 6
 
@@ -243,10 +232,10 @@ See the API reference for each function:
 ## Updating Parameters
 
 [`update_pars()`](https://noaa-nwrfc.github.io/nwsrfs-hydro-models/r/reference/update_pars.html)
-modifies parameters in an existing run and re-runs the model chain. Pass
-a data.frame with `p_name` and `value` columns:
+modifies parameters in an existing run and re-runs the model chain. Pass a data.frame
+with `p_name` and `value` columns:
 
-``` r
+```r
 run = load_example("NRKW1")
 
 # See current uztwm (upper zone tension water max) values
@@ -271,11 +260,11 @@ load_example("NRKW1") |>
 
 ## Plotting and Validation Utilities
 
-When `ggplot2` is installed, `nwsrfsr` provides daily timestamp
-alignment, goodness-of-fit tables (`NSE`, `logNSE`, `KGE`, `PBIAS`,
-`RMSE`, `MAE`), and ready-made hydrological and validation diagnostics:
+When `ggplot2` is installed, `nwsrfsr` provides daily timestamp alignment,
+goodness-of-fit tables (`NSE`, `logNSE`, `KGE`, `PBIAS`, `RMSE`, `MAE`), and
+ready-made hydrological and validation diagnostics:
 
-``` r
+```r
 run = load_example("NRKW1")
 
 # Period-averaged daily discharge aligned with USGS gauges + skill metrics
@@ -305,18 +294,17 @@ plot_water_balance(run, type = "budyko")
 ## AdjustQ Preprocessing
 
 [AdjustQ](https://noaa-nwrfc.github.io/nwsrfs-hydro-models/r/reference/adjustq.html)
-replicates the CHPS FEWS AdjustQ tool, creating upstream flow time
-series (at `1`, `2`, `3`, `4`, `6`, `8`, `12`, or `24`-hour model
-timesteps) from any non-empty combination of daily observations,
-instantaneous observations, and simulation output. Inputs accept either
-`year`/`month`/`day`\[/`hour`\] columns or `date` (`Date`) / `datetime`
-(`POSIXct`) columns.
+replicates the CHPS FEWS AdjustQ tool, creating upstream flow time series (at
+`1`, `2`, `3`, `4`, `6`, `8`, `12`, or `24`-hour model timesteps) from any
+non-empty combination of daily observations, instantaneous observations, and
+simulation output. Inputs accept either `year`/`month`/`day`[/`hour`] columns
+or `date` (`Date`) / `datetime` (`POSIXct`) columns.
 
 The quickest way to run it is with
 [`adjustq_load_example()`](https://noaa-nwrfc.github.io/nwsrfs-hydro-models/r/reference/adjustq_load_example.html),
 which uses bundled NRKW1 data:
 
-``` r
+```r
 # With simulation (runs load_example("NRKW1") internally; dt_hours inferred as 6L)
 aq = adjustq_load_example(sim = TRUE)
 head(aq)
@@ -332,13 +320,12 @@ head(aq)
 aq2 = adjustq_load_example(sim = FALSE, dt_hours = 6L)
 ```
 
-To call
-[`adjustq()`](https://noaa-nwrfc.github.io/nwsrfs-hydro-models/r/reference/adjustq.html)
-manually with your own data (supplying any non-empty subset of
-`daily_flow`, `inst_flow`, and `sim` as an `nwsrfs_run` object or
-data.frame, and passing `dt_hours` explicitly whenever `sim = NULL`):
+To call [`adjustq()`](https://noaa-nwrfc.github.io/nwsrfs-hydro-models/r/reference/adjustq.html)
+manually with your own data (supplying any non-empty subset of `daily_flow`,
+`inst_flow`, and `sim` as an `nwsrfs_run` object or data.frame, and passing
+`dt_hours` explicitly whenever `sim = NULL`):
 
-``` r
+```r
 run = load_example("NRKW1")
 
 result = adjustq(
@@ -351,38 +338,42 @@ result = adjustq(
 ## Bundled Datasets
 
 | Object | Description |
-|----|----|
-| [`nrkw1_pars`](https://noaa-nwrfc.github.io/nwsrfs-hydro-models/r/reference/nrkw1_pars.html) | NRKW1 optimal parameters (366 rows) |
-| [`nrkw1_forcing`](https://noaa-nwrfc.github.io/nwsrfs-hydro-models/r/reference/nrkw1_forcing.html) | NRKW1 6-hour forcing, 2 zones |
-| [`nrkw1_upflow`](https://noaa-nwrfc.github.io/nwsrfs-hydro-models/r/reference/nrkw1_upflow.html) | NRKW1 upstream flow, 3 Lag-K reaches (MFNW1, NFNW1, NSSW1) |
-| [`nrkw1_daily_flow`](https://noaa-nwrfc.github.io/nwsrfs-hydro-models/r/reference/nrkw1_daily_flow.html) | NRKW1 observed daily streamflow |
-| [`nrkw1_inst_flow`](https://noaa-nwrfc.github.io/nwsrfs-hydro-models/r/reference/nrkw1_inst_flow.html) | NRKW1 observed 6-hour instantaneous flow |
-| [`sfln2_pars`](https://noaa-nwrfc.github.io/nwsrfs-hydro-models/r/reference/sfln2_pars.html) | SFLN2 optimal parameters (514 rows) |
-| [`sfln2_forcing`](https://noaa-nwrfc.github.io/nwsrfs-hydro-models/r/reference/sfln2_forcing.html) | SFLN2 6-hour forcing, 3 zones (incl. CU) |
-| [`sfln2_daily_flow`](https://noaa-nwrfc.github.io/nwsrfs-hydro-models/r/reference/sfln2_daily_flow.html) | SFLN2 observed daily streamflow |
-| [`sfln2_inst_flow`](https://noaa-nwrfc.github.io/nwsrfs-hydro-models/r/reference/sfln2_inst_flow.html) | SFLN2 observed 6-hour instantaneous flow |
+|--------|-------------|
+| [`dsbt2_pars`](https://noaa-nwrfc.github.io/nwsrfs-hydro-models/r/reference/dsbt2_pars.html), `dsbt2_forcing`, `dsbt2_daily_flow`, `dsbt2_inst_flow` | DSBT2 3-hour rain-only ordinate-UH example (1 zone) |
+| [`fsso3_pars`](https://noaa-nwrfc.github.io/nwsrfs-hydro-models/r/reference/fsso3_pars.html), `fsso3_forcing`, `fsso3_area_elev`, `fsso3_daily_flow`, `fsso3_inst_flow` | FSSO3 6-hour `rsnwelev()` + gamma-UH example (1 zone) |
+| [`nrkw1_pars`](https://noaa-nwrfc.github.io/nwsrfs-hydro-models/r/reference/nrkw1_pars.html), `nrkw1_forcing`, `nrkw1_upflow`, `nrkw1_daily_flow`, `nrkw1_inst_flow` | NRKW1 6-hour 2-zone + 3-reach Lag-K example |
+| [`sfln2_pars`](https://noaa-nwrfc.github.io/nwsrfs-hydro-models/r/reference/sfln2_pars.html), `sfln2_forcing`, `sfln2_daily_flow`, `sfln2_inst_flow`, `area_elev_curve` | SFLN2 6-hour 2-zone + CU + Chanloss + Consuse example |
+| [`wchw1_pars`](https://noaa-nwrfc.github.io/nwsrfs-hydro-models/r/reference/wchw1_pars.html), `wchw1_forcing`, `wchw1_daily_flow`, `wchw1_inst_flow` | WCHW1 6-hour 2-zone shared gamma-UH example |
+| [`wgcm8_pars`](https://noaa-nwrfc.github.io/nwsrfs-hydro-models/r/reference/wgcm8_pars.html), `wgcm8_forcing`, `wgcm8_daily_flow`, `wgcm8_inst_flow` | WGCM8 6-hour 2-zone shared ordinate-UH example |
 
-**NRKW1** — Nooksack River at North Cedarville, WA (USGS-12210700).
-2-zone SAC-SMA/SNOW17/UH model with 3-reach Lag-K routing, no chanloss
-or consuse.
-
-**SFLN2** — Salmon Falls Creek NR San Jacinto, NV (USGS-13105000).
-2-zone SAC-SMA/SNOW17/UH model with chanloss and consumptive use, no
-upstream flow.
+- **DSBT2** — Sabana River near De Leon, TX (USGS-08099300). 1-zone 3-hour
+  SAC-SMA + supplied-ordinate UH model with SNOW-17 disabled.
+- **FSSO3** — Nehalem River at Foss, OR (USGS-14301000). 1-zone 6-hour
+  RSnwElev + SAC-SMA/SNOW-17 + gamma UH model deriving `ptps` from an
+  area-elevation curve.
+- **NRKW1** — Nooksack River at North Cedarville, WA (USGS-12210700). 2-zone
+  6-hour SAC-SMA/SNOW-17/UH model with 3-reach Lag-K routing, no chanloss or
+  consuse.
+- **SFLN2** — Salmon Falls Creek NR San Jacinto, NV (USGS-13105000). 2-zone
+  6-hour SAC-SMA/SNOW-17/UH model with chanloss and consumptive use, no
+  upstream flow.
+- **WCHW1** — Sauk River above White Chuck River, WA (USGS-12186000). 2-zone
+  6-hour SAC-SMA/SNOW-17 model with a shared gamma UH.
+- **WGCM8** — Middle Fork Flathead River near West Glacier, MT (USGS-12358500).
+  2-zone 6-hour SAC-SMA/SNOW-17 model with a shared supplied-ordinate UH.
 
 ## Citation
 
-``` r
+```r
 citation("nwsrfsr")
 ```
 
-This includes the software citation and the published 2026 JAWRA paper
-reference. Repository-level citation metadata is in `/CITATION.cff`
-(repo root).
+This includes the software citation and the published 2026 JAWRA paper reference.
+Repository-level citation metadata is in `/CITATION.cff` (repo root).
 
 ## Testing & Building
 
-``` bash
+```bash
 pixi run test-r          # run R tests (testthat)
 pixi run check-r         # R CMD check (no manual)
 pixi run build-r         # build R source tarball
@@ -391,27 +382,24 @@ pixi run check-r-cran    # CRAN submission check on built tarball
 
 Or from R:
 
-``` r
+```r
 devtools::test("nwsrfsr")
 ```
 
 ## Documentation
 
-[**Live documentation
-site**](https://noaa-nwrfc.github.io/nwsrfs-hydro-models/r/)
+[**Live documentation site**](https://noaa-nwrfc.github.io/nwsrfs-hydro-models/r/)
 
 Build locally with pixi:
 
-``` bash
-pixi run build-docs-r          # build pkgdown site
-pixi run build-docs-r-readme   # render README.qmd to HTML
-pixi run build-docs            # build all docs (Python + R + R README)
+```bash
+pixi run build-docs-r    # build pkgdown site
+pixi run build-docs      # build all docs (Python + R)
 ```
 
-Or from R, in a session started in `nwsrfsr/` (pkgdown comes from the
-`rv` library activated there):
+Or from R, in a session started in `nwsrfsr/` (pkgdown comes from the `rv` library activated there):
 
-``` r
+```r
 pkgdown::build_site(pkg = "nwsrfsr", install = FALSE, preview = FALSE)
 ```
 

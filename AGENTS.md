@@ -38,7 +38,6 @@ pixi run test-r                # testthat suite
 pixi run check-r               # R CMD build + R CMD check --no-manual
 pixi run check-r-cran          # R CMD build + R CMD check --as-cran
 pixi run build-docs-r          # pkgdown site (nwsrfsr/docs/)
-pixi run build-docs-r-readme   # render nwsrfsr/README.qmd to README.md and README.html
 
 # Python package
 pixi run install-py            # editable pip install (--no-build-isolation)
@@ -62,7 +61,7 @@ cd nwsrfsr && Rscript -e 'roxygen2::roxygenize()'
 - `R/sac-snow-uh.R`: Low-level `.Fortran()` wrappers (`sac_snow()`, `uh()`, `lagk()`, `chanloss()`, `consuse()`, `fa_nwrfc()`, `rsnwelev()`, `pet_ind()`).
 - `R/nwsrfs-run.R`: High-level `nwsrfs_run()`, `load_example()`, and `update_pars()` workflow.
 - `R/adjustq.R`: `adjustq()` and `adjustq_load_example()` for observed daily/instantaneous flow adjustment.
-- `R/data.R` and `data/*.rda`: Bundled `NRKW1` and `SFLN2` example datasets (prepared from `data-raw/prepare_example_data.R`).
+- `R/data.R` and `data/*.rda`: Bundled example datasets (`DSBT2`, `FSSO3`, `NRKW1`, `SFLN2`, `WCHW1`, `WGCM8`; prepared from `data-raw/prepare_example_data.R`).
 - `R/plots.R`: Daily gauge alignment (`sim_to_daily()`), validation metrics (`flow_metrics()`), `plot.nwsrfs_run()`, and `ggplot2` hydrological diagnostics (`plot_hydrograph()`, `plot_water_year()`, `plot_fdc()`, `plot_monthly_bias()`, `plot_cumulative()`, `plot_scatter()`, `plot_water_supply()`, `plot_states()`, `plot_runoff_regime()`, `plot_water_balance()`, `plot_forcing_adjust()`, `plot_uh()`, `plot_adc()`, `plot_lagk()`, `theme_nwsrfs()`).
 - `vignettes/nwsrfsr.qmd`: Introductory package vignette (Quarto).
 
