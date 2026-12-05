@@ -11,9 +11,7 @@ Writes:
     nwsrfs_py/nwsrfs_py/data/Adjustq_check/NRKW1_wout_sim.csv
 
 Schema is preserved exactly: header ``datetime_local_tz,Inst_Streamflow_cfs``,
-naive local timestamps formatted as ``YYYY-MM-DD HH:MM:SS``. Only the flow
-values are expected to change; timestamps and row counts are governed by the
-bundled NRKW1 observation data and should not change.
+naive local timestamps formatted as ``YYYY-MM-DD HH:MM:SS``.
 
 Run via `pixi run 'python dev/regenerate-adjustq-baselines.py'` (after
 `pixi run install-py`).
@@ -35,8 +33,9 @@ OUTPUT_FILES = {
 
 def regenerate(sim: bool, example_dir: str) -> str:
     """Run AdjustQ.load_example(sim=...) and write its result as a baseline CSV."""
-    print(f"Running AdjustQ.load_example(sim={sim}) ...")
-    adjq = AdjustQ.load_example(sim=sim)
+    kwargs = {} if sim else {"dt_hours": 6}
+    print(f"Running AdjustQ.load_example(sim={sim}, **{kwargs}) ...")
+    adjq = AdjustQ.load_example(sim=sim, **kwargs)
 
     series = adjq.adjustq.rename("Inst_Streamflow_cfs")
     series.index = series.index.rename("datetime_local_tz")
