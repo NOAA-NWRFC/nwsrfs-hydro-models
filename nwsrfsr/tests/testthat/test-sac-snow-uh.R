@@ -340,4 +340,16 @@ test_that("sac_snow() and fa_nwrfc() support optional SNOW-17 (rain-only SAC-SMA
     nrkw1_pars[nrkw1_pars$type == "snow" & nrkw1_pars$name == "scf", ]
   )
   expect_error(sac_snow(6L, fa_rain, pars_partial_snow), "mfmax|missing")
+
+  # fa_nwrfc() honors the -999 default-limit sentinel independently on lower or upper bounds
+  pars_sentinel = pars_no_snow
+  lo_idx = pars_sentinel$type == "fa_limit" & pars_sentinel$name == "map_lower_01"
+  hi_idx = pars_sentinel$type == "fa_limit" & pars_sentinel$name == "map_upper_01"
+  pars_sentinel$value[lo_idx] = 0.5
+  pars_sentinel$value[hi_idx] = -999.0
+  expect_no_error(fa_nwrfc(6L, f_no_ptps, pars_sentinel))
+
+  # Non-sentinel inverted bounds (lower > upper) are still rejected
+  pars_sentinel$value[hi_idx] = 0.2
+  expect_error(fa_nwrfc(6L, f_no_ptps, pars_sentinel), "map_lower_.*must be <=.*map_upper_")
 })

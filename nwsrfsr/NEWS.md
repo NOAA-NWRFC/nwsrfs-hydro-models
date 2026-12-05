@@ -10,6 +10,17 @@
   hydrograph routing in `uh()` and `nwsrfs_run()`, plus exported
   `uh_ordinates()` with S-hydrograph and monotone cubic Hermite (PCHIP)
   timestep resampling and updated `plot_uh()` support.
+* Add four calibrated example basins to `load_example()` alongside `NRKW1` and
+  `SFLN2`, matching `nwsrfspy` 1.1.0:
+  - `DSBT2` (Sabana River near De Leon, TX; USGS 08099300): 1 zone at a 3-hour
+    timestep, SNOW-17 disabled (`snow17_logic = FALSE`), supplied-ordinate UH.
+  - `FSSO3` (Nehalem River at Foss, OR; USGS 14301000): 1 zone at a 6-hour
+    timestep, `ptps` derived via `rsnwelev()` from `fsso3_area_elev`, gamma UH.
+  - `WCHW1` (Sauk River above White Chuck River, WA; USGS 12186000): 2 zones at
+    a 6-hour timestep sharing one gamma UH (`shared_uh_logic = TRUE`).
+  - `WGCM8` (Middle Fork Flathead River near West Glacier, MT; USGS 12358500):
+    2 zones at a 6-hour timestep sharing one supplied-ordinate UH
+    (`shared_uh_logic = TRUE`).
 * Make SNOW-17 optional in both `nwsrfs_run()` and low-level `sac_snow()` /
   `fa_nwrfc()` (matching `nwsrfspy` 1.1.0, interim solution for #25). Omit all
   `type == "snow"` parameters except `alat` (still required by `fa_nwrfc()` /
@@ -17,8 +28,12 @@
   `area_elev*` CSV files, to model all precipitation as rain using dummy snow
   parameters, zero initial SWE, and zero `ptps` with monthly `"ptps"` forcing
   adjustments disabled. Exposes `snow17_logic` on `"nwsrfs_run"` objects,
-  validates zone counts against forcing files, preserves routing-only runs, and
-  handles snowless runs cleanly in plotting helpers.
+  matches forcing and upflow filenames strictly to zone/reach names, requires
+  `map_mm` and `mat_degc` in every local forcing file, verifies exact timestamp
+  alignment between forcings and upflows, supports routing-only runs without
+  forcing files (ignoring legacy forcing files), supports `-999.0` default
+  climatology bounds in `fa_nwrfc()`, and handles snowless runs cleanly in
+  plotting helpers.
 * Integrate `area_elev*.csv` precipitation typing via `rsnwelev()` into
   `nwsrfs_run()` and `update_pars()` (`ptps_logic`, `area_elev_logic`,
   `area_elev`), automatically excluding `ptps` from `fa_nwrfc()` adjustments
@@ -49,8 +64,7 @@
   `adjustq_load_example()`), rather than defaulting silently to `6L`. Update
   observation-only calls to pass `dt_hours` explicitly, e.g.
   `adjustq_load_example(sim = FALSE, dt_hours = 6L)`.
-* Refactor `adjustq()` to match the `nwsrfspy` 1.1.0 implementation reference
-  (`dev/adjustq-behavior-contract.md`):
+* Refactor `adjustq()` to match `nwsrfspy` 1.1.0:
   - Make `daily_flow`, `inst_flow`, and `sim` all optional (requiring at least
     one) and unify all seven non-empty combinations onto one calculation path.
   - Accept `date` (`Date` or midnight `POSIXct`) and `datetime` (`POSIXct`)

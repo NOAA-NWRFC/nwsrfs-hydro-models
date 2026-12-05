@@ -27,6 +27,15 @@
 #'   tables, and metadata. See Details.
 #'
 #' @details
+#' ## Input files and routing-only runs
+#' Local-flow configurations require one `forcing_por_<zone>.csv` file per
+#' SAC-SMA zone, with `map_mm` and `mat_degc` columns in every file; filenames
+#' must match the SAC-SMA zone names in `pars_optimal.csv`. Upstream reaches
+#' require one `upflow_<reach>.csv` per Lag-K reach in `pars_optimal.csv`.
+#' Routing-only runs (no SAC-SMA zones in `pars_optimal.csv`) use the timestamps
+#' from `upflow_*.csv`, ignore any `forcing_por_*.csv` files, and do not require
+#' precipitation typing. Daily observations (`flow_daily_*.csv`) remain required.
+#'
 #' ## Optional SNOW-17
 #' To disable snow modeling and treat all precipitation as rain, omit all
 #' `type == "snow"` parameters from `pars_optimal.csv` except `alat` (which
@@ -136,12 +145,14 @@ nwsrfs_run = function(
     found[order(basename(found))]
   }
 
+  has_local = any(!is.na(pars$zone) & grepl("-", pars$zone) & pars$type == "sac")
+
   forcing_files = find_csvs("^forcing_por_.*\\.csv$")
   upflow_files = find_csvs("^upflow_.*\\.csv$")
-  if (length(forcing_files) == 0L && length(upflow_files) == 0L) {
+  if (has_local && length(forcing_files) == 0L) {
     stop("POR forcing csv files are missing. Files must start with forcing_por_*.", call. = FALSE)
   }
-  forcing_raw = if (length(forcing_files) > 0L) {
+  forcing_raw = if (has_local) {
     fr = lapply(forcing_files, \(f) read.csv(f, stringsAsFactors = FALSE))
     names(fr) = sub("^forcing_por_", "", sub("\\.csv$", "", basename(forcing_files)))
     fr
@@ -182,7 +193,7 @@ nwsrfs_run = function(
     )
   }
   area_elev_logic = length(area_elev_files) == 1L
-  area_elev = if (area_elev_logic) {
+  area_elev = if (has_local && area_elev_logic) {
     ae_raw = read.csv(area_elev_files[1L], stringsAsFactors = FALSE, check.names = FALSE)
     if (ncol(ae_raw) < 2L) {
       stop("Area-elevation CSV must contain a quantile column and at least one zone column.", call. = FALSE)
@@ -220,9 +231,34 @@ nwsrfs_run = function(
 
 #' Load and run a bundled example dataset
 #'
-#' Loads NRKW1 or SFLN2 bundled example data and runs the full NWSRFS model chain.
+#' Loads one of six calibrated example basins bundled with `nwsrfsr` and runs
+#' the full NWSRFS model chain.
 #'
-#' @param lid Station identifier: `"NRKW1"` or `"SFLN2"`
+#' @details
+#' Six bundled examples exercise different model configurations (timesteps are
+#' inferred from the forcing data and active modules are selected from the
+#' parameter tables):
+#' - **`DSBT2`**: Sabana River near De Leon, TX (USGS 08099300). 1 zone, 3-hour
+#'   timestep, SAC-SMA + supplied-ordinate UH, SNOW-17 disabled
+#'   (`snow17_logic = FALSE`), neutral FA parameters.
+#' - **`FSSO3`**: Nehalem River at Foss, OR (USGS 14301000). 1 zone, 6-hour
+#'   timestep, RSnwElev (deriving `ptps` from temperature and [fsso3_area_elev]),
+#'   SAC-SMA/SNOW-17, and gamma UH.
+#' - **`NRKW1`**: Nooksack River at North Cedarville, WA (USGS 12210700).
+#'   2 zones, 6-hour timestep, SAC-SMA/SNOW-17, gamma UH, and 3-reach Lag-K
+#'   upstream routing.
+#' - **`SFLN2`**: Salmon Falls Creek near San Jacinto, NV (USGS 13105000).
+#'   2 runoff zones + 1 consumptive-use zone, 6-hour timestep, SAC-SMA/SNOW-17,
+#'   gamma UH, Chanloss, and Consuse.
+#' - **`WCHW1`**: Sauk River above White Chuck River, WA (USGS 12186000).
+#'   2 zones, 6-hour timestep, SAC-SMA/SNOW-17 + shared gamma UH
+#'   (`shared_uh_logic = TRUE`).
+#' - **`WGCM8`**: Middle Fork Flathead River near West Glacier, MT
+#'   (USGS 12358500). 2 zones, 6-hour timestep, SAC-SMA/SNOW-17 + shared
+#'   supplied-ordinate UH (`shared_uh_logic = TRUE`).
+#'
+#' @param lid Case-insensitive five-character station identifier: `"DSBT2"`,
+#'   `"FSSO3"`, `"NRKW1"`, `"SFLN2"`, `"WCHW1"`, or `"WGCM8"`. Default `"NRKW1"`.
 #' @param forcing_adj Apply forcing adjustments. `TRUE` adjusts all forcings,
 #'   `FALSE` adjusts none, and a character vector naming a subset of `"map"`, `"mat"`,
 #'   `"ptps"` and `"pet"` adjusts only those. Default `TRUE`.
@@ -236,6 +272,10 @@ nwsrfs_run = function(
 #' @examples
 #' run = load_example("NRKW1")
 #' plot(run$sim, type = "l")
+#'
+#' # 3-hour rain-only ordinate-UH example
+#' dsbt = load_example("DSBT2")
+#' dsbt$dt_hours
 load_example = function(
   lid = "NRKW1",
   forcing_adj = TRUE,
@@ -243,6 +283,9 @@ load_example = function(
   return_inst = TRUE
 ) {
   lid = toupper(lid)
+  upflow = NULL
+  area_elev = NULL
+  area_elev_logic = FALSE
 
   if (lid == "NRKW1") {
     pars = nrkw1_pars
@@ -253,11 +296,37 @@ load_example = function(
   } else if (lid == "SFLN2") {
     pars = sfln2_pars
     forcing_raw = sfln2_forcing
-    upflow = NULL
     daily_flow = sfln2_daily_flow
     inst_flow = sfln2_inst_flow
+  } else if (lid == "DSBT2") {
+    pars = dsbt2_pars
+    forcing_raw = dsbt2_forcing
+    daily_flow = dsbt2_daily_flow
+    inst_flow = dsbt2_inst_flow
+  } else if (lid == "FSSO3") {
+    pars = fsso3_pars
+    forcing_raw = fsso3_forcing
+    daily_flow = fsso3_daily_flow
+    inst_flow = fsso3_inst_flow
+    area_elev = fsso3_area_elev
+    area_elev_logic = TRUE
+  } else if (lid == "WCHW1") {
+    pars = wchw1_pars
+    forcing_raw = wchw1_forcing
+    daily_flow = wchw1_daily_flow
+    inst_flow = wchw1_inst_flow
+  } else if (lid == "WGCM8") {
+    pars = wgcm8_pars
+    forcing_raw = wgcm8_forcing
+    daily_flow = wgcm8_daily_flow
+    inst_flow = wgcm8_inst_flow
   } else {
-    stop("Station ID '", lid, "' not recognized. Available: NRKW1, SFLN2", call. = FALSE)
+    stop(
+      "Station ID '",
+      lid,
+      "' not recognized. Available: DSBT2, FSSO3, NRKW1, SFLN2, WCHW1, WGCM8",
+      call. = FALSE
+    )
   }
 
   .run_model_chain(
@@ -269,9 +338,9 @@ load_example = function(
     forcing_adj = forcing_adj,
     shift_sf = shift_sf,
     return_inst = return_inst,
-    area_elev = NULL,
-    area_elev_logic = FALSE,
-    ptps_logic = TRUE
+    area_elev = area_elev,
+    area_elev_logic = area_elev_logic,
+    ptps_logic = NULL
   )
 }
 
@@ -502,17 +571,37 @@ update_pars = function(run, new_pars) {
     if (is.null(forcing_raw) || length(forcing_raw) == 0L) {
       stop("Local flow zones are present in pars, but forcing_raw is missing.", call. = FALSE)
     }
-    if (length(forcing_raw) != n_zones) {
+    forcing_zones = names(forcing_raw)
+    if (
+      is.null(forcing_zones) ||
+        length(forcing_zones) != n_zones ||
+        anyDuplicated(forcing_zones) > 0L ||
+        !setequal(forcing_zones, zone_names)
+    ) {
       stop(
-        "The number of zones in pars_optimal.csv must match the number of forcing files.",
+        "Forcing filenames must match the SAC-SMA parameter zones exactly: ",
+        "provide one forcing_por_<zone>.csv per zone. Expected [",
+        paste(zone_names, collapse = ", "),
+        "]; found [",
+        paste(forcing_zones, collapse = ", "),
+        "].",
         call. = FALSE
       )
     }
-    miss_fz = setdiff(zone_names, names(forcing_raw))
-    if (length(miss_fz) > 0L) {
-      stop("Forcing data missing for SAC-Snow zone(s): ", paste(miss_fz, collapse = ", "), call. = FALSE)
-    }
     forcing_local = forcing_raw[zone_names]
+    for (z in zone_names) {
+      miss_cols = setdiff(c("map_mm", "mat_degc"), names(forcing_local[[z]]))
+      if (length(miss_cols) > 0L) {
+        stop(
+          "Forcing file for zone ",
+          z,
+          " is missing required columns: ",
+          paste(sort(miss_cols), collapse = ", "),
+          ".",
+          call. = FALSE
+        )
+      }
+    }
     ts_local = .validate_ts_list(
       forcing_local,
       dt_hours = NULL,
@@ -522,6 +611,7 @@ update_pars = function(run, new_pars) {
     dt_hours = ts_local$dt_hours
   } else {
     forcing_raw = NULL
+    area_elev = NULL
   }
 
   upflow_aligned = NULL
@@ -529,9 +619,21 @@ update_pars = function(run, new_pars) {
     if (length(upflow_names) == 0L) {
       stop("Upflow data is present, but no type == 'lagk' reaches were found in pars.", call. = FALSE)
     }
-    miss_uf = setdiff(upflow_names, names(upflow))
-    if (length(miss_uf) > 0L) {
-      stop("Upflow data missing for Lag-K reach(es): ", paste(miss_uf, collapse = ", "), call. = FALSE)
+    reach_names = names(upflow)
+    if (
+      is.null(reach_names) ||
+        length(reach_names) != length(upflow_names) ||
+        anyDuplicated(reach_names) > 0L ||
+        !setequal(reach_names, upflow_names)
+    ) {
+      stop(
+        "Upstream flow filenames must match the Lag-K parameter reaches. Expected [",
+        paste(upflow_names, collapse = ", "),
+        "]; found [",
+        paste(reach_names, collapse = ", "),
+        "].",
+        call. = FALSE
+      )
     }
     upflow_aligned = upflow[upflow_names]
     ts_uf = .validate_ts_list(
@@ -542,7 +644,7 @@ update_pars = function(run, new_pars) {
     )
     if (!localflow_logic) {
       dt_hours = ts_uf$dt_hours
-    } else if (!identical(ts_uf$epoch_hours, ts_local$epoch_hours)) {
+    } else if (length(ts_uf$ts_sec) != length(ts_local$ts_sec) || !all(ts_uf$ts_sec == ts_local$ts_sec)) {
       stop("Forcing and upflow timestamps must represent identical date-time ranges.", call. = FALSE)
     }
   }

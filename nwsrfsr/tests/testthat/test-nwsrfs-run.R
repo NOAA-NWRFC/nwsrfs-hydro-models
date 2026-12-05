@@ -523,25 +523,175 @@ test_that("nwsrfs_run supports optional SNOW-17 (rain-only) and routing-only con
   write.csv(pars_partial, file.path(td, "results_por_02", "pars_optimal.csv"), row.names = FALSE)
   expect_error(nwsrfs_run(td, "results_por_02"), "Precipitation typing requires")
 
-  # Rejects mismatched zone count between pars and forcing files
+  # Rejects mismatched zones between pars and forcing files
   write.csv(pars_nosnow, file.path(td, "results_por_02", "pars_optimal.csv"), row.names = FALSE)
   write.csv(
     nrkw1_forcing[["NRKW1-1"]][seq_len(n_sub), c("year", "month", "day", "hour", "map_mm", "mat_degc")],
     file.path(td, "forcing_por_NRKW1-3.csv"),
     row.names = FALSE
   )
-  expect_error(nwsrfs_run(td, "results_por_02"), "number of zones")
+  expect_error(nwsrfs_run(td, "results_por_02"), "Forcing filenames must match")
   unlink(file.path(td, "forcing_por_NRKW1-3.csv"))
 
-  # Routing-only basin (Lag-K only, no SAC-SMA/SNOW-17 parameters, forcing files lack ptps)
+  # Rejects missing required forcing columns with zone and column name
+  write.csv(
+    nrkw1_forcing[["NRKW1-1"]][seq_len(n_sub), c("year", "month", "day", "hour", "mat_degc")],
+    file.path(td, "forcing_por_NRKW1-1.csv"),
+    row.names = FALSE
+  )
+  expect_error(nwsrfs_run(td, "results_por_02"), "NRKW1-1.*map_mm")
+  write.csv(
+    nrkw1_forcing[["NRKW1-1"]][seq_len(n_sub), c("year", "month", "day", "hour", "map_mm", "mat_degc")],
+    file.path(td, "forcing_por_NRKW1-1.csv"),
+    row.names = FALSE
+  )
+
+  # Rejects mismatched upflow filenames (wrong/extra reach)
+  file.rename(file.path(td, "upflow_MFNW1.csv"), file.path(td, "upflow_UNKNOWN.csv"))
+  expect_error(nwsrfs_run(td, "results_por_02"), "Upstream flow filenames must match")
+  file.rename(file.path(td, "upflow_UNKNOWN.csv"), file.path(td, "upflow_MFNW1.csv"))
+
+  # Rejects misaligned forcing vs upflow timestamps
+  uf_shifted = nrkw1_upflow[["MFNW1"]][seq.int(2L, n_sub + 1L), ]
+  write.csv(uf_shifted, file.path(td, "upflow_MFNW1.csv"), row.names = FALSE)
+  expect_error(nwsrfs_run(td, "results_por_02"), "timestamps")
+  write.csv(nrkw1_upflow[["MFNW1"]][seq_len(n_sub), ], file.path(td, "upflow_MFNW1.csv"), row.names = FALSE)
+
+  # Routing-only basin with NO forcing files works across timesteps and supports update_pars()
+  unlink(list.files(td, pattern = "^forcing_por_.*\\.csv$", full.names = TRUE))
   pars_route = nrkw1_pars[nrkw1_pars$type == "lagk", ]
   write.csv(pars_route, file.path(td, "results_por_02", "pars_optimal.csv"), row.names = FALSE)
   run_route = nwsrfs_run(td, "results_por_02")
   expect_false(run_route$localflow_logic)
   expect_null(run_route$snow17_logic)
+  expect_null(run_route$forcings)
+  expect_null(run_route$peadj_table)
+  expect_null(run_route$uh)
   expect_true(run_route$upflow_logic)
+  expect_equal(run_route$dt_hours, 6L)
   expect_equal(
     run_route$sim,
     lagk(6L, lapply(nrkw1_upflow, \(df) df[seq_len(n_sub), ]), pars_route, sum_routes = TRUE)
   )
+
+  # Routing-only ignores a malformed legacy placeholder forcing file
+  write.csv(data.frame(year = 2000L), file.path(td, "forcing_por_TEST.csv"), row.names = FALSE)
+  run_route_legacy = nwsrfs_run(td, "results_por_02")
+  expect_equal(run_route_legacy$sim, run_route$sim)
+  unlink(file.path(td, "forcing_por_TEST.csv"))
+
+  # Routing-only supports update_pars()
+  upd_lag = pars_route[pars_route$name == "lagtbl_a", c("p_name", "value")]
+  upd_lag$value = upd_lag$value + 1
+  run_route_upd = update_pars(run_route, upd_lag)
+  expect_false(identical(run_route_upd$sim, run_route$sim))
+  expect_true(all(is.finite(run_route_upd$sim)))
+
+  # Routing-only supports multiple timesteps (e.g., 3-hour and 24-hour)
+  td_rt = tempfile("autocalb_route_dt_")
+  dir.create(file.path(td_rt, "results_test"), recursive = TRUE)
+  on.exit(unlink(td_rt, recursive = TRUE), add = TRUE)
+  write.csv(pars_route, file.path(td_rt, "results_test", "pars_optimal.csv"), row.names = FALSE)
+  write.csv(nrkw1_daily_flow[1:30, ], file.path(td_rt, "flow_daily_NRKW1.csv"), row.names = FALSE)
+  for (dt_h in c(1L, 3L, 12L, 24L)) {
+    dts = seq(as.POSIXct("2000-01-01 00:00:00", tz = "UTC"), by = dt_h * 3600, length.out = 120L)
+    for (r in names(nrkw1_upflow)) {
+      df_r = data.frame(
+        year = as.integer(format(dts, "%Y", tz = "UTC")),
+        month = as.integer(format(dts, "%m", tz = "UTC")),
+        day = as.integer(format(dts, "%d", tz = "UTC")),
+        hour = as.integer(format(dts, "%H", tz = "UTC")),
+        flow_cfs = nrkw1_upflow[[r]]$flow_cfs[seq_len(120L)]
+      )
+      write.csv(df_r, file.path(td_rt, paste0("upflow_", r, ".csv")), row.names = FALSE)
+    }
+    rr = nwsrfs_run(td_rt, "results_test")
+    expect_equal(rr$dt_hours, dt_h)
+    expect_equal(length(rr$sim), 120L)
+    expect_true(all(is.finite(rr$sim)))
+  }
+
+  # Routing-only rejects consuse parameters (which require local PET)
+  data("sfln2_pars", package = "nwsrfsr")
+  pars_route_cu = rbind(pars_route, sfln2_pars[sfln2_pars$type == "consuse", ])
+  write.csv(pars_route_cu, file.path(td, "results_por_02", "pars_optimal.csv"), row.names = FALSE)
+  expect_error(nwsrfs_run(td, "results_por_02"), "Consuse requires local forcing")
+})
+
+
+test_that("load_example supports all six bundled calibration basins", {
+  # DSBT2: 1-zone, 3-hour, rain-only (no SNOW-17), supplied-ordinate UH, neutral FA
+  dsbt = load_example("dsbt2")
+  expect_s3_class(dsbt, "nwsrfs_run")
+  expect_equal(dsbt$dt_hours, 3L)
+  expect_equal(dsbt$zone_names, "DSBT2-1")
+  expect_equal(dsbt$uh_type, "ordinate")
+  expect_false(dsbt$shared_uh_logic)
+  expect_false(dsbt$snow17_logic)
+  expect_false(dsbt$ptps_logic)
+  expect_false(dsbt$area_elev_logic)
+  expect_false(dsbt$upflow_logic)
+  expect_false(dsbt$chanloss_logic)
+  expect_false(dsbt$consuse_logic)
+  expect_true(all(is.finite(dsbt$sim)) && any(dsbt$sim > 0))
+  expect_true(all(dsbt$forcings[["DSBT2-1"]]$ptps == 0))
+  # Neutral FA parameters match forcing_adj = FALSE
+  dsbt_nofa = load_example("DSBT2", forcing_adj = FALSE)
+  expect_equal(dsbt$sim, dsbt_nofa$sim)
+
+  # FSSO3: 1-zone, 6-hour, RSnwElev + area_elev_curve, gamma UH
+  fsso = load_example("FSSO3")
+  expect_s3_class(fsso, "nwsrfs_run")
+  expect_equal(fsso$dt_hours, 6L)
+  expect_equal(fsso$zone_names, "FSSO3-1")
+  expect_equal(fsso$uh_type, "gamma")
+  expect_false(fsso$shared_uh_logic)
+  expect_true(fsso$snow17_logic)
+  expect_false(fsso$ptps_logic)
+  expect_true(fsso$area_elev_logic)
+  expect_false(fsso$upflow_logic)
+  expect_false(fsso$chanloss_logic)
+  expect_false(fsso$consuse_logic)
+  expect_true(all(is.finite(fsso$sim)) && any(fsso$sim > 0))
+  ptps_f = fsso$forcings[["FSSO3-1"]]$ptps
+  expect_true(all(is.finite(ptps_f) & ptps_f >= 0 & ptps_f <= 1))
+  expect_true(any(ptps_f > 0 & ptps_f < 1))
+  # Updating pxtemp recalculates PTPS via RSnwElev and changes flow
+  px_row = fsso$pars[fsso$pars$type == "rsnwelev" & fsso$pars$name == "pxtemp", c("p_name", "value")]
+  px_row$value = px_row$value + 1
+  fsso_upd = update_pars(fsso, px_row)
+  expect_false(isTRUE(all.equal(fsso_upd$forcings[["FSSO3-1"]]$ptps, ptps_f)))
+  expect_false(isTRUE(all.equal(fsso_upd$sim, fsso$sim)))
+
+  # WCHW1: 2-zone, 6-hour, shared gamma UH
+  wchw = load_example("WCHW1")
+  expect_s3_class(wchw, "nwsrfs_run")
+  expect_equal(wchw$dt_hours, 6L)
+  expect_equal(wchw$zone_names, c("WCHW1-1", "WCHW1-2"))
+  expect_equal(wchw$uh_type, "gamma")
+  expect_true(wchw$shared_uh_logic)
+  expect_equal(wchw$uh_zone_names, "WCHW1")
+  expect_true(wchw$snow17_logic)
+  expect_true(wchw$ptps_logic)
+  expect_false(wchw$area_elev_logic)
+  expect_true(all(is.finite(wchw$sim)) && any(wchw$sim > 0))
+
+  # WGCM8: 2-zone, 6-hour, shared supplied-ordinate UH
+  wgcm = load_example("WGCM8")
+  expect_s3_class(wgcm, "nwsrfs_run")
+  expect_equal(wgcm$dt_hours, 6L)
+  expect_equal(wgcm$zone_names, c("WGCM8-1", "WGCM8-2"))
+  expect_equal(wgcm$uh_type, "ordinate")
+  expect_true(wgcm$shared_uh_logic)
+  expect_equal(wgcm$uh_zone_names, "WGCM8")
+  expect_true(wgcm$snow17_logic)
+  expect_true(wgcm$ptps_logic)
+  expect_false(wgcm$area_elev_logic)
+  expect_true(all(is.finite(wgcm$sim)) && any(wgcm$sim > 0))
+  # Volume-preserving ordinate swap via update_pars rebuilds UH and changes flow
+  ord_upd = wgcm$pars[wgcm$pars$type == "uh" & wgcm$pars$name %in% c("uh_0", "uh_1"), c("p_name", "value")]
+  ord_upd$value = rev(ord_upd$value)
+  wgcm_upd = update_pars(wgcm, ord_upd)
+  expect_false(isTRUE(all.equal(wgcm_upd$uh$WGCM8, wgcm$uh$WGCM8)))
+  expect_false(isTRUE(all.equal(wgcm_upd$sim, wgcm$sim)))
 })

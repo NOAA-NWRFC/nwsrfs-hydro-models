@@ -42,6 +42,17 @@ components are present, infers the simulation timestep, and runs the full
 chain: \code{(RSnwElev) -> FA -> SAC-SMA/SNOW17 -> UH -> Lag-K -> Chanloss -> Consuse}.
 }
 \details{
+\subsection{Input files and routing-only runs}{
+
+Local-flow configurations require one \verb{forcing_por_<zone>.csv} file per
+SAC-SMA zone, with \code{map_mm} and \code{mat_degc} columns in every file; filenames
+must match the SAC-SMA zone names in \code{pars_optimal.csv}. Upstream reaches
+require one \verb{upflow_<reach>.csv} per Lag-K reach in \code{pars_optimal.csv}.
+Routing-only runs (no SAC-SMA zones in \code{pars_optimal.csv}) use the timestamps
+from \code{upflow_*.csv}, ignore any \code{forcing_por_*.csv} files, and do not require
+precipitation typing. Daily observations (\code{flow_daily_*.csv}) remain required.
+}
+
 \subsection{Optional SNOW-17}{
 
 To disable snow modeling and treat all precipitation as rain, omit all

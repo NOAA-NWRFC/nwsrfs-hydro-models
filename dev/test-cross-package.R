@@ -423,4 +423,49 @@ test_that("optional SNOW-17 (rain-only) nwsrfs_run matches Python (#25)", {
   expect_lt(sum(abs(r_sfl_ns$sim - py_sfl_ns)) / sum(abs(py_sfl_ns)), 1e-6)
 })
 
+test_that("routing-only nwsrfs_run (no forcing files) matches Python", {
+  r_rt = nwsrfs_run(file.path(v110_dir, "case_nrkw1_routing_only"), "results_por_02")
+  py_rt = read_py_baseline(file.path(v110_dir, "sim_case_nrkw1_routing_only.csv"))$sim
+
+  expect_false(r_rt$localflow_logic)
+  expect_true(r_rt$upflow_logic)
+  expect_null(r_rt$forcings)
+  expect_equal(length(r_rt$sim), length(py_rt))
+  expect_lt(sum(abs(r_rt$sim - py_rt)) / sum(abs(py_rt)), 1e-6)
+})
+
+for (lid in c("DSBT2", "FSSO3", "WCHW1", "WGCM8")) {
+  test_that(paste("bundled example", lid, "matches live Python (sim, uh, peadj, pars)"), {
+    r_ex = load_example(lid)
+    py_sim = read_py_baseline(file.path(v110_dir, paste0("sim_", lid, ".csv")))$sim
+    py_uh = read.csv(file.path(v110_dir, paste0("uh_", lid, ".csv")), check.names = FALSE)
+    py_pe = read.csv(file.path(v110_dir, paste0("peadj_", lid, ".csv")), check.names = FALSE)
+    py_pars = read_py_baseline(file.path(v110_dir, paste0("pars_", lid, ".csv")))
+
+    expect_equal(length(r_ex$sim), length(py_sim))
+    abs_diff = abs(r_ex$sim - py_sim)
+    rel_total = sum(abs_diff) / sum(abs(py_sim))
+    cat(sprintf(
+      "%s live Python parity: total abs diff %.4f cfs over %d steps (normalized %.2e)\n",
+      lid,
+      sum(abs_diff),
+      length(py_sim),
+      rel_total
+    ))
+    expect_lt(rel_total, 1e-6)
+    expect_equal(r_ex$uh, py_uh, tolerance = 1e-6)
+    expect_equal(unname(as.matrix(r_ex$peadj_table[, -1L])), unname(as.matrix(py_pe[, -1L])), tolerance = 1e-12)
+
+    expect_equal(nrow(r_ex$pars), nrow(py_pars))
+    expect_setequal(r_ex$pars$p_name, py_pars$p_name)
+    merged = merge(r_ex$pars, py_pars, by = "p_name", suffixes = c("_r", "_py"))
+    expect_equal(merged$value_r, merged$value_py)
+
+    if (lid == "FSSO3") {
+      py_ptps = read.csv(file.path(v110_dir, "ptps_FSSO3.csv"), check.names = FALSE)[["FSSO3-1"]]
+      expect_equal(r_ex$forcings[["FSSO3-1"]]$ptps, py_ptps, tolerance = 1e-6)
+    }
+  })
+}
+
 cat("All cross-package comparisons passed.\n")

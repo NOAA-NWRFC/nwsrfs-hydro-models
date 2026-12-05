@@ -12,7 +12,8 @@ load_example(
 )
 }
 \arguments{
-\item{lid}{Station identifier: \code{"NRKW1"} or \code{"SFLN2"}}
+\item{lid}{Case-insensitive five-character station identifier: \code{"DSBT2"},
+\code{"FSSO3"}, \code{"NRKW1"}, \code{"SFLN2"}, \code{"WCHW1"}, or \code{"WGCM8"}. Default \code{"NRKW1"}.}
 
 \item{forcing_adj}{Apply forcing adjustments. \code{TRUE} adjusts all forcings,
 \code{FALSE} adjusts none, and a character vector naming a subset of \code{"map"}, \code{"mat"},
@@ -27,9 +28,39 @@ period average. Default \code{TRUE}.}
 A list with class \code{"nwsrfs_run"} (see \code{\link[=nwsrfs_run]{nwsrfs_run()}})
 }
 \description{
-Loads NRKW1 or SFLN2 bundled example data and runs the full NWSRFS model chain.
+Loads one of six calibrated example basins bundled with \code{nwsrfsr} and runs
+the full NWSRFS model chain.
+}
+\details{
+Six bundled examples exercise different model configurations (timesteps are
+inferred from the forcing data and active modules are selected from the
+parameter tables):
+\itemize{
+\item \strong{\code{DSBT2}}: Sabana River near De Leon, TX (USGS 08099300). 1 zone, 3-hour
+timestep, SAC-SMA + supplied-ordinate UH, SNOW-17 disabled
+(\code{snow17_logic = FALSE}), neutral FA parameters.
+\item \strong{\code{FSSO3}}: Nehalem River at Foss, OR (USGS 14301000). 1 zone, 6-hour
+timestep, RSnwElev (deriving \code{ptps} from temperature and \link{fsso3_area_elev}),
+SAC-SMA/SNOW-17, and gamma UH.
+\item \strong{\code{NRKW1}}: Nooksack River at North Cedarville, WA (USGS 12210700).
+2 zones, 6-hour timestep, SAC-SMA/SNOW-17, gamma UH, and 3-reach Lag-K
+upstream routing.
+\item \strong{\code{SFLN2}}: Salmon Falls Creek near San Jacinto, NV (USGS 13105000).
+2 runoff zones + 1 consumptive-use zone, 6-hour timestep, SAC-SMA/SNOW-17,
+gamma UH, Chanloss, and Consuse.
+\item \strong{\code{WCHW1}}: Sauk River above White Chuck River, WA (USGS 12186000).
+2 zones, 6-hour timestep, SAC-SMA/SNOW-17 + shared gamma UH
+(\code{shared_uh_logic = TRUE}).
+\item \strong{\code{WGCM8}}: Middle Fork Flathead River near West Glacier, MT
+(USGS 12358500). 2 zones, 6-hour timestep, SAC-SMA/SNOW-17 + shared
+supplied-ordinate UH (\code{shared_uh_logic = TRUE}).
+}
 }
 \examples{
 run = load_example("NRKW1")
 plot(run$sim, type = "l")
+
+# 3-hour rain-only ordinate-UH example
+dsbt = load_example("DSBT2")
+dsbt$dt_hours
 }

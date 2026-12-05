@@ -20,7 +20,8 @@ Individual model components callable via Fortran interface:
 \section{High-level orchestration}{
 
 \code{\link[=nwsrfs_run]{nwsrfs_run()}} reads NWRFC autocalibration directories and runs the full
-model chain. \code{\link[=load_example]{load_example()}} provides bundled example data for NRKW1 and SFLN2.
+model chain. \code{\link[=load_example]{load_example()}} provides bundled example data for six
+calibrated basins (\code{DSBT2}, \code{FSSO3}, \code{NRKW1}, \code{SFLN2}, \code{WCHW1}, and \code{WGCM8}).
 }
 
 \section{AdjustQ preprocessing}{

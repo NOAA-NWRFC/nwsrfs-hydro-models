@@ -2319,7 +2319,9 @@ fa_nwrfc = function(
     }
     lo = extract_bound("lower")
     hi = extract_bound("upper")
-    if (any(lo > hi)) {
+    # -999.0 selects Fortran default climatology-based bounds independently per bound
+    check_b = (lo != -999) & (hi != -999)
+    if (any(lo[check_b] > hi[check_b])) {
       stop(
         sprintf("fa_nwrfc(): '%s_lower_*' must be <= '%s_upper_*' for all 12 months.", f, f),
         call. = FALSE

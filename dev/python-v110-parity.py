@@ -170,9 +170,6 @@ def main() -> int:
     py_sfln2_12.sim.rename("sim").to_csv(os.path.join(outdir, "sim_sfln2_12hr.csv"), index=False)
 
     # 6. Optional SNOW-17 (rain-only NRKW1 & SFLN2) (#25)
-    # Note: routing-only Python NwsrfsRun currently raises AttributeError at
-    # nwsrfs_py/simulation.py:707 (fa_factors/forcings_climo are read-only
-    # properties on FA), so routing-only is tested on the R side only for now.
     for lid, run_sub, case_name in (
         ("NRKW1", "results_por_02", "case_nrkw1_nosnow"),
         ("SFLN2", "results_por_01", "case_sfln2_nosnow"),
@@ -194,6 +191,30 @@ def main() -> int:
         py_ns = simulation.NwsrfsRun(ns_dir, run_sub)
         assert py_ns.snow17_logic is False
         py_ns.sim.rename("sim").to_csv(os.path.join(outdir, f"sim_{case_name}.csv"), index=False)
+
+    # 7. Routing-only NRKW1 (no forcing files, plus legacy placeholder forcing file)
+    rt_dir = os.path.join(outdir, "case_nrkw1_routing_only")
+    _copy_subset_autocalb("NRKW1", "results_por_02", rt_dir, n_steps=n_steps)
+    for fname in sorted(os.listdir(rt_dir)):
+        if fname.startswith("forcing_por_"):
+            os.remove(os.path.join(rt_dir, fname))
+    pars_rt = pd.read_csv(os.path.join(rt_dir, "results_por_02", "pars_optimal.csv"))
+    pars_rt = pars_rt.loc[pars_rt["type"] == "lagk"].copy()
+    pars_rt.to_csv(os.path.join(rt_dir, "results_por_02", "pars_optimal.csv"), index=False)
+    py_rt = simulation.NwsrfsRun(rt_dir, "results_por_02")
+    assert py_rt.localflow_logic is False
+    assert py_rt.upflow_logic is True
+    py_rt.sim.rename("sim").to_csv(os.path.join(outdir, "sim_case_nrkw1_routing_only.csv"), index=False)
+
+    # 8. Four additional bundled examples (DSBT2, FSSO3, WCHW1, WGCM8)
+    for lid in ("DSBT2", "FSSO3", "WCHW1", "WGCM8"):
+        py_ex = simulation.NwsrfsRun.load_example(lid)
+        py_ex.sim.rename("sim").to_csv(os.path.join(outdir, f"sim_{lid}.csv"), index=False)
+        py_ex.uh.reset_index(names="hours").to_csv(os.path.join(outdir, f"uh_{lid}.csv"), index=False)
+        py_ex.peadj_table.reset_index().to_csv(os.path.join(outdir, f"peadj_{lid}.csv"), index=False)
+        py_ex.pars.to_csv(os.path.join(outdir, f"pars_{lid}.csv"), index=False)
+        if lid == "FSSO3":
+            py_ex.forcings["ptps"].to_csv(os.path.join(outdir, "ptps_FSSO3.csv"), index=False)
 
     print(f"Wrote v1.1.0 parity cases to {outdir}")
     return 0
