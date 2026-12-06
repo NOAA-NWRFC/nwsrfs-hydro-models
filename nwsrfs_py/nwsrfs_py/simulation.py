@@ -1643,9 +1643,10 @@ class NwsrfsRun(_NwrfcAcPrep,
         """
         Load and run a bundled example using its calibrated parameters.
 
-        Six examples demonstrate different model configurations. Timesteps are
-        inferred from the forcing data, and the model components are selected
-        from the parameter files.
+        Eight examples demonstrate different model configurations. Timesteps
+        are inferred from the forcing data, or from upstream flow timestamps
+        for routing-only runs. Model components are selected from the parameter
+        files.
 
         * **DSBT2**: Sabana River near De Leon, TX (USGS 08099300).
           One zone with a 3-hour timestep. Uses
@@ -1663,12 +1664,26 @@ class NwsrfsRun(_NwrfcAcPrep,
           :class:`~nwsrfs_py.nwsrfs.SacSnow`,
           :class:`~nwsrfs_py.nwsrfs.GammaUh`, and
           :class:`~nwsrfs_py.nwsrfs.Lagk` to include upstream flow.
+        * **SAKW1**: Sauk River near Sauk, WA (USGS 12189500).
+          Two zones with a 6-hour timestep. Uses
+          :class:`~nwsrfs_py.nwsrfs.RSnwElev`,
+          :class:`~nwsrfs_py.nwsrfs.SacSnow`,
+          :class:`~nwsrfs_py.nwsrfs.GammaUh`, and
+          :class:`~nwsrfs_py.nwsrfs.Lagk`. Precipitation typing is derived
+          from temperature and the area-elevation distribution, and upstream
+          flow is supplied from WCHW1.
         * **SFLN2**: Salmon Falls Creek near San Jacinto, NV (USGS 13105000).
           Two basin zones and one consumptive-use zone with a 6-hour timestep.
           Uses :class:`~nwsrfs_py.nwsrfs.SacSnow`,
           :class:`~nwsrfs_py.nwsrfs.GammaUh`,
           :class:`~nwsrfs_py.nwsrfs.Chanloss`, and
           :class:`~nwsrfs_py.nwsrfs.Consuse`.
+        * **SNAI1**: Snake River at Blackfoot, ID (USGS 13062500).
+          A routing-only example with a 6-hour timestep. Uses
+          :class:`~nwsrfs_py.nwsrfs.Lagk` and
+          :class:`~nwsrfs_py.nwsrfs.Chanloss` with upstream flow from SHYI1.
+          No local runoff is modeled (``localflow_logic = False``), and
+          forcing data are not required.
         * **WCHW1**: Sauk River above White Chuck River, WA (USGS 12186000).
           Two zones with a 6-hour timestep. Uses
           :class:`~nwsrfs_py.nwsrfs.SacSnow` and a shared
@@ -1678,16 +1693,18 @@ class NwsrfsRun(_NwrfcAcPrep,
           :class:`~nwsrfs_py.nwsrfs.SacSnow` and a shared
           :class:`~nwsrfs_py.nwsrfs.OrdinatesUh` (``shared_uh_logic = True``).
 
-        Monthly climatological forcing adjustments are enabled by default via
-        :class:`~nwsrfs_py.nwsrfs.FA`. For **DSBT2**, the bundled FA parameters
-        leave the forcings unchanged, effectively disabling these adjustments
-        even when ``forcing_adj=True``. Optional arguments to
+        Monthly climatological forcing adjustments are enabled by default for
+        local-runoff examples via :class:`~nwsrfs_py.nwsrfs.FA`; they do not
+        apply to the routing-only **SNAI1** example. For **DSBT2**, the bundled
+        FA parameters leave the forcings unchanged, effectively disabling these
+        adjustments even when ``forcing_adj=True``. Optional arguments to
         :class:`NwsrfsRun` can be passed as keyword arguments.
 
         Args:
             lid (str): Case-insensitive, five-character station identifier.
                 Available examples are ``'DSBT2'``, ``'FSSO3'``, ``'NRKW1'``,
-                ``'SFLN2'``, ``'WCHW1'``, and ``'WGCM8'``.
+                ``'SAKW1'``, ``'SFLN2'``, ``'SNAI1'``, ``'WCHW1'``, and
+                ``'WGCM8'``.
                 Defaults to ``'NRKW1'``.
             **kwargs: Optional keyword arguments passed to :class:`NwsrfsRun`.
 
@@ -1719,7 +1736,9 @@ class NwsrfsRun(_NwrfcAcPrep,
             'DSBT2': 'results_por_01',
             'FSSO3': 'results_por_01',
             'NRKW1': 'results_por_02',
+            'SAKW1': 'results_por_01',
             'SFLN2': 'results_por_01',
+            'SNAI1': 'results_por_01',
             'WCHW1': 'results_por_01',
             'WGCM8': 'results_por_01',
         }

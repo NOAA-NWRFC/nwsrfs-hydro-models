@@ -254,6 +254,33 @@ all_package_files = files(
   'nwsrfs_py/data/WGCM8/results_por_01/__init__.py',
   'nwsrfs_py/data/WGCM8/results_por_01/pars_optimal.csv',
 
+  # SAKW1 Data
+  'nwsrfs_py/data/SAKW1/__init__.py',
+  'nwsrfs_py/data/SAKW1/area_elevation_SAKW1.csv',
+  'nwsrfs_py/data/SAKW1/flow_daily_SAKW1.csv',
+  'nwsrfs_py/data/SAKW1/flow_instantaneous_SAKW1.csv',
+  'nwsrfs_py/data/SAKW1/forcing_por_SAKW1-1.csv',
+  'nwsrfs_py/data/SAKW1/forcing_por_SAKW1-2.csv',
+  'nwsrfs_py/data/SAKW1/pars_default.csv',
+  'nwsrfs_py/data/SAKW1/pars_limits.csv',
+  'nwsrfs_py/data/SAKW1/upflow_WCHW1.csv',
+
+  # SAKW1 Results
+  'nwsrfs_py/data/SAKW1/results_por_01/__init__.py',
+  'nwsrfs_py/data/SAKW1/results_por_01/pars_optimal.csv',
+
+  # SNAI1 Data
+  'nwsrfs_py/data/SNAI1/__init__.py',
+  'nwsrfs_py/data/SNAI1/flow_daily_SNAI1.csv',
+  'nwsrfs_py/data/SNAI1/flow_instantaneous_SNAI1.csv',
+  'nwsrfs_py/data/SNAI1/pars_default.csv',
+  'nwsrfs_py/data/SNAI1/pars_limits.csv',
+  'nwsrfs_py/data/SNAI1/upflow_SHYI1.csv',
+
+  # SNAI1 Results
+  'nwsrfs_py/data/SNAI1/results_por_01/__init__.py',
+  'nwsrfs_py/data/SNAI1/results_por_01/pars_optimal.csv',
+
   # Adjustq check
   'nwsrfs_py/data/Adjustq_check/__init__.py',
   'nwsrfs_py/data/Adjustq_check/NRKW1_w_sim.csv',
