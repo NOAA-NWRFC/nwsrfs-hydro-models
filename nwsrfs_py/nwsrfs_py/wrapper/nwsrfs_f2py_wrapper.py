@@ -162,9 +162,9 @@ class SacSnowPars:
             raise ValueError("Time arrays (year, month, day, hour) cannot have gaps or duplicates")
 
         #When using spin up a minmum one water year is required
-        # min_required_steps = int(365 * (86400 / self.dt_seconds))
-        # if len(self.year) < min_required_steps:
-        #     raiseaise ValueError(f"SacSnow requires at least 1 full year of data ({min_required_steps} timesteps) for model spin-up, got {len(self.year)}.")
+        min_required_steps = int(365 * (86400 / self.dt_seconds))
+        if len(self.year) < min_required_steps:
+            raise ValueError(f"SacSnow requires at least 1 full year of data ({min_required_steps} timesteps) for model spin-up, got {len(self.year)}.")
 
         #check that snow_pars and sac_pars are 2d arrays
         if not utils._validate_nd_array(self.sac_pars, self.snow_pars, ndim=2):
@@ -1296,7 +1296,8 @@ class ConsusePars:
     * **Time Arrays, Streamflow, and PET** (e.g., ``year``, ``qin``): Shape (T,)
     * **PE Adjust Table** (``peadj_m``): Shape (12,)
     
-    Model runs on a daily time step.
+    Model runs on a daily time step and requires at least 365 days of input
+    for the return-flow storage spin-up.
 
     Args:
         year (np.ndarray): Array of years for each timestep (units: time).
@@ -1394,6 +1395,10 @@ class ConsusePars:
         #check that streamflow and PET inputs have same lengths as year, month, day arrays
         if not utils._validate_array_length(self.year,self.pet,self.qin):
             raise ValueError("Streamflow and PET array inputs must have the same length as time arrays (year, month, day)")
+
+        #The Fortran spin-up always reads the first 365 daily input values.
+        if len(self.year) < 365:
+            raise ValueError("ConsusePars requires at least 365 daily timesteps for spin-up.")
 
         #check that streamflow and PET array input are valid:
         if not utils._validate_positive_values(self.pet) or not utils._validate_positive_values(self.qin):

@@ -15,6 +15,8 @@ EXAMPLE_CONFIGURATIONS = [
     pytest.param('FSSO3', 6, 1, 'gamma', False, True, {'rsnwelev'}, id='FSSO3'),
     pytest.param('WCHW1', 6, 2, 'gamma', True, True, set(), id='WCHW1'),
     pytest.param('WGCM8', 6, 2, 'ordinate', True, True, set(), id='WGCM8'),
+    pytest.param('SAKW1', 6, 2, 'gamma', False, True, {'rsnwelev', 'lagk'}, id='SAKW1'),
+    pytest.param('SNAI1', 6, 0, None, None, None, {'lagk', 'chanloss'}, id='SNAI1'),
 ]
 
 
@@ -113,7 +115,7 @@ def sfln2_fa_baseline():
 def test_example_configuration(request, lid, dt_hours, n_zones, uh_type,
                                shared, snow, extra_components):
     model = request.getfixturevalue(f'{lid.lower()}_model')
-    assert model.localflow_logic is True
+    assert model.localflow_logic == (n_zones > 0)
     assert model.upflow_logic == ('lagk' in extra_components)
     assert model.chanloss_logic == ('chanloss' in extra_components)
     assert model.consuse_logic == ('consuse' in extra_components)
@@ -122,22 +124,30 @@ def test_example_configuration(request, lid, dt_hours, n_zones, uh_type,
     assert model.n_zones == n_zones
     assert len(model.zone_names) == n_zones
     assert model.uh_type == uh_type
-    expected_uh = nwsrfs.GammaUh if uh_type == 'gamma' else nwsrfs.OrdinatesUh
-    assert isinstance(model._uh, expected_uh)
     components = {
         name for name in ('fa', 'sacsnow', 'uh', 'rsnwelev', 'lagk', 'chanloss', 'consuse')
         if getattr(model, f'{name}_pars') is not None
     }
-    assert components == {'fa', 'sacsnow', 'uh'} | extra_components
+    local_components = {'fa', 'sacsnow', 'uh'} if n_zones else set()
+    assert components == local_components | extra_components
     assert model.dt_hours == dt_hours
-    assert model.sacsnow_pars.dt_seconds == dt_hours * 3600
-    assert model.uh_pars.dt_hours == dt_hours
     assert (model.dates[1:] - model.dates[:-1] == pd.Timedelta(hours=dt_hours)).all()
     assert model.sim.index.equals(model.dates)
     assert len(model.sim) > 0
     assert np.isfinite(model.sim).all()
-    assert tuple(model.sacsnow_tci.columns) == model.zone_names
-    assert tuple(model.sacsnow_sf.columns) == model.uh_zone_names
+    if n_zones:
+        expected_uh = nwsrfs.GammaUh if uh_type == 'gamma' else nwsrfs.OrdinatesUh
+        assert isinstance(model._uh, expected_uh)
+        assert model.sacsnow_pars.dt_seconds == dt_hours * 3600
+        assert model.uh_pars.dt_hours == dt_hours
+        assert tuple(model.sacsnow_tci.columns) == model.zone_names
+        assert tuple(model.sacsnow_sf.columns) == model.uh_zone_names
+    else:
+        assert model._uh is None
+        assert model.forcings is None
+        assert model.sacsnow_tci is None
+        assert model.sacsnow_sf is None
+        assert model.chanloss_pars.dt_seconds == dt_hours * 3600
 
 def test_fa(sfln2_model,sfln2_fa_baseline):
 

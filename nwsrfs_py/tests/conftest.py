@@ -37,3 +37,15 @@ def wchw1_model():
 @pytest.fixture(scope="session")
 def wgcm8_model():
     return simulation.NwsrfsRun.load_example('WGCM8')
+
+
+# Cache the two-zone area-elevation example for configuration and precipitation tests.
+@pytest.fixture(scope="session")
+def sakw1_model():
+    return simulation.NwsrfsRun.load_example('SAKW1')
+
+
+# Cache the routing-only example with channel losses; mutation tests copy it first.
+@pytest.fixture(scope="session")
+def snai1_model():
+    return simulation.NwsrfsRun.load_example('SNAI1')

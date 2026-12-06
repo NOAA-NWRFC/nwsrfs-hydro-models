@@ -1,10 +1,13 @@
 """Exercise routing-only runs through the public directory-based interface."""
+import copy
+import shutil
 from pathlib import Path
 
 import numpy as np
 import pandas as pd
 import pytest
 
+from nwsrfs_py import nwsrfs, utils
 from nwsrfs_py.simulation import NwsrfsRun
 
 
@@ -94,3 +97,64 @@ def test_routing_only_matches_existing_reach_routing(routing_dir, nrkw1_model):
     run.pars.to_csv(routing_dir / 'results_test/pars_optimal.csv', index=False)
     fresh = NwsrfsRun(str(routing_dir), 'results_test')
     pd.testing.assert_series_equal(run.sim, fresh.sim)
+
+
+# Check that SNAI1 applies its seasonal channel losses to routed upstream flow, matching
+# a separately assembled CHANLOSS run and the constant losses in midwinter/midsummer.
+def test_snai1_applies_chanloss_after_lagk(snai1_model):
+    model = snai1_model
+    routed = model.lagk_route.sum(axis=1)
+    np.testing.assert_allclose(model.chanloss_pars.qin, routed)
+    # Assemble the reference from the parameter table, not the model's ChanlossPars.
+    table = model.pars.loc[model.pars.type == 'chanloss'].pivot(
+        index='zone', columns='name', values='value')
+    periods = table.dropna(subset=['cl_period_start', 'cl_period_end'])
+    dates = model.dates
+    expected = nwsrfs.Chanloss(nwsrfs.ChanlossPars(
+        year=dates.year.to_numpy(), month=dates.month.to_numpy(),
+        day=dates.day.to_numpy(), hour=dates.hour.to_numpy(),
+        periods=periods[['cl_period_start', 'cl_period_end']].to_numpy(),
+        factors=periods.cl_factor.to_numpy(),
+        cl_type=table.loc['SNAI1', 'cl_type'],
+        min_flow=table.loc['SNAI1', 'cl_min_q'],
+        qin=routed.to_numpy(),
+    )).chanloss_qadj.rename('sqin')
+    pd.testing.assert_series_equal(model.sim, expected)
+    assert not np.allclose(model.sim, routed)
+    # February and July are away from seasonal transition months, so their
+    # adjustments reduce to simple subtraction wherever the flow floor is inactive.
+    assert table.loc['SNAI1', 'cl_type'] == 2
+    for month, period in ((2, 'SNAI1_CL01'), (7, 'SNAI1_CL02')):
+        loss = periods.loc[period, 'cl_factor']
+        selected = (dates.month == month) & (routed > loss + 1.)
+        assert selected.any()
+        np.testing.assert_allclose(model.sim.loc[selected], routed.loc[selected] - loss)
+
+
+# Check that removing SNAI1's channel losses through update_pars leaves the upstream
+# routing unchanged and returns the routed flow without local-flow contributions.
+def test_snai1_zero_loss_update_returns_routed_flow(snai1_model):
+    model = copy.deepcopy(snai1_model)
+    update = model.pars.loc[
+        (model.pars.type == 'chanloss') & (model.pars.name == 'cl_factor'),
+        ['p_name', 'value'],
+    ].copy()
+    update['value'] = 0.
+    model.update_pars(update)
+    pd.testing.assert_frame_equal(model.lagk_route, snai1_model.lagk_route)
+    np.testing.assert_allclose(model.sim, model.lagk_route.sum(axis=1))
+    assert not np.allclose(model.sim, snai1_model.sim)
+
+
+# Check that adding consumptive-use parameters to the SNAI1 input files is rejected
+# during construction because routing-only runs have no local forcings for PET.
+def test_snai1_rejects_consuse_without_local_forcings(tmp_path, sfln2_model):
+    with utils._get_example_dir('SNAI1') as source:
+        shutil.copytree(source, tmp_path / 'basin')
+    path = tmp_path / 'basin' / 'results_por_01' / 'pars_optimal.csv'
+    consuse = sfln2_model.pars.loc[sfln2_model.pars.type == 'consuse'].copy()
+    consuse['zone'] = 'SNAI1-CU'
+    consuse['p_name'] = consuse['name'] + '_SNAI1-CU'
+    pd.concat([pd.read_csv(path), consuse], ignore_index=True).to_csv(path, index=False)
+    with pytest.raises(ValueError, match='Consuse requires local forcing inputs for PET'):
+        NwsrfsRun(str(tmp_path / 'basin'), 'results_por_01')

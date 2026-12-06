@@ -166,10 +166,11 @@ def test_dsbt2_no_snow_with_neutral_adjustments(dsbt2_model):
     pd.testing.assert_series_equal(dsbt2_model.sim, unadjusted.sim)
 
 
-# Check that FSSO3 derives PTPS from raw temperature and area-elevation data, passes
-# those fractions to SAC-Snow, and excludes the generated fractions from adjustment.
-def test_fsso3_generated_precipitation_fractions(fsso3_model):
-    model = fsso3_model
+# Check that single- and multi-zone examples derive PTPS independently for each zone,
+# pass those fractions to SAC-Snow, and exclude them from forcing adjustment.
+@pytest.mark.parametrize('example', ['fsso3_model', 'sakw1_model'], ids=['FSSO3', 'SAKW1'])
+def test_generated_precipitation_fractions(request, example):
+    model = request.getfixturevalue(example)
     assert not model.ptps_logic
     assert model.area_elev_logic
     assert 'ptps' not in model.forcing_adj_types
@@ -178,16 +179,20 @@ def test_fsso3_generated_precipitation_fractions(fsso3_model):
     values = model.pars.set_index(['type', 'name', 'zone']).value
     zones = list(model.zone_names)
     dates = model.dates
-    reference = nwsrfs.RSnwElev(nwsrfs.RSnwElevPars(
-        year=dates.year.to_numpy(), month=dates.month.to_numpy(),
-        day=dates.day.to_numpy(), hour=dates.hour.to_numpy(),
-        pxtemp=np.array([values.loc[('rsnwelev', 'pxtemp', zone)] for zone in zones]),
-        talr=np.array([values.loc[('rsnwelev', 'talr', zone)] for zone in zones]),
-        taelev=np.array([values.loc[('snow', 'elev', zone)] for zone in zones]),
-        aetbl_index=model.area_elev.index.to_numpy(),
-        aetbl_values=model.area_elev[zones].to_numpy(),
-        forcings_mat=model.forcings_raw['mat'][zones].to_numpy(),
-    )).forcing_ptps.set_axis(zones, axis=1)
+    references = []
+    for zone in zones:
+        single_zone = nwsrfs.RSnwElev(nwsrfs.RSnwElevPars(
+            year=dates.year.to_numpy(), month=dates.month.to_numpy(),
+            day=dates.day.to_numpy(), hour=dates.hour.to_numpy(),
+            pxtemp=np.array([values.loc[('rsnwelev', 'pxtemp', zone)]]),
+            talr=np.array([values.loc[('rsnwelev', 'talr', zone)]]),
+            taelev=np.array([values.loc[('snow', 'elev', zone)]]),
+            aetbl_index=model.area_elev.index.to_numpy(),
+            aetbl_values=model.area_elev[[zone]].to_numpy(),
+            forcings_mat=model.forcings_raw['mat'][[zone]].to_numpy(),
+        )).forcing_ptps.iloc[:, 0].rename(zone)
+        references.append(single_zone)
+    reference = pd.concat(references, axis=1)
     ptps = model.forcings_raw['ptps']
     pd.testing.assert_frame_equal(ptps, reference)
     assert ptps.index.equals(dates)
@@ -196,6 +201,57 @@ def test_fsso3_generated_precipitation_fractions(fsso3_model):
     assert ((ptps > 0) & (ptps < 1)).any().any()
     pd.testing.assert_frame_equal(model.forcings['ptps'], ptps)
     np.testing.assert_allclose(model.sacsnow_pars.forcings_ptps, ptps)
+
+
+# Check that SAKW1's distinct zone fractions stay correctly labeled when parameter rows,
+# temperature columns, or elevation columns are reordered independently.
+@pytest.mark.parametrize('reordered', ['parameters', 'temperature', 'area_elevation'])
+def test_sakw1_precipitation_typing_preserves_zone_alignment(sakw1_model, reordered):
+    model = copy.deepcopy(sakw1_model)
+    expected = sakw1_model.forcings_raw['ptps']
+    assert not np.allclose(expected.iloc[:, 0], expected.iloc[:, 1])
+    if reordered == 'parameters':
+        model.pars = model.pars.iloc[::-1]
+    elif reordered == 'temperature':
+        model.forcings_raw['mat'] = model.forcings_raw['mat'].iloc[:, ::-1]
+    else:
+        model.area_elev = model.area_elev.iloc[:, ::-1]
+    # Remove cached fractions so this comparison requires a new calculation.
+    model.forcings_raw.pop('ptps')
+    model._rsnwelev_run()
+    pd.testing.assert_frame_equal(model.forcings_raw['ptps'], expected)
+
+
+# Check that SAKW1 rejects a missing zone column and malformed area-elevation curves
+# before calculating precipitation fractions.
+@pytest.mark.parametrize('problem, message', [
+    ('missing_zone', 'missing required columns: SAKW1-2'),
+    ('duplicate_quantile', 'aetbl_index values must be strictly ascending'),
+    ('out_of_range_quantile', 'aetbl_index must have fraction units'),
+    ('decreasing_elevation', 'aetbl_values values must be strictly ascending'),
+    ('nonfinite_elevation', 'aetbl_values.*finite'),
+    ('single_point', 'aetbl_index must contain at least 2 points'),
+])
+def test_sakw1_rejects_invalid_area_elevation(sakw1_model, problem, message):
+    model = copy.deepcopy(sakw1_model)
+    if problem == 'missing_zone':
+        model.area_elev = model.area_elev.drop(columns='SAKW1-2')
+    elif problem in ('duplicate_quantile', 'out_of_range_quantile'):
+        quantiles = model.area_elev.index.to_numpy(copy=True)
+        if problem == 'duplicate_quantile':
+            quantiles[1] = quantiles[0]
+        else:
+            quantiles[-1] = 1.1
+        model.area_elev.index = quantiles
+    elif problem == 'decreasing_elevation':
+        model.area_elev.iloc[1, 1] = model.area_elev.iloc[0, 1] - 1
+    elif problem == 'nonfinite_elevation':
+        model.area_elev = model.area_elev.astype(float)
+        model.area_elev.iloc[1, 1] = np.nan
+    else:
+        model.area_elev = model.area_elev.iloc[:1]
+    with pytest.raises(ValueError, match=message):
+        model._rsnwelev_run()
 
 
 # Check that precipitation, temperature, and PTPS columns align with zone names rather

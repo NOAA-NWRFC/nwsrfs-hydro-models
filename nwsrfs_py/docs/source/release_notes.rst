@@ -77,13 +77,19 @@ See :class:`~nwsrfs_py.simulation.NwsrfsRun` for the input-file conventions.
 Bundled examples
 ~~~~~~~~~~~~~~~~
 
-* Add four calibrated datasets to ``NwsrfsRun.load_example()`` alongside
+* Add six calibrated datasets to ``NwsrfsRun.load_example()`` alongside
   ``NRKW1`` and ``SFLN2``:
 
   * ``DSBT2``: One zone at a 3-hour timestep, with SNOW-17 disabled and a
     supplied-ordinate unit hydrograph.
   * ``FSSO3``: One zone at a 6-hour timestep, with PTPS calculated from
     temperature and an area-elevation distribution, and a gamma hydrograph.
+  * ``SAKW1``: Two zones at a 6-hour timestep, with PTPS calculated from
+    zone-specific temperatures and area-elevation distributions, separate
+    gamma hydrographs, and Lag-K routing of upstream flow from WCHW1.
+  * ``SNAI1``: A routing-only configuration at a 6-hour timestep, with Lag-K
+    routing of upstream flow from SHYI1 followed by CHANLOSS. No local
+    forcing files are required.
   * ``WCHW1``: Two zones at a 6-hour timestep sharing one gamma hydrograph.
   * ``WGCM8``: Two zones at a 6-hour timestep sharing one supplied-ordinate
     hydrograph.
@@ -109,6 +115,17 @@ Model wrappers
   instead of silently truncating them. Pass integer values such as ``6``
   rather than floats such as ``6.0``. Hydrograph output indexes express
   elapsed hours as integers.
+* Fix premature truncation of gamma hydrographs whose initial ordinates
+  fall below the numerical cutoff before the peak. Preserve leading zeros
+  and apply early termination only on the receding tail. Determine
+  hydrograph duration from the last nonzero ordinate, and expand the scale
+  search when needed for longer requested durations while retaining the
+  existing search interval when it is sufficient. The correction is in the
+  shared Fortran routines used by both Python and R.
+* Validate minimum input lengths before model execution: SAC-Snow requires
+  at least 365 days of samples at the selected timestep, and CONSUSE requires
+  at least 365 daily samples for return-flow storage spin-up. Shorter inputs
+  raise ``ValueError`` before reaching the compiled routines.
 * Fix invalid-timestamp checks in SAC-Snow, routing, forcing-adjustment,
   precipitation-typing, and consumptive-use wrappers to raise ``ValueError``
   rather than failing on misspelled exception names. Also fix the ``FAPars``
@@ -174,3 +191,18 @@ Handle NaN values when downstream processing requires uninterrupted flow.
 See
 :class:`~nwsrfs_py.adjustq.AdjustQ` for input formats, parameter descriptions,
 and examples.
+
+Testing
+~~~~~~~
+
+* Expand regression coverage for AdjustQ input validation, source combinations,
+  timestep handling, gap filling, daily-volume correction, and output boundaries.
+* Exercise all eight bundled simulation configurations, including multi-zone
+  precipitation typing and zone alignment, shared hydrographs, routing-only
+  channel losses, and parameter updates and rollback after failed setup.
+* Add direct wrapper tests for invalid shapes, lengths, values, and incompatible
+  inputs; supplied FA climatology; CONSUSE diversion limits and return-flow
+  storage; CHANLOSS seasonal interpolation and flow limits; and diagnostic
+  tables and state outputs. Check gamma hydrograph shapes against independent
+  probability densities, including delayed peaks and duration-based scale
+  selection, alongside existing numerical baselines.
