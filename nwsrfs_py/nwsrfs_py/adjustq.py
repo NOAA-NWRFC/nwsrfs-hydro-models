@@ -588,38 +588,19 @@ class AdjustQ(_AdjustQPrep):
             obs_sim_working.loc[available, 'AdjustQ_Inst'] = observed[available]
             return obs_sim_working
 
-        k = 24 // self.dt_hours  # Integer sample count for array indexing.
+        # Short subdaily grids cannot supply a daily correction. In particular,
+        # do not let _daily_mean interpret a lone subdaily sample as a daily value.
+        if len(index) < 24 // self.dt_hours:
+            return obs_sim_working
+
         is_midnight = index == dates  # One boolean per timestamp.
-        arithmetic_mean = not is_midnight.any()  # No midnight endpoints to half-weight.
-
-        if arithmetic_mean:
-            # Keep only calendar days with exactly k samples. np.mean retains
-            # NaN, so a day with a missing flow cannot supply a correction ratio.
-            groups = pd.Series(np.arange(len(index)), index=dates).groupby(level=0)
-            full_days = [(date, rows.to_numpy()) for date, rows in groups if len(rows) == k]
-            correction_dates = pd.DatetimeIndex([date for date, _ in full_days])
-            if not full_days:
-                return obs_sim_working
-            # One row of sample positions per complete calendar day.
-            positions = np.stack([rows for _, rows in full_days])
-        else:
-            starts = np.flatnonzero(is_midnight)  # Integer positions of midnight samples.
-            # Keep starts with a following midnight; the shared grid is already regular.
-            starts = starts[starts + k < len(index)]
-            # [:, None] makes starts a column; add k + 1 offsets, sharing midnights.
-            positions = starts[:, None] + np.arange(k + 1)
-            correction_dates = dates[starts]
-
-        # Align daily targets to eligible days; absent observations become NaN.
-        observed = self.obs_daily.reindex(correction_dates).to_numpy(dtype=float, na_value=np.nan)
         q = obs_sim_working.AdjustQ_Inst.to_numpy(dtype=float, na_value=np.nan).copy()
         for _ in range(self.max_iterations):
-            samples = q[positions]  # Rows are days; columns are samples within each day.
-            if arithmetic_mean:
-                daily_mean = samples.mean(axis=1)  # Reduce each day to one mean.
-            else:
-                daily_mean = (0.5 * samples[:, 0] + samples[:, 1:-1].sum(axis=1)
-                              + 0.5 * samples[:, -1]) / k
+            means = utils._daily_mean(pd.Series(q, index=index, name='AdjustQ_Inst'))
+            correction_dates = means.index
+            daily_mean = means.to_numpy()
+            # Align targets to complete days; absent observations become NaN.
+            observed = self.obs_daily.reindex(correction_dates).to_numpy(dtype=float, na_value=np.nan)
             # One eligibility flag per day; NaN fails the finite check.
             valid = np.isfinite(daily_mean) & (daily_mean > 0) & np.isfinite(observed)
             # Stop only when no days can be corrected; skip individual invalid days.
@@ -632,7 +613,7 @@ class AdjustQ(_AdjustQPrep):
             # Map each sample to its calendar day's ratio.
             # Reindexing supplies NaN for days without a correction ratio.
             ratios = day_ratios.reindex(dates).to_numpy(copy=True)
-            if not arithmetic_mean:
+            if is_midnight.any():
                 # Midnight combines available ratios from adjacent calendar days.
                 boundary = (
                     # Include absent dates and the final midnight before averaging.

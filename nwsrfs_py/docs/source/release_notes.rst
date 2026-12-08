@@ -16,6 +16,12 @@ Compatibility and installation
 Simulation workflow
 ~~~~~~~~~~~~~~~~~~~
 
+* Simplify FA output names: ``FA.forcings`` uses ``map``, ``mat``, ``ptps``,
+  ``pet``, and ``etd`` keys instead of names ending in ``_fa``.
+  ``fa_factors`` and ``forcings_climo`` use ``map``, ``mat``, ``pet``, and
+  ``ptps`` columns instead of names ending in ``_fac`` and ``_climo``.
+  Update direct key and column lookups accordingly; numerical values are
+  unchanged. ``NwsrfsRun.forcings`` retains its existing keys.
 * Make SNOW-17 optional in ``NwsrfsRun``. To model precipitation as rain,
   omit all ``type == 'snow'`` parameters except ``alat``, which remains
   required for each zone by forcing adjustments and PET calculation. Also

@@ -7,6 +7,116 @@ from typing import Any, List
 import pandas as pd
 import numpy as np
 
+
+def _daily_mean(data: pd.DataFrame | pd.Series) -> pd.DataFrame | pd.Series:
+    """Average a regular time series using the AdjustQ daily-mean convention.
+
+    Parameters
+    ----------
+    data : pandas.DataFrame or pandas.Series
+        Real numeric values on a unique, increasing, regular DatetimeIndex.
+        A single row is assumed to represent a 24-hour value. For multiple rows,
+        infer the interval from the timestamps: it must be 1, 2, 3, 4, 6, 8, 12,
+        or 24 hours, with at least ``24 // interval_hours`` rows (for example,
+        four rows for a six-hour interval). Empty inputs are rejected.
+        Missing values are allowed. Select the columns to average before calling.
+        The input is not modified.
+
+    Returns
+    -------
+    pandas.DataFrame or pandas.Series
+        Floating-point daily means in the same type as the input, preserving
+        DataFrame columns or the Series name. Midnight date labels preserve the
+        index name and timezone. Only complete days are returned; a missing value
+        makes that column's mean NaN for that day. If no days are complete, return
+        an empty result of the same type.
+
+    Notes
+    -----
+    For subdaily grids containing exact midnight samples, use ``k + 1`` samples
+    per day, where ``k = 24 // dt_hours``. Give both midnight endpoints half
+    weight and the interior samples full weight, then divide by k. Adjacent days
+    share their midnight sample. Without exact midnight samples, use arithmetic
+    means of calendar days containing exactly k samples. At a 24-hour timestep,
+    return each value under its calendar date without averaging adjacent days.
+    The minimum input count does not guarantee a complete averaging window:
+    four six-hour samples starting at midnight are accepted, but produce no mean
+    without the next midnight endpoint. Samples split across partial calendar
+    days can likewise produce an empty result.
+
+    This convention assumes fixed 24-hour days; use UTC or a fixed-offset timezone
+    for data spanning daylight-saving changes. Missing timestamps are rejected;
+    reindex to a regular grid with NaN values to represent gaps. Missing values
+    are never silently dropped from a mean. Negative and nonfinite values are
+    retained in the calculation; flow-specific eligibility checks belong to the
+    caller.
+
+    Examples
+    --------
+    >>> frame = pd.DataFrame(
+    ...     {"flow": [0., 10., 20., 30., 80.]},
+    ...     index=pd.date_range("2020-01-01", periods=5, freq="6h"),
+    ... )
+    >>> _daily_mean(frame).iloc[0, 0]
+    np.float64(25.0)
+    """
+    if isinstance(data, pd.Series):
+        result = _daily_mean(data.to_frame()).iloc[:, 0]
+        result.name = data.name
+        return result
+    if not isinstance(data, pd.DataFrame):
+        raise TypeError("data must be a pandas DataFrame or Series")
+    index = data.index
+    if not isinstance(index, pd.DatetimeIndex):
+        raise TypeError("data must have a DatetimeIndex")
+    if index.hasnans:
+        raise ValueError("data index must not contain NaT")
+    if index.has_duplicates or not index.is_monotonic_increasing:
+        raise ValueError("data timestamps must be unique and sorted in increasing order")
+    for dtype in data.dtypes:
+        if (not pd.api.types.is_numeric_dtype(dtype)
+                or pd.api.types.is_bool_dtype(dtype)
+                or pd.api.types.is_complex_dtype(dtype)):
+            raise TypeError("data columns must contain real numeric values, not booleans")
+
+    if len(index) == 0:
+        raise ValueError("data must contain at least one row")
+    dt_hours = 24
+    if len(index) > 1:
+        step = index[1] - index[0]
+        if not (index[1:] - index[:-1] == step).all():
+            raise ValueError("data timestamps must have equal timesteps")
+        if step % pd.Timedelta(hours=1):
+            raise ValueError("data timestep must be a whole number of hours that divides 24")
+        dt_hours = int(_integer_hours(int(step // pd.Timedelta(hours=1)), "data timestep"))
+    k = 24 // dt_hours
+    if len(index) < k:
+        raise ValueError(f"data must contain at least {k} rows for a {dt_hours}-hour timestep")
+
+    dates = index.normalize()
+    values = data.to_numpy(dtype=float, na_value=np.nan)
+    if dt_hours == 24:
+        return pd.DataFrame(values.copy(), index=dates, columns=data.columns)
+
+    is_midnight = index == dates
+    if is_midnight.any():
+        starts = np.flatnonzero(is_midnight)
+        starts = starts[starts + k < len(index)]
+        positions = starts[:, None] + np.arange(k + 1)
+        samples = values[positions]
+        means = (0.5 * samples[:, 0] + samples[:, 1:-1].sum(axis=1)
+                 + 0.5 * samples[:, -1]) / k
+    else:
+        # Sorted dates form contiguous groups; count them without per-day loops.
+        groups, _ = dates.factorize(sort=False)
+        counts = np.bincount(groups)
+        starts = np.cumsum(counts) - counts
+        starts = starts[counts == k]
+        positions = starts[:, None] + np.arange(k)
+        means = values[positions].mean(axis=1)
+    return pd.DataFrame(means, index=dates[starts], columns=data.columns)
+
+
 def _validate_nd_array(*args: np.ndarray, ndim: int = 1):
     """
     Check whether all provided NumPy arrays match the expected dimension.
@@ -165,7 +275,7 @@ def _integer_hours(value, name):
         raise ValueError(f"{name} must be a positive integer number of hours that divides 24")
     return np.int32(value)
 
-def _validate_finite_fields(instance):
+def _validate_finite_fields(instance, *, exclude_fields=()):
     """
     Check that every supplied dataclass field contains finite values.
 
@@ -173,6 +283,7 @@ def _validate_finite_fields(instance):
 
     Args:
         instance: Dataclass instance containing numeric inputs.
+        exclude_fields (tuple[str, ...]): Nonnumeric fields validated separately.
 
     Raises:
         TypeError: If instance is not a dataclass instance or a field
@@ -183,6 +294,8 @@ def _validate_finite_fields(instance):
         raise TypeError("Expected a dataclass instance")
 
     for field in fields(instance):
+        if field.name in exclude_fields:
+            continue
         value = getattr(instance, field.name)
 
         if value is None:
@@ -293,27 +406,30 @@ def _add_dimension_batch(arg, batch: list):
         elif current_attr.ndim != 2:
             raise ValueError(f"Field '{field}' has ndim={current_attr.ndim}, expected 1 or 2")
 
-def _arrayasfortran(arg):
+def _arrayasfortran(arg, *, exclude_fields=()):
     """
     Batch conversion of all array fields to a FORTRAN friendly format.
 
     Args:
         arg (object): Dataclass instance to perform conversion on.
+        exclude_fields (tuple[str, ...]): Fields not passed to Fortran.
     """
     if not is_dataclass(arg):
-    	raise TypeError(f"Expected a dataclass instance, got {type(arg).__name__}")
+        raise TypeError(f"Expected a dataclass instance, got {type(arg).__name__}")
 
     for field in fields(arg):
-    	current_attr = getattr(arg, field.name)
-    	
-    	if np.isscalar(current_attr) or current_attr is None:
-    		continue
+        if field.name in exclude_fields:
+            continue
+        current_attr = getattr(arg, field.name)
 
-    	try: 
-    		new_attr = np.asfortranarray(current_attr)
-    		setattr(arg, field.name, new_attr)
-    	except Exception:
-    		continue
+        if np.isscalar(current_attr) or current_attr is None:
+            continue
+
+        try:
+            new_attr = np.asfortranarray(current_attr)
+            setattr(arg, field.name, new_attr)
+        except Exception:
+            continue
 
 @contextmanager
 def _get_example_dir(subfolder):

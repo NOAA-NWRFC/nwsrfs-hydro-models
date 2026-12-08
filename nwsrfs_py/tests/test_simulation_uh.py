@@ -85,9 +85,8 @@ def test_ordinate_simulation_from_csv(nrkw1_model, tmp_path):
     assert np.isfinite(model.sim).all()
     direct = nwsrfs.OrdinatesUh(model.uh_pars)
     for instantaneous in [True, False]:
-        model.return_inst = instantaneous
         wanted = direct.return_sf(model.sacsnow_tci, return_inst=instantaneous).set_axis(model.zone_names, axis=1)
-        pd.testing.assert_frame_equal(model.return_sf(model.sacsnow_tci), wanted)
+        pd.testing.assert_frame_equal(model.return_sf(model.sacsnow_tci, return_inst=instantaneous), wanted)
     previous = model._uh
     update = model.pars.copy()
     #Modify the hydrograph shape while preserving total volume.
@@ -153,7 +152,7 @@ def test_shared_uh_csv_setup_and_outputs(shared_model):
         np.testing.assert_allclose(pars.area, areas)
     assert tuple(model.uh.columns) == model.uh_zone_names
     assert tuple(model.return_uh(1).columns) == model.uh_zone_names
-    assert tuple(model.sacsnow_sf.columns) == model.uh_zone_names
+    assert tuple(model.sacsnow_sf().columns) == model.uh_zone_names
     assert np.isfinite(model.sim).all()
 
 
@@ -166,7 +165,7 @@ def test_shared_uh_shuffled_parameters_and_hyphenated_name(synthetic_shared_mode
     assert model.uh_zone_names == ('NRKW1-shared',)
     assert tuple(model.sacsnow_tci.columns) == model.zone_names
     assert tuple(model.uh.columns) == model.uh_zone_names
-    assert tuple(model.sacsnow_sf.columns) == model.uh_zone_names
+    assert tuple(model.sacsnow_sf().columns) == model.uh_zone_names
 
 
 # Check that WGCM8's supplied ordinates represent one inch over the combined zone
@@ -204,7 +203,6 @@ def test_wgcm8_ordinate_update_preserves_combined_area_volume(wgcm8_model):
 @pytest.mark.parametrize('instantaneous', [True, False])
 def test_shared_uh_routes_area_weighted_tci(shared_model, instantaneous):
     model = shared_model
-    model.return_inst = instantaneous
     tci = pd.DataFrame(0., index=pd.date_range('2000-01-01', periods=200, freq='6h'), columns=model.zone_names)
     tci.iloc[0] = np.arange(1, model.n_zones + 1) * 10.
     #Independent reference: area-weight separately routed zone flows.
@@ -216,9 +214,9 @@ def test_shared_uh_routes_area_weighted_tci(shared_model, instantaneous):
     ]
     expected = sum(flow * weight for flow, weight in zip(contributions, weights)).to_frame(name=model.uh_zone_names[0])
     original = tci.copy(deep=True)
-    actual = model.return_sf(tci)
+    actual = model.return_sf(tci, return_inst=instantaneous)
     np.testing.assert_allclose(actual, expected, rtol=2e-6, atol=1e-6)
-    pd.testing.assert_frame_equal(model.return_sf(tci.loc[:, list(reversed(model.zone_names))]), actual)
+    pd.testing.assert_frame_equal(model.return_sf(tci.loc[:, list(reversed(model.zone_names))], return_inst=instantaneous), actual)
     pd.testing.assert_frame_equal(tci, original)
     #Redistributing areas preserves the UH but changes each zone's contribution.
     new_pars = model.pars.loc[(model.pars.type == 'uh') & (model.pars.name == 'zone_area')].copy()
@@ -228,7 +226,7 @@ def test_shared_uh_routes_area_weighted_tci(shared_model, instantaneous):
     np.testing.assert_allclose(model.uh_pars.area, [new_pars.value.sum()])
     new_areas = model._parameter_arrays('uh', ['zone_area'], model.zone_names)['zone_area']
     expected = sum(flow * weight for flow, weight in zip(contributions, new_areas / new_areas.sum()))
-    np.testing.assert_allclose(model.return_sf(tci).iloc[:, 0], expected, rtol=2e-6, atol=1e-6)
+    np.testing.assert_allclose(model.return_sf(tci, return_inst=instantaneous).iloc[:, 0], expected, rtol=2e-6, atol=1e-6)
     assert not np.allclose(expected, actual.iloc[:, 0])
 
 

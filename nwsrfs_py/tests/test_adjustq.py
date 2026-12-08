@@ -5,7 +5,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from nwsrfs_py import utils
+from nwsrfs_py import simulation, utils
 from nwsrfs_py.adjustq import AdjustQ
 
 
@@ -134,6 +134,14 @@ def test_dataframe_input_validation(argument, invalid, error, message):
 def test_example_interior_matches_historical_baseline(with_sim, adjustq_w_sim,
         adjustq_wout_sim, adjustq_w_sim_baseline, adjustq_wout_sim_baseline):
     model = adjustq_w_sim if with_sim else adjustq_wout_sim
+    if with_sim:
+        #The historical reference used the NWRFC one-timestep flow shift.
+        shifted = simulation.NwsrfsRun.load_example('NRKW1', shift_sf=True)
+        model = AdjustQ(
+            daily_flow=model.obs_daily.to_frame(),
+            inst_flow=model.obs_inst.to_frame(),
+            nwsrfs_sim=shifted.sim.to_frame(),
+        )
     assert model.obs_daily is not None
     assert model.obs_inst is not None
     assert (model.sim is not None) == with_sim
@@ -1150,6 +1158,18 @@ def test_daily_correction_short_midnight_grid_is_unchanged(dt_hours):
     model = AdjustQ(daily_flow=daily, dt_hours=dt_hours)
     working = pd.DataFrame({'AdjustQ_Inst': [10., 15.]},
                            index=pd.date_range('2020-01-01', periods=2, freq=f'{dt_hours}h'))
+    pd.testing.assert_frame_equal(model._adjustq_daily(working.copy()), working)
+
+
+# Check that the utility's single-row daily assumption does not turn a lone
+# subdaily sample into a correction target.
+@pytest.mark.parametrize('dt_hours', [1, 2, 3, 4, 6, 8, 12])
+@pytest.mark.parametrize('phase_hours', [0, 0.5])
+def test_daily_correction_single_subdaily_row_is_unchanged(dt_hours, phase_hours):
+    daily = pd.DataFrame({'flow': [20., 40.]}, index=pd.date_range('2020-01-01', periods=2))
+    model = AdjustQ(daily_flow=daily, dt_hours=dt_hours)
+    index = pd.date_range('2020-01-01', periods=1, freq=f'{dt_hours}h')
+    working = pd.DataFrame({'AdjustQ_Inst': [10.]}, index=index + pd.Timedelta(hours=phase_hours))
     pd.testing.assert_frame_equal(model._adjustq_daily(working.copy()), working)
 
 

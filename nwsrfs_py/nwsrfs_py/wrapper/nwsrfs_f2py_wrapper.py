@@ -98,6 +98,8 @@ class SacSnowPars:
         forcings_mat(np.ndarray): Air temperature array for each timestep (units: degc).
         forcings_ptps(np.ndarray):  Fraction of precipitation as snow array for each timestep (units: fraction 0-1).
         forcings_etd (np.ndarray): Evaporation demand array for each timestep (units: mm).
+        zone_names (np.ndarray | list | tuple | None): Optional labels of shape (Z,), in parameter reach zone order, for :class:`SacSnow` outputs. 
+                Default: ``None``.
     '''
     
     year: np.ndarray
@@ -115,13 +117,14 @@ class SacSnowPars:
     forcings_mat: np.ndarray
     forcings_ptps: np.ndarray
     forcings_etd: np.ndarray
+    zone_names: np.ndarray | list | tuple | None = None
 
     def __post_init__(self):
 
         #Convert dt_seconds, year, month, day, hour to integer dtype
         
         #check that all inputs contain finite values
-        utils._validate_finite_fields(self)
+        utils._validate_finite_fields(self, exclude_fields=('zone_names',))
 
         utils._validate_time_arrays(self)
 
@@ -137,14 +140,17 @@ class SacSnowPars:
         forcing_list = ['forcings_map','forcings_mat','forcings_ptps','forcings_etd']
         utils._dtype_conversion_batch(self,  np.float64, forcing_list)
 
+        if self.zone_names is not None:
+            self.zone_names = np.asarray(self.zone_names, dtype=str)
+
         #If sac_pars or snow_pars are 1D arrays, convert to 2D arrays
         utils._add_dimension_batch(self,['snow_pars','sac_pars'])
 
         #If forcings are 1D arrays, convert to 2D arrays
         utils._add_dimension_batch(self,forcing_list)
 
-        #Convert all arrays to a fortran friendly format
-        utils._arrayasfortran(self)  
+        # Labels stay in Python; preserve their shape for validate().
+        utils._arrayasfortran(self, exclude_fields=('zone_names',))
 
     def validate(self):
         """Checks that all inputs meet shape, type, and value constraints."""
@@ -217,6 +223,13 @@ class SacSnowPars:
         #check that the ptps forcing values are valid:
         if (self.forcings_ptps.min() < 0) or (1 < self.forcings_ptps.max()):
             raise ValueError("PTPS forcings values must be between 0 and 1")
+
+        # Zone labels must match the zone axis of the model inputs.
+        if self.zone_names is not None:
+            if not utils._validate_nd_array(self.zone_names):
+                raise ValueError("zone_names must be a one-dimensional array")
+            if not utils._validate_array_length(self.alat, self.zone_names):
+                raise ValueError(f"zone_names must have the same length as parameter inputs ({len(self.alat)})")
 
 class SacSnow():
 
@@ -300,6 +313,9 @@ class SacSnow():
     def sacsnow_tci(self) -> 'SACSnowTCI':
         '''
         Generates total channel inflow (tci) as a DataFrame with a column for each zone (units - mm).
+
+        Columns use ``sacsnow_pars.zone_names`` when supplied; otherwise they
+        are labeled ``tci_0``, ``tci_1``, ... in input zone order.
         '''
 
         #If sacsnow_states has already been ran, use it's output to get tci
@@ -309,7 +325,11 @@ class SacSnow():
             self.__run_wrapper()
             raw = self.__raw_output
 
-        tci = pd.DataFrame(raw[2],index=self.__datetime).add_prefix('tci_')
+        tci = pd.DataFrame(raw[2], index=self.__datetime,
+                           columns=self.sacsnow_pars.zone_names)
+
+        if self.sacsnow_pars.zone_names is None:
+            tci = tci.add_prefix('tci_')
 
         return SACSnowTCI(tci)
 
@@ -317,6 +337,9 @@ class SacSnow():
     def sacsnow_states(self) -> dict[str, pd.DataFrame]:
         '''
         Returns a dictionary of DataFrames containing all model states with a column for each zone.
+
+        Columns use ``sacsnow_pars.zone_names`` when supplied; otherwise they
+        are integers 0, 1, ... in input zone order.
 
             The dictionary keys are:
 
@@ -355,7 +378,9 @@ class SacSnow():
         sacsnow_states = {}
         
         for count, param in  enumerate(state_param):
-            sacsnow_states[param] = pd.DataFrame(self.__raw_states_output[count], index=self.__datetime)
+            sacsnow_states[param] = pd.DataFrame(
+                self.__raw_states_output[count], index=self.__datetime,
+                columns=self.sacsnow_pars.zone_names)
 
         return sacsnow_states
 
@@ -387,11 +412,13 @@ class OrdinatesUhPars:
         ordinates (np.ndarray): Unit hydrograph ordinates (cfs/in). For each zone,
             their integrated volume must represent 1 inch of runoff over its area,
             within 0.1 inch. Trailing NaN values may pad shorter hydrographs.
+        zone_names (np.ndarray | list | tuple | None): Optional labels of shape (Z,), in parameter zone order, for :class:`OrdinatesUh` outputs. Default: ``None``.
     '''
     
     dt_hours: numbers.Number
     area: np.ndarray
     ordinates: np.array
+    zone_names: np.ndarray | list | tuple | None = None
 
     def __post_init__(self):
 
@@ -407,8 +434,11 @@ class OrdinatesUhPars:
         pars_list = ['area','ordinates']
         utils._dtype_conversion_batch(self,  np.float64, pars_list)
 
+        if self.zone_names is not None:
+            self.zone_names = np.asarray(self.zone_names, dtype=str)
+
         #Convert all arrays to a fortran friendly format
-        utils._arrayasfortran(self)
+        utils._arrayasfortran(self, exclude_fields=('zone_names',))
 
     def validate(self):
         """Checks that all inputs meet shape, type, and value constraints."""
@@ -444,6 +474,12 @@ class OrdinatesUhPars:
         #check that there a ordinate set for each zone
         if not utils._validate_array_length(self.area,self.ordinates[0]):
             raise ValueError("Each nested ordinate list length must correspond to number of zones which is specified by the length of the area array")
+
+        if self.zone_names is not None:
+            if not utils._validate_nd_array(self.zone_names):
+                raise ValueError("zone_names must be a one-dimensional array")
+            if not utils._validate_array_length(self.area, self.zone_names):
+                raise ValueError(f"zone_names must have the same length as parameter inputs ({len(self.area)})")
 
         #check each ordinate column is valid 
         for i in range(len(self.area)):
@@ -481,6 +517,8 @@ class OrdinatesUh():
 
     '''
     Class to generate a UNIT-HG and route flows via F2PY bindings.
+
+    Optional ``zone_names`` label all UH and streamflow outputs.
 
     Args:
         pars_dataclass (OrdinatesUhPars): Dataclass which contains all inputs needed for UNIT-HG calculations. 
@@ -557,6 +595,9 @@ class OrdinatesUh():
         uh_new = pd.DataFrame(uh_dic)
         uh_new.index.name = 'hours'
 
+        if pars.zone_names is not None:
+            uh_new.columns = pars.zone_names
+
         return uh_new
 
     @property
@@ -567,7 +608,13 @@ class OrdinatesUh():
         
         pars = self.ordinatesuh_pars
 
-        uh_df = pd.DataFrame(pars.ordinates).add_prefix('uh_')
+        uh_df = pd.DataFrame(pars.ordinates)
+
+        if pars.zone_names is not None:
+            uh_df.columns = pars.zone_names
+        else:
+            uh_df = uh_df.add_prefix('uh_')
+
         uh_df.index = pd.Index(
             uh_df.index.to_numpy() * pars.dt_hours,
             name="hours",dtype=int
@@ -580,7 +627,8 @@ class OrdinatesUh():
 
         Args:
             tci (SACSnowTCI): Runoff depth in millimeters, with one
-                column per zone and the same timestep as the ordinates.
+                column per zone and the same timestep as the ordinates. Columns
+                must follow parameter zone order; labels are not used for alignment.
             return_inst (bool): Return instantaneous flow when ``True``;
                 otherwise return the mean of adjacent samples.
 
@@ -624,6 +672,10 @@ class OrdinatesUh():
                 sim_flow_inst_cfs if return_inst
                 else self._inst_to_ave(sim_flow_inst_cfs)
             )
+
+        if pars.zone_names is not None:
+            sf.columns = pars.zone_names
+
         return sf
 
     @staticmethod
@@ -676,6 +728,7 @@ class GammaUhPars:
         shape (np.ndarray): Dimensionless gamma shape parameter for each zone. (units: NA)
         scale (np.ndarray | None): Gamma scale parameter for each zone.  If ``scale`` is None, ``toc`` parameter must be provided. (units: NA)
         toc  (np.ndarray | None): Target truncated hydrograph duration for each zone .  If ``toc`` is None, the ``scale`` parameter must be provided. (units: hours)
+        zone_names (np.ndarray | list | tuple | None): Optional labels of shape (Z,), in parameter zone order, for :class:`GammaUh` outputs. Default: ``None``.
     '''
     
     dt_hours: numbers.Number
@@ -683,13 +736,14 @@ class GammaUhPars:
     shape: np.ndarray
     scale: np.ndarray | None = None
     toc:  np.ndarray | None = None
+    zone_names: np.ndarray | list | tuple | None = None
 
     def __post_init__(self):
 
         self.dt_hours = utils._integer_hours(self.dt_hours, 'dt_hours')
 
         #check that all inputs contain finite values
-        utils._validate_finite_fields(self)
+        utils._validate_finite_fields(self, exclude_fields=('zone_names',))
 
         #Convert area and shape to double dtype
         pars_list = ['area','shape']
@@ -703,8 +757,11 @@ class GammaUhPars:
         if self.toc is not None:
             self.toc = utils._dtype_conversion(self.toc, np.float64)
 
-        #Convert all arrays to a fortran friendly format
-        utils._arrayasfortran(self)
+        # Labels stay in Python; preserve their shape for validate().
+        utils._arrayasfortran(self, exclude_fields=('zone_names',))
+
+        if self.zone_names is not None:
+            self.zone_names = np.asarray(self.zone_names, dtype=str)
 
     def validate(self):
         """Checks that all inputs meet shape, type, and value constraints."""
@@ -741,14 +798,20 @@ class GammaUhPars:
 
         #check that uh parameters are greater than zero
         for name, array in zip(names, arrays):
-                    if not np.all(array > 0):
-                        raise ValueError(
-                            f"{name} must contain values greater than zero"
-                        )
+            if not np.all(array > 0):
+                raise ValueError(f"{name} must contain values greater than zero")
+        # Zone labels must match the zone axis of the model inputs.
+        if self.zone_names is not None:
+            if not utils._validate_nd_array(self.zone_names):
+                raise ValueError("zone_names must be a one-dimensional array")
+            if not utils._validate_array_length(self.area, self.zone_names):
+                raise ValueError(f"zone_names must have the same length as parameter inputs ({len(self.area)})")
 
 class GammaUh():
     '''
     Class to generate Gamma UNIT-HG and route flows via F2PY bindings.
+
+    Optional ``zone_names`` label all UH and streamflow outputs.
 
     Args:
         pars_dataclass (GammaUhPars): Dataclass which contains all inputs needed for gamma UNIT-HG calculations. 
@@ -853,6 +916,9 @@ class GammaUh():
             uh_df.index.to_numpy() * tstep,
             name="hours",dtype=int
         )
+
+        if pars.zone_names is not None:
+            uh_df.columns = pars.zone_names
         
         return uh_df
 
@@ -877,7 +943,8 @@ class GammaUh():
         Return a timeseries of streamflow for each zone.
 
         Args:
-            tci (SACSnowTCI):  Custom type alias for total channel inflow from :class:`SacSnow`  (units:  mm).
+            tci (SACSnowTCI):  Custom type alias for total channel inflow from :class:`SacSnow` (units: mm).
+                Columns must follow parameter zone order; labels are not used for alignment.
             return_inst (bool): Specifies to return instantaneous streamflow, rather than period mean flow.  Default: ``True``.
         Returns:
             pd.DataFrame: A DataFrame containing streamflow with a column for each zone (units: cfs).
@@ -932,6 +999,8 @@ class GammaUh():
                 sf[col_name] = sim_flow_inst_cfs
             else:
                 sf[col_name] = self._inst_to_ave(sim_flow_inst_cfs)
+        if pars.zone_names is not None:
+            sf.columns = pars.zone_names
         return sf
 
     @staticmethod
@@ -1008,6 +1077,8 @@ class LagkPars:
         init_qout (np.ndarray):  Initial outflow (units: cfs).
         init_stor (np.ndarray):  Initial storage (units: cfs).
         qin (np.ndarray):  Input streamflows to route. (units: cfs).
+        reach_names (np.ndarray | list | tuple | None): Optional labels of shape (R,), in parameter reach reach order, for :class:`Lagk` outputs. 
+            Default: ``None``
 
     '''
     
@@ -1034,13 +1105,14 @@ class LagkPars:
     init_qout: np.ndarray
     init_stor: np.ndarray
     qin: np.ndarray
+    reach_names: np.ndarray | list | tuple | None = None
 
     def __post_init__(self):
 
         #Convert time steps to integers
         
         #check that all inputs contain finite values
-        utils._validate_finite_fields(self)
+        utils._validate_finite_fields(self, exclude_fields=('reach_names',))
 
         utils._validate_time_arrays(self)
 
@@ -1067,7 +1139,11 @@ class LagkPars:
         utils._add_dimension_batch(self,['qin'])
 
         #Convert all arrays to a fortran friendly format
-        utils._arrayasfortran(self)
+        utils._arrayasfortran(self, exclude_fields=('reach_names',))
+
+        # Convert reach names to a numpy array
+        if self.reach_names is not None:
+            self.reach_names = np.asarray(self.reach_names, dtype=str)
 
     def validate(self):
         """Checks that all inputs meet shape, type, and value constraints."""
@@ -1142,10 +1218,19 @@ class LagkPars:
         if self.qin.min() < 0:
             raise ValueError("Upstream flow values cannot be less than 0")
 
+        # Upstream reach labels must match the reach axis of the model inputs.
+        if self.reach_names is not None:
+            if not utils._validate_nd_array(self.reach_names):
+                raise ValueError("reach_names must be a one-dimensional array")
+            if not utils._validate_array_length(self.tbl_lagmax, self.reach_names):
+                raise ValueError(f"reach_names must have the same length as parameter inputs ({len(self.tbl_lagmax)})")
+
 class Lagk():
 
     '''
     Class to run the NWSRFS Lag-K models via F2PY bindings.  Multiple upstream routes can be run simultaneously.
+
+    Optional ``reach_names`` label all Lag-K outputs.
 
     Args:
         pars_dataclass (LagkPars): Dataclass which contains all inputs to run Lag-K.
@@ -1240,6 +1325,9 @@ class Lagk():
     def lagk_route(self) -> pd.DataFrame:
         '''
         Generates routed flows as a DataFrame with a column for each upstream reach (units - cfs).
+
+        Columns use ``lagk_pars.reach_names`` when supplied; otherwise they
+        are labeled ``routed_0``, ``routed_1``, ... in input reach order.
         '''
 
         #If lagk_states has already been ran, use it's output to get routed flow
@@ -1249,7 +1337,12 @@ class Lagk():
             self.__run_wrapper()
             raw = self.__raw_output
 
-        routed = pd.DataFrame(raw[0],index=self.__datetime).add_prefix('routed_')
+        routed = pd.DataFrame(raw[0],index=self.__datetime)
+
+        if self.lagk_pars.reach_names is not None:
+            routed.columns = self.lagk_pars.reach_names
+        else:
+            routed = routed.add_prefix('routed_')
 
         return routed
 
@@ -1257,6 +1350,9 @@ class Lagk():
     def lagk_states(self) -> dict[str, pd.DataFrame]:
         '''
         Generates a dictionary of DataFrames containing all model states with a column for each upstream reach.
+
+        Columns use ``lagk_pars.reach_names`` when supplied; otherwise they
+        are integers 0, 1, ... in input reach order.
 
             The dictionary keys are:
 
@@ -1273,7 +1369,8 @@ class Lagk():
         lagk_states = {}
 
         for count, param in  enumerate(state_param):
-            lagk_states[param] = pd.DataFrame(self.__raw_states_output[count], index=self.__datetime)
+            lagk_states[param] = pd.DataFrame(self.__raw_states_output[count], index=self.__datetime,
+                columns=self.lagk_pars.reach_names)
 
         return lagk_states
 
@@ -1778,6 +1875,8 @@ class FAPars:
         peadj_m (np.ndarray | None):  Input required for ``PET`` forcing adjustment.  Contains potential evaporation adjustment factors [pet -> etd] for each of the 12 months [Not required for other forcing types] (units: NA).
         climo (np.ndarray | None): Optional input to provide the monthly climatology which will be used the limits parameter to establish allowable adjustments.  Otherwise climatology 
                                    will be calculated with ``forcings`` inputs.  Units vary by forcing type (see above).
+        zone_names (np.ndarray | list | tuple | None): Optional labels of shape (Z,), in parameter and forcing column order, for :attr:`FA.forcings`. PET labels also apply to evaporation demand (``etd``). Default: ``None``.
+
     '''
 
     year: np.ndarray
@@ -1791,11 +1890,12 @@ class FAPars:
     forcings: np.ndarray | None = None
     peadj_m: np.ndarray | None = None
     climo:  np.ndarray | None = None
+    zone_names: np.ndarray | list | tuple | None = None
 
     def __post_init__(self):
 
         #check that all inputs contain finite values
-        utils._validate_finite_fields(self)
+        utils._validate_finite_fields(self, exclude_fields=('zone_names',))
 
         utils._validate_time_arrays(self)
 
@@ -1821,8 +1921,12 @@ class FAPars:
         if self.peadj_m is not None:
             self.peadj_m = utils._dtype_conversion(self.peadj_m, np.float64)
 
+        #if zone_names exist, then convert to a numpy string array
+        if self.zone_names is not None:
+            self.zone_names = np.asarray(self.zone_names, dtype=str)
+
         #Convert all arrays to a fortran friendly format
-        utils._arrayasfortran(self)
+        utils._arrayasfortran(self, exclude_fields=('zone_names',))
 
     def validate(self):
         """Checks that all inputs meet shape, type, and value constraints."""
@@ -1881,6 +1985,13 @@ class FAPars:
             #check that forcings input has same lengths as year, month, day arrays
             if not utils._validate_array_length(self.year, self.forcings):
                 raise ValueError("forcings input must have the same length as time arrays (year, month, day, hour)")
+
+        # Zone labels must match the zone axis of the model inputs.
+        if self.zone_names is not None:
+            if not utils._validate_nd_array(self.zone_names):
+                raise ValueError("zone_names must be a one-dimensional array")
+            if not utils._validate_array_length(self.alat, self.zone_names):
+                raise ValueError(f"zone_names must have the same length as parameter inputs ({len(self.alat)})")
 
         #check par values
         scale, p_redist, std, shift = self.pars
@@ -2064,13 +2175,17 @@ class FA():
         '''
         Generates a dictionary of adjusted forcings as DataFrames. 
 
+        Each output uses its corresponding ``FAPars.zone_names`` as columns,
+        or integer columns 0, 1, ... when omitted. Both ``pet`` and
+        ``etd`` use the PET parameter labels. Labels follow input zone order.
+
         The dictionary keys are:
 
-        * **map_fa**: Precipitation (units: mm) 
-        * **mat_fa**: Air temperature (units: degc)
-        * **ptps_fa**: Fraction of precipitation as snow (units: fraction 0-1)
-        * **pet_fa**: Potential evaporation (units: mm)
-        * **etd_fa**: Evaporation demand (units: mm)
+        * **map**: Precipitation (units: mm)
+        * **mat**: Air temperature (units: degc)
+        * **ptps**: Fraction of precipitation as snow (units: fraction 0-1)
+        * **pet**: Potential evaporation (units: mm)
+        * **etd**: Evaporation demand (units: mm)
         '''
 
         #If the run function has yet to be executed, run it
@@ -2081,10 +2196,13 @@ class FA():
         datetime = utils._datetime_conversion(self.fa_pars['map'].year, self.fa_pars['map'].month, self.fa_pars['map'].day, self.fa_pars['map'].hour).rename('datetime')
 
         #Create a dictionary of DataFrames for output purposes
-        fa_param=['map_fa','mat_fa','ptps_fa','pet_fa','etd_fa']
+        fa_param=['map','mat','ptps','pet','etd']
         fa_dict={}
         for count, param in  enumerate(fa_param):
-            fa_dict[param]=pd.DataFrame(self.__raw_output[count+5], index=datetime)
+            forcing = 'pet' if param == 'etd' else param
+            fa_dict[param] = pd.DataFrame(
+                self.__raw_output[count+5], index=datetime,
+                columns=self.fa_pars[forcing].zone_names)
         
         return fa_dict
 
@@ -2095,10 +2213,10 @@ class FA():
         
         The columns correspond to:
 
-        * **map_fac**: Monthly precipitation adjustment factors (units: NA)
-        * **mat_fac**: Monthly temperature adjustment shifts (units: degc)
-        * **pet_fac**: Monthly potential evaporation adjustment factors (units: NA)
-        * **ptps_fac**: Monthly precip-as-snow adjustment factors (units: NA)
+        * **map**: Monthly precipitation adjustment factors (units: NA)
+        * **mat**: Monthly temperature adjustment shifts (units: degc)
+        * **pet**: Monthly potential evaporation adjustment factors (units: NA)
+        * **ptps**: Monthly precip-as-snow adjustment factors (units: NA)
         '''
 
         #If the run function has yet to be executed, run it
@@ -2109,7 +2227,7 @@ class FA():
         fa_run = self.__raw_output[1:5]
 
         #Create a DataFrame with a column for each factor
-        fac_parameters=['map_fac','mat_fac','pet_fac','ptps_fac']
+        fac_parameters=['map','mat','pet','ptps']
         fac_df=pd.DataFrame(columns=fac_parameters,index=pd.Index(range(1,13),name='month'))
         for i, col in enumerate(fac_parameters,0):
             fac_df[col]=fa_run[i]
@@ -2123,24 +2241,24 @@ class FA():
         
         The columns correspond to:
 
-        * **map_climo**: Monthly precipitation climatology (units: mm/month total)
-        * **mat_climo**: Monthly temperature climatology (units: degc monthly avg)
-        * **pet_climo**: Monthly potential evaporation climatology (units: mm/month)
-        * **ptps_climo**: Monthly precip-as-snow climatology (units: fraction 0-1 monthly avg)
+        * **map**: Monthly precipitation climatology (units: mm/month total)
+        * **mat**: Monthly temperature climatology (units: degc monthly avg)
+        * **pet**: Monthly potential evaporation climatology (units: mm/month)
+        * **ptps**: Monthly precip-as-snow climatology (units: fraction 0-1 monthly avg)
         '''
 
         #If the run function has yet to be executed, run it
         if self.__raw_output is None:
             self.__run_wrapper()
 
-        return pd.DataFrame(self.__climo_array,index=pd.Index(range(1, 13), name="month"),columns=['map_climo','mat_climo','pet_climo','ptps_climo'])
+        return pd.DataFrame(self.__climo_array,index=pd.Index(range(1, 13), name="month"),columns=['map','mat','pet','ptps'])
 
     @property
     def peadj_table(self) -> pd.DataFrame:
         '''
         Rows represent January–December, indexed 1 through 12 with index
-        name ``month``. Columns are zero-based zone indices, matching the
-        zone order used by ``forcings``. Values are the dimensionless
+        name ``month``. Columns are ``peadj_0``, ``peadj_1``, ... regardless
+        of ``zone_names``, in the zone order used by ``forcings``. Values are the dimensionless
         factors from ``fa_pars['pet'].peadj_m``.
         '''
 
@@ -2157,7 +2275,8 @@ class RSnwElevPars:
     '''
     Container for all inputs required to run the NWSRFS RSNWELEV model via F2PY bindings.
 
-    This class supports vectorized execution across multiple zones and timesteps simultaneously. Both aetbl_index and aeble_value columns must be ascending order.
+    This class supports vectorized execution across multiple zones and timesteps simultaneously.
+    ``aetbl_index`` and each column of ``aetbl_values`` must be strictly ascending.
     Input arrays should adhere to the following shape conventions:
 
     **Dimensions:**
@@ -2187,6 +2306,8 @@ class RSnwElevPars:
         aetbl_index (np.ndarray): Area-elevation table index array (units: fraction 0-1).
         aetbl_values (np.ndarray): Area-elevation table values array (units: m).
         forcings_mat(np.ndarray): Air temperature array for each timestep (units: degc).
+        zone_names (np.ndarray | list | tuple | None): Optional labels of shape (Z,), in parameter 
+                reach zone order, for :class:`RSnwElev` outputs. Default: ``None``.
     '''
     year: np.ndarray
     month: np.ndarray
@@ -2198,11 +2319,12 @@ class RSnwElevPars:
     aetbl_index: np.ndarray
     aetbl_values: np.ndarray
     forcings_mat: np.ndarray
+    zone_names: np.ndarray | list | tuple | None = None
 
     def __post_init__(self):
 
         #check that all inputs contain finite values
-        utils._validate_finite_fields(self)
+        utils._validate_finite_fields(self, exclude_fields=('zone_names',))
 
         utils._validate_time_arrays(self)
 
@@ -2218,7 +2340,11 @@ class RSnwElevPars:
         utils._add_dimension_batch(self,['forcings_mat','aetbl_values'])
 
         #Convert all arrays to a fortran friendly format
-        utils._arrayasfortran(self)
+        utils._arrayasfortran(self, exclude_fields=('zone_names',))
+
+        # Convert zone names to a numpy array
+        if self.zone_names is not None:
+            self.zone_names = np.asarray(self.zone_names, dtype=str)
 
     def validate(self):
         """Checks that all inputs meet shape, type, and value constraints."""
@@ -2291,6 +2417,13 @@ class RSnwElevPars:
         if not utils._validate_positive_values(self.taelev):
             warnings.warn("taelev has below zero values, verify this is correct", category=UserWarning, stacklevel=3)
 
+        # Zone labels must match the zone axis of the model inputs.
+        if self.zone_names is not None:
+            if not utils._validate_nd_array(self.zone_names):
+                raise ValueError("zone_names must be a one-dimensional array")
+            if not utils._validate_array_length(self.pxtemp, self.zone_names):
+                raise ValueError(f"zone_names must have the same length as parameter inputs ({len(self.pxtemp)})")
+
 class RSnwElev:
 
     '''
@@ -2339,12 +2472,18 @@ class RSnwElev:
     def forcing_ptps(self) -> pd.DataFrame:
         '''
         Generates ptps (precipitation typing) as a DataFrame with a column for each zone (units - fraction 0-1).
+
+        Columns use ``rsnwelev_pars.zone_names`` when supplied; otherwise they
+        are labeled ``ptps_0``, ``ptps_1``, ... in input zone order.
         '''
 
         if self.__raw_output is None:
             self.__run_wrapper()
 
-        ptps= pd.DataFrame(self.__raw_output,index=self.__datetime).add_prefix('ptps_')
+        ptps= pd.DataFrame(self.__raw_output,index=self.__datetime, columns=self.rsnwelev_pars.zone_names)
+
+        if self.rsnwelev_pars.zone_names is None:
+            ptps = ptps.add_prefix('ptps_')
 
         return ptps
 
@@ -2352,15 +2491,20 @@ class RSnwElev:
     def area_elev_table(self) -> pd.DataFrame:
         '''
         The index, named ``quantiles``, contains cumulative fractions of
-        zone area below each corresponding elevation. Columns are named
-        ``elev_0``, ``elev_1``, etc., in parameter zone order, and contain
-        elevations in meters. .
+        zone area below each corresponding elevation. Columns use
+        ``rsnwelev_pars.zone_names`` when supplied; otherwise they are named
+        ``elev_0``, ``elev_1``, ... in parameter zone order. Values are
+        elevations in meters.
         '''
 
-        return pd.DataFrame(
+        ae_tbl = pd.DataFrame(
             self.rsnwelev_pars.aetbl_values,
             index=pd.Index(data=self.rsnwelev_pars.aetbl_index,name='quantiles'),
+            columns=self.rsnwelev_pars.zone_names,
             copy=True
-            ).add_prefix('elev_')
+            )
+        if self.rsnwelev_pars.zone_names is None:
+            ae_tbl = ae_tbl.add_prefix('elev_')
+        return ae_tbl
 
 
