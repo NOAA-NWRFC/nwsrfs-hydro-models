@@ -147,10 +147,6 @@ def test_example_configuration(request, lid, dt_hours, n_zones, uh_type,
         assert tuple(model.sacsnow_sf().columns) == model.uh_zone_names
         pd.testing.assert_frame_equal(model.sacsnow_sf(), model.return_sf(model.sacsnow_tci))
     else:
-        assert model._uh is None
-        assert model.forcings is None
-        assert model.sacsnow_tci is None
-        assert model.sacsnow_sf() is None
         assert model.chanloss_pars.dt_seconds == dt_hours * 3600
 
 def test_fa(sfln2_model,sfln2_fa_baseline):
@@ -250,3 +246,64 @@ def test_direct_flow_mode_does_not_change_simulation(lid):
     pd.testing.assert_series_equal(model.sim, original_sim)
     model.nwsrfs_run()
     pd.testing.assert_series_equal(model.sim, original_sim)
+
+
+PARENT_OUTPUTS = [
+    (nwsrfs.RSnwElev, 'rsnwelev_pars', ('forcing_ptps', 'area_elev_table')),
+    (nwsrfs.FA, 'fa_pars', ('forcings', 'fa_factors', 'forcings_climo', 'peadj_table')),
+    (nwsrfs.SacSnow, 'sacsnow_pars', ('sacsnow_tci', 'sacsnow_states')),
+    (nwsrfs.Lagk, 'lagk_pars', ('lagk_route', 'lagk_states')),
+    (nwsrfs.Chanloss, 'chanloss_pars', ('chanloss_qadj', 'adj_table')),
+]
+
+
+def assert_equal(actual, expected):
+    if isinstance(expected, dict):
+        assert actual.keys() == expected.keys()
+        for key in expected:
+            assert_equal(actual[key], expected[key])
+    elif isinstance(expected, pd.Series):
+        pd.testing.assert_series_equal(actual, expected, check_exact=True)
+    else:
+        pd.testing.assert_frame_equal(actual, expected, check_exact=True)
+
+
+# NwsrfsRun properties return None for inactive components and delegate active outputs.
+@pytest.mark.parametrize('basin', [
+    'nrkw1', 'sfln2', 'dsbt2', 'fsso3', 'wchw1', 'wgcm8', 'sakw1', 'snai1',
+])
+def test_public_component_outputs(request, basin):
+    model = request.getfixturevalue(f'{basin}_model')
+    for parent, parameters, properties in PARENT_OUTPUTS:
+        for name in properties:
+            actual = getattr(model, name)
+            if getattr(model, parameters) is None:
+                assert actual is None, name
+            else:
+                assert_equal(actual, getattr(parent, name).fget(model))
+    if model._uh is None:
+        assert model.uh is None
+        assert model.return_uh(6) is None
+        assert model.return_sf(None) is None
+        assert model.sacsnow_sf() is None
+    else:
+        assert_equal(model.uh, model._uh.uh)
+        assert_equal(model.return_uh(6), model._uh.return_uh(6))
+    if model.chanloss_pars is None:
+        assert model.chanloss_apply(None) is None
+    if model.consuse_pars is None:
+        assert model.consuse_qadj is None
+        assert model.consuse_states is None
+    else:
+        assert model.consuse_qadj is not None
+        assert model.consuse_states is not None
+
+
+# NwsrfsRun.forcing_ptps propagates errors from an active RSnwElev component.
+def test_active_parent_errors_are_not_suppressed(sakw1_model, monkeypatch):
+    def broken_output(self):
+        raise ValueError('active model error')
+
+    monkeypatch.setattr(nwsrfs.RSnwElev, 'forcing_ptps', property(broken_output))
+    with pytest.raises(ValueError, match='active model error'):
+        sakw1_model.forcing_ptps
