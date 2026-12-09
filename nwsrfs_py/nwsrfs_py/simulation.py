@@ -1130,6 +1130,14 @@ class NwsrfsRun(_NwrfcAcPrep,
             return None
         return super().sacsnow_states
 
+    @property
+    def adc_table(self) -> pd.DataFrame | None:
+        """Return areal depleation curve (ADC) tables, or None without local runoff or a SNOW17 model."""
+        if not self.localflow_logic or not self.snow17_logic:
+            return None
+        return super().adc_table
+
+
     def _gammauh_run(self, validate:bool=True):
         '''
         Run gamma UH with the parameters specified in ``pars``.
@@ -1340,6 +1348,13 @@ class NwsrfsRun(_NwrfcAcPrep,
             return None
         return super().lagk_states
 
+    @property
+    def lagk_table(self) -> dict[str, pd.DataFrame] | None:
+        """Return Lag-K lookup tables, or None without upstream routing."""
+        if not self.upflow_logic:
+            return None
+        return super().lagk_table
+
     def _chanloss_run(self, validate:bool=True):
 
         '''
@@ -1375,6 +1390,8 @@ class NwsrfsRun(_NwrfcAcPrep,
         nwsrfs.Chanloss.__init__(self,
             pars_dataclass = chanloss_dc,
             validate = validate)
+
+
 
     def chanloss_apply(self, qin:pd.Series, validate:bool=True):
         '''

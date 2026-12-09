@@ -384,6 +384,48 @@ class SacSnow():
 
         return sacsnow_states
 
+    @property
+    def adc_table(self) -> pd.DataFrame:
+        '''
+        The index, named ``SWE Index (swe/ai)``, contains SWE fractions from
+        0 to 1 inclusive in increments of 0.1. Columns use ``sacsnow_pars.zone_names`` 
+        when supplied; otherwise they are named ``aesc_1``, ``aesc_2``, ... in parameter 
+        zone order. Column values represent areal extent of snow cover.
+        SWE index is ``swe/ai``, where``swe`` is the current SWE and 
+        ``ai = min(SWE_max, si)``. ``SWE_max`` is the season's maximum SWE,
+         and ``si`` is the SWE threshold above which there is always 100% snow cover.
+
+        The equation ``swe/ai = a * AESC**b + (1 - a) * AESC**c`` uses
+        each zone's ``adc_a``, ``adc_b``, and ``adc_c`` parameters.
+        The first and last rows are fixed to exactly 0.05 and 1.0 AESC,
+        respectively, for every zone.
+        '''
+
+        swe_index = np.arange(11) / 10
+        a, b, c = self.sacsnow_pars.snow_pars[10:13]
+        aesc = np.empty((len(swe_index), len(a)))
+        step = 0.0001
+        scale = 1 / step
+        for zone in range(len(a)):
+            x = y = 1 + step
+            for row in range(len(swe_index) - 1, -1, -1):
+                while (int(y * scale) > int(swe_index[row] * scale)
+                       and int(x * scale) > int(0.05 * scale)):
+                    x -= step
+                    y = a[zone] * x**b[zone] + (1 - a[zone]) * x**c[zone]
+                aesc[row, zone] = x
+        aesc[0, :] = 0.05
+        aesc[-1, :] = 1.0
+        zone_names = self.sacsnow_pars.zone_names
+        if zone_names is None:
+            zone_names = [f'aesc_{i + 1}' for i in range(len(a))]
+        columns = pd.MultiIndex.from_product([
+            ['Areal Exent of Snow Cover (AESC)'], zone_names,
+        ])
+        return pd.DataFrame(
+            aesc, index=pd.Index(swe_index, name='SWE Index (swe/ai)'),
+            columns=columns,
+        )
 
 @dataclass
 class OrdinatesUhPars:
@@ -1373,6 +1415,41 @@ class Lagk():
                 columns=self.lagk_pars.reach_names)
 
         return lagk_states
+
+    @property
+    def lagk_table(self) -> dict[str | int, pd.DataFrame]:
+        '''
+        Generates a dictionary of DataFrames containing lag and k tables for each upstream reach. The dictionary
+        keys use ``lagk_pars.reach_names`` when supplied; otherwise they are
+        integers 0, 1, ... in input reach order.
+
+        The index is named ``streamflow`` (units: cfs), with 11 evenly
+        spaced values from ``tbl_qmin`` to ``tbl_qmax`` for each reach.
+        The columns are ``lag`` and ``k``, which both have units of hours.
+
+        The equation ``Lag/K_table=a*(Q-d)**2+b*Q+c`` uses
+        each reach's ``tbl_lageq_a/b/c/d`` and ``tbl_keq_a/b/c/d`` parameters.
+        '''
+
+        pars = self.lagk_pars
+        normalized_q = np.arange(11)[:, None] / 10
+        q = pars.tbl_qmin + normalized_q * (pars.tbl_qmax - pars.tbl_qmin)
+        lag = (pars.tbl_lageq_a * (normalized_q - pars.tbl_lageq_d)**2
+               + pars.tbl_lageq_b * normalized_q + pars.tbl_lageq_c)
+        k = (pars.tbl_keq_a * (normalized_q - pars.tbl_keq_d)**2
+             + pars.tbl_keq_b * normalized_q + pars.tbl_keq_c)
+        lag = pars.tbl_lagmin + np.clip(lag, 0, 1) * (pars.tbl_lagmax - pars.tbl_lagmin)
+        k = pars.tbl_kmin + np.clip(k, 0, 1) * (pars.tbl_kmax - pars.tbl_kmin)
+        reach_names = pars.reach_names
+        if reach_names is None:
+            reach_names = range(len(pars.tbl_qmin))
+        return {
+            name: pd.DataFrame(
+                {'lag': lag[:, reach], 'k': k[:, reach]},
+                index=pd.Index(q[:, reach], name='streamflow'),
+            )
+            for reach, name in enumerate(reach_names)
+        }
 
 @dataclass
 class ConsusePars:

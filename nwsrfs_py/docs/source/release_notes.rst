@@ -141,6 +141,18 @@ Model wrappers
 * Add DataFrame accessors for inspecting input tables: ``FA.peadj_table``,
   ``Consuse.peadj_table``, ``Chanloss.adj_table``, and
   ``RSnwElev.area_elev_table``.
+* Add ``SacSnow.adc_table`` to inspect areal snow-cover depletion curves.
+  Invert ``swe/ai = a * AESC**b + (1 - a) * AESC**c`` at SWE index values
+  from 0 to 1 in increments of 0.1, where ``ai = min(SWE_max, si)``.
+  Fix the first and last AESC rows to exactly 0.05 and 1.0. Columns use a
+  MultiIndex with ``Areal Exent of Snow Cover (AESC)`` at level 0 and zone
+  names, or ``aesc_1``, ``aesc_2``, ..., at level 1.
+* Add ``Lagk.lagk_table`` to inspect lag and K lookup tables as a dictionary
+  keyed by reach name, or integer position when names are not supplied.
+  Each DataFrame contains 11 streamflow-indexed rows in cfs and ``lag`` and
+  ``k`` columns in hours. Evaluate ``a * (Q - d)**2 + b * Q + c`` using
+  normalized flow from 0 to 1, clip results to [0, 1], and scale them to
+  each reach's configured lag and K limits.
 
 AdjustQ
 ~~~~~~~
