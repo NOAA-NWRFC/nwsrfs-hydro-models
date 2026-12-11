@@ -391,9 +391,9 @@ class SacSnow():
         0 to 1 inclusive in increments of 0.1. Columns use ``sacsnow_pars.zone_names`` 
         when supplied; otherwise they are named ``aesc_1``, ``aesc_2``, ... in parameter 
         zone order. Column values represent areal extent of snow cover.
-        SWE index is ``swe/ai``, where``swe`` is the current SWE and 
+        SWE index is ``swe/ai``, where ``swe`` is the current SWE and
         ``ai = min(SWE_max, si)``. ``SWE_max`` is the season's maximum SWE,
-         and ``si`` is the SWE threshold above which there is always 100% snow cover.
+        and ``si`` is the SWE threshold above which there is always 100% snow cover.
 
         The equation ``swe/ai = a * AESC**b + (1 - a) * AESC**c`` uses
         each zone's ``adc_a``, ``adc_b``, and ``adc_c`` parameters.

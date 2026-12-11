@@ -25,7 +25,9 @@ class _NwrfcAcPrep:
     optimization tools. Local-flow zones require ``forcing_por_*`` CSV files.
     Routing-only runs use the timestamps in ``upflow_*`` CSV files and do not
     require forcing files or precipitation typing. Existing forcing files are
-    ignored for routing-only runs. Daily observations remain required.
+    ignored for routing-only runs. Daily and instantaneous observations are
+    optional. When supplied, each observation type must have exactly one CSV
+    file, prefixed with ``flow_daily`` or ``flow_instantaneous``, respectively.
 
     If no ``run_dir`` is provided, the first ``'results_*'`` directory found within the ``autocalb_dir`` path will be used.
 
@@ -174,12 +176,14 @@ class _NwrfcAcPrep:
         #Check for flow_daily files
         self._daily_flow_df = self.autocalb_files.loc[self.autocalb_files.file_name.str.startswith('flow_daily')]
         if len(self._daily_flow_df) == 0:
-            msg = 'Daily flow csv file is missing.  File must start with flow_daily_*.'
-            raise ValueError(msg)
-        elif len(self._daily_flow_df) > 1:
+            self.daily_flow_logic = False
+            self.daily_flow_path = None
+        elif len(self._daily_flow_df) == 1:
+            self.daily_flow_logic = True
+            self.daily_flow_path = os.path.join(self._daily_flow_df.path.squeeze(),self._daily_flow_df.file_name.squeeze())
+        else:
             msg = 'Daily flow csv file is ambiguous. Only one csv file must start with flow_daily_*.'
             raise ValueError(msg)
-        self.daily_flow_path = os.path.join(self._daily_flow_df.path.squeeze(),self._daily_flow_df.file_name.squeeze())
 
         #Check for forcing files
         self.forcings_por_df = self.autocalb_files.loc[self.autocalb_files.file_name.str.startswith('forcing_por')].copy()
@@ -234,13 +238,6 @@ class _NwrfcAcPrep:
         if not self.localflow_logic and not self.upflow_logic:
             raise ValueError('No local-flow zones or upstream flow inputs are available.')
 
-        #Read daily flow file
-        self.daily_flow = pd.read_csv(self.daily_flow_path)
-        self.daily_flow.index = pd.to_datetime(self.daily_flow[['year', 'month', 'day']])
-        #Added errors='ignore' to ignore missing hour column
-        self.daily_flow.drop(drop_cols,axis=1,inplace=True,errors='ignore')
-        self.daily_flow =self.daily_flow.resample('6h').ffill()
-
         if self.localflow_logic and self.forcings_por_df.empty:
             raise ValueError('POR forcing csv files are missing. Files must start with forcing_por_*.')
         self.forcings_raw = None
@@ -289,6 +286,15 @@ class _NwrfcAcPrep:
                 self.area_elev = pd.read_csv(self.area_elev_path, index_col=0)
                 self.area_elev.index.name = 'quantile'
                 self.area_elev = self.area_elev.sort_index(axis=1)
+
+        #If exists, read daily flow file
+        if self.daily_flow_logic:
+            self.daily_flow = pd.read_csv(self.daily_flow_path)
+            self.daily_flow.index = pd.to_datetime(self.daily_flow[['year', 'month', 'day']])
+            #Added errors='ignore' to ignore missing hour column
+            self.daily_flow.drop(drop_cols,axis=1,inplace=True,errors='ignore')
+        else:
+            self.daily_flow = None
 
         #If exists, read in instantaneous flow file
         if self.inst_flow_logic:
@@ -551,6 +557,11 @@ class NwsrfsRun(_NwrfcAcPrep,
     `NOAA-NWRFC/nwsrfs-hydro-autocalibration repository <https://github.com/NOAA-NWRFC/nwsrfs-hydro-autocalibration>`_ optimization tools.
     Sample calibration data is available on `Zenodo <https://doi.org/10.5281/zenodo.18829935>`_.
 
+    Daily and instantaneous observation CSVs are optional. Omitted sources
+    are represented by ``daily_flow = None`` and ``inst_flow = None``.
+    Supply at most one ``flow_daily*`` CSV and one ``flow_instantaneous*``
+    CSV; multiple files of either type raise :exc:`ValueError`.
+
     If no ``run_dir`` is provided, the first ``'results_*'`` directory found within the ``autocalb_dir`` path will be used.
 
     Supported model time steps are 1, 2, 3, 4, 6, 8, 12, or 24 hours.
@@ -655,8 +666,11 @@ class NwsrfsRun(_NwrfcAcPrep,
         zone_names (tuple):  Names of zones modeled in basin.
         cu_names (tuple):  Names of consuse zones modeled in basin.
         n_zones (integer):  Number of zones in the configuration.
-        daily_flow (pd.DataFrame):  Daily mean observed flow.
-        inst_flow (pd.DataFrame|None):  Instantaneous observed flow.
+        daily_flow (pd.DataFrame|None): Daily mean observed flow in cfs, indexed
+            at midnight on the original observation dates without resampling;
+            ``None`` when no daily observation CSV is supplied.
+        inst_flow (pd.DataFrame|None): Instantaneous observed flow in cfs;
+            ``None`` when no instantaneous observation CSV is supplied.
         upflow (pd.DataFrame|None): Upstream flow derived from the :class:`adjustq.AdjustQ`.
         fa_pars (dict[str, nwsrfs.FAPars]|None):  If ``localflow_logic`` is ``True``, than dictionary of :class:`~nwsrfs_py.nwsrfs.FAPars` classes representing ``'map'``, ``'mat'``, ``'ptps'``, and ``'pet'``, otherwise ``'None'``.
         rsnwelev_pars (nwsrfs.RSnwElevPars|None): If ``localflow_logic`` is ``True`` and ``ptps_logic`` is ``False``, a :class:`~nwsrfs_py.nwsrfs.RSnwElevPars` instance containing precipitation typing inputs; otherwise ``None``.
@@ -1606,6 +1620,146 @@ class NwsrfsRun(_NwrfcAcPrep,
             return q_adj.rename('sqin')
         else:
             return qnat.rename('sqin')
+
+    def evaluation(self, observations="daily_flow", *, tolerance="15min",
+                   adjustq_options=None):
+        """Create an evaluator comparing this run with observed flow.
+
+        Parameters
+        ----------
+        observations : {'daily_flow', 'inst_flow', 'adjustq'}, default 'daily_flow'
+            Observation source. Daily evaluation averages simulated flow;
+            instantaneous evaluation uses nearest matching. AdjustQ evaluation
+            always excludes simulation from the observation target.
+        tolerance : str or pandas.Timedelta, default '15min'
+            Nearest-match tolerance for instantaneous observations.
+        adjustq_options : dict, optional
+            Observation-only AdjustQ options. See
+            :meth:`~nwsrfs_py.performance.Evaluation.from_run`.
+
+        Returns
+        -------
+        nwsrfs_py.performance.Evaluation
+            Snapshot of aligned pairs. Inspect ``evaluation.data`` or call
+            ``evaluation.evaluate(grouping="water_year", metrics=["nse", "kge"])``.
+            Recreate the evaluator after changing the run.
+        """
+        from .performance import Evaluation
+
+        # Delegate preparation to Evaluation; this method returns an evaluator, not scores.
+        return Evaluation.from_run(
+            self, observations=observations, tolerance=tolerance,
+            adjustq_options=adjustq_options,
+        )
+
+    def adjustq(
+        self,
+        blend: int = 10,
+        interp_type: str = 'ratio',
+        error_tol: float = 0.01,
+        max_iterations: int = 15,
+        dt_hours: int | None = None,
+        *,
+        include_daily_flow: bool = True,
+        include_inst_flow: bool = True,
+        include_sim: bool = True,
+        tolerance="15min",
+        grid=None,
+    ) -> pd.Series:
+        """Combine this run's observations and simulation using AdjustQ.
+
+        Parameters
+        ----------
+        blend : int, optional
+            Gap threshold and number of blending timesteps. Zero disables gap
+            adjustment. Default is 10.
+        interp_type : {'ratio', 'difference'}, optional
+            Interpolation method for short gaps. Default is 'ratio'.
+        error_tol : float, optional
+            Fractional tolerance for daily-mean correction. Default is 0.01.
+        max_iterations : int, optional
+            Maximum daily-correction passes. Zero disables daily correction.
+            Default is 15.
+        dt_hours : int or None, optional
+            Output timestep in hours, inferred from ``sim`` when included.
+            Otherwise defaults to this run's ``dt_hours`` when no grid is supplied.
+            An explicit value is only allowed with include_sim=False and no grid.
+        tolerance : str or pandas.Timedelta, optional
+            Nearest instantaneous observation matching tolerance, inclusive.
+            Default is "15min"; zero requires exact timestamps.
+        grid : pandas.DatetimeIndex, optional
+            Exact output grid when include_sim=False. The timestep is inferred
+            from this grid; offsets from midnight are supported.
+        include_daily_flow : bool, optional
+            Include this run's daily observations when available. Default is True.
+        include_inst_flow : bool, optional
+            Include this run's instantaneous observations when available.
+            Default is True.
+        include_sim : bool, optional
+            Include this run's simulated flow. Default is True. When False,
+            ``sim`` is not evaluated.
+
+        Returns
+        -------
+        pandas.Series
+            Adjusted discharge in cfs, named ``AdjustQ_Inst``. The output grid
+            covers all included input periods; unresolved gaps remain NaN and produce
+            a UserWarning.
+
+        Raises
+        ------
+        TypeError
+            An input-selection switch is not a boolean.
+        ValueError
+            No included flow source is available, or AdjustQ inputs or options
+            are invalid.
+
+        Notes
+        -----
+        Uses the selected ``daily_flow``, ``inst_flow``, and ``sim`` on every
+        call without modifying them. When present, daily observations are passed
+        directly to AdjustQ at their original daily resolution, indexed at midnight.
+        Either observation source may be ``None``. Without daily observations,
+        daily-mean correction is skipped. Without either observation source,
+        AdjustQ returns the simulation on its output grid.
+        Set an ``include_*`` switch to False to omit that source for this call.
+        At least one included source must be available.
+        See :class:`~nwsrfs_py.adjustq.AdjustQ` for adjustment and validation rules.
+
+        Examples
+        --------
+        >>> run = NwsrfsRun.load_example('NRKW1')
+        >>> adjusted_flow = run.adjustq()
+        >>> adjusted_flow = run.adjustq(blend=5, interp_type='difference')
+        >>> observed_flow = run.adjustq(include_sim=False)
+        >>> daily_only = run.adjustq(include_inst_flow=False, include_sim=False)
+        """
+        # Import on demand to keep flow preprocessing independent of model setup.
+        from .adjustq import AdjustQ
+
+        for name, value in (
+            ('include_daily_flow', include_daily_flow),
+            ('include_inst_flow', include_inst_flow),
+            ('include_sim', include_sim),
+        ):
+            if not isinstance(value, (bool, np.bool_)):
+                raise TypeError(f'{name} must be a boolean.')
+
+        if not include_sim and dt_hours is None and grid is None:
+            dt_hours = self.dt_hours
+
+        return AdjustQ(
+            daily_flow=self.daily_flow if include_daily_flow else None,
+            inst_flow=self.inst_flow if include_inst_flow else None,
+            nwsrfs_sim=self.sim if include_sim else None,
+            blend=blend,
+            interp_type=interp_type,
+            error_tol=error_tol,
+            max_iterations=max_iterations,
+            dt_hours=dt_hours,
+            tolerance=tolerance,
+            grid=grid,
+        ).adjustq
 
     @classmethod
     def load_example(cls, lid:str='NRKW1', **kwargs):

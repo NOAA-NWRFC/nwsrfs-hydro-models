@@ -20,6 +20,29 @@ When changing support, keep `nwsrfs_py/pyproject.toml`, `nwsrfs_py/meson.build`,
 The package metadata has no Python upper bound; add newer versions to CI and
 wheel builds after validating dependency and compiler compatibility.
 
+### Local Python wheel builds
+
+Clean shared Fortran build artifacts before building a wheel directly. R builds
+can leave `.mod` files in `model_source/` that a different Fortran compiler cannot
+read. The `install-py` tasks already perform this cleanup.
+
+```bash
+pixi run clean-py-src-artifacts
+pixi run python -m pip wheel ./nwsrfs_py --no-build-isolation --no-deps --wheel-dir /tmp/nwsrfs-wheels
+```
+
+On macOS, if Meson's compiler check fails and the linker reports an unknown
+`arm64e.x1` architecture in SDK `.tbd` files, the selected SDK is newer than the
+Pixi linker supports. Select a compatible installed SDK for the command. For
+example, this SDK works with the current local toolchain:
+
+```bash
+SDKROOT=/Library/Developer/CommandLineTools/SDKs/MacOSX26.5.sdk pixi run python -m pip wheel ./nwsrfs_py --no-build-isolation --no-deps --wheel-dir /tmp/nwsrfs-wheels
+```
+
+Use an SDK path present on your machine; this override does not change the
+system-wide Command Line Tools selection.
+
 ## R development environment
 
 R is not managed by pixi. Install and switch R versions with

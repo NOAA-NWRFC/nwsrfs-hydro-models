@@ -151,6 +151,7 @@ all_package_files = files(
   'nwsrfs_py/__init__.py',
   'nwsrfs_py/simulation.py',
   'nwsrfs_py/adjustq.py',
+  'nwsrfs_py/performance.py',
   'nwsrfs_py/utils.py',
   
   # Wrapper files

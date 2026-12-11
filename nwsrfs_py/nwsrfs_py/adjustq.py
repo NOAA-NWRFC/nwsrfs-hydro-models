@@ -7,10 +7,9 @@ AdjustQ transformations. Use :class:`AdjustQ` to load inputs and access the
 result through :attr:`AdjustQ.adjustq`.
 """
 
-import os, sys, argparse, warnings
+import warnings
 import numbers
 import pandas as pd, numpy as np
-from .simulation import NwsrfsRun
 from . import utils
 #import pdb; pdb.set_trace()
 
@@ -19,7 +18,7 @@ class _AdjustQPrep:
     """Load and validate the sources used by :class:`AdjustQ`.
 
     Omitted sources remain None. Supplied sources become separate Series; DataFrame
-    inputs are copied. Each source must have at least two valid, unique, increasing
+    and Series inputs are copied. Each source must have at least two valid, unique, increasing
     timestamps and real, nonnegative flow values. Boolean and complex values are
     rejected. Observation flows may be NaN; simulation must be finite. Daily records
     must be at midnight, and all sources must use the same timezone convention.
@@ -30,29 +29,16 @@ class _AdjustQPrep:
     """
 
     def __init__(self,
-                daily_flow: str | os.PathLike | pd.DataFrame | None = None,
-                inst_flow: str | os.PathLike | pd.DataFrame | None = None,
-                nwsrfs_sim: str | os.PathLike | pd.DataFrame | None = None):
+                daily_flow: pd.Series | pd.DataFrame | None = None,
+                inst_flow: pd.Series | pd.DataFrame | None = None,
+                nwsrfs_sim: pd.Series | pd.DataFrame | None = None):
         
         if daily_flow is None and inst_flow is None and nwsrfs_sim is None:
             raise ValueError("At least one of daily_flow, inst_flow, or nwsrfs_sim must be supplied.")
 
-        self.obs_daily = (
-            self._read_observations(daily_flow, "daily_flow", daily=True)
-            if daily_flow is not None else None
-        )
-        self.obs_inst = (
-            self._read_observations(inst_flow, "inst_flow", daily=False)
-            if inst_flow is not None else None
-        )
-
-        if isinstance(nwsrfs_sim, pd.DataFrame):
-            self.sim = self._flow_from_frame(nwsrfs_sim, "nwsrfs_sim")
-        elif nwsrfs_sim is not None:
-            ac_path, run_name = os.path.split(nwsrfs_sim)
-            self.sim = NwsrfsRun(ac_path, run_name).sim
-        else:
-            self.sim = None
+        self.obs_daily = self._flow_series(daily_flow, "daily_flow")
+        self.obs_inst = self._flow_series(inst_flow, "inst_flow")
+        self.sim = self._flow_series(nwsrfs_sim, "nwsrfs_sim")
 
         series = [(name, flow) for name, flow in (
             ("obs_daily", self.obs_daily), ("obs_inst", self.obs_inst), ("sim", self.sim)
@@ -98,27 +84,17 @@ class _AdjustQPrep:
             raise ValueError(f"{name} flow values must be non-negative (zero is allowed).")
 
     @staticmethod
-    def _flow_from_frame(frame: pd.DataFrame, argument: str) -> pd.Series:
-        """Copy the first column; loaded series are validated after preparation."""
-        # Require a column before selecting it; row counts are checked separately.
-        if frame.shape[1] == 0:
-            raise ValueError(f"{argument} DataFrame must contain a flow column.")
-        return frame.iloc[:, 0].copy(deep=True)
-
-    @classmethod
-    def _read_observations(cls, source, argument: str, daily: bool) -> pd.Series:
-        """Load an observation CSV or copy an in-memory flow column."""
-        # cls is the calling class; use its shared DataFrame loader.
+    def _flow_series(source, argument: str) -> pd.Series | None:
+        """Copy a Series or the first DataFrame column; reject file inputs."""
+        if source is None:
+            return None
         if isinstance(source, pd.DataFrame):
-            return cls._flow_from_frame(source, argument)
-        frame = pd.read_csv(source)
-        columns = ["year", "month", "day"]
-        index_name = "date" if daily else "datetime"
-        if not daily:
-            columns.append("hour")
-        frame[index_name] = pd.to_datetime(frame[columns])
-        frame.set_index(index_name, inplace=True)
-        return frame.flow_cfs
+            if source.shape[1] == 0:
+                raise ValueError(f"{argument} DataFrame must contain a flow column.")
+            source = source.iloc[:, 0]
+        if not isinstance(source, pd.Series):
+            raise TypeError(f"{argument} must be a pandas Series, DataFrame, or None; paths are not supported.")
+        return source.copy(deep=True)
 
 class AdjustQ(_AdjustQPrep):
 
@@ -131,15 +107,14 @@ class AdjustQ(_AdjustQPrep):
 
     Parameters
     ----------
-    daily_flow : str, os.PathLike, pandas.DataFrame or None, optional
-        Daily mean observed discharge, as an observation CSV path or a DataFrame.
+    daily_flow : pandas.Series, pandas.DataFrame or None, optional
+        Daily mean observed discharge, as a datetime-indexed Series or DataFrame.
         Default is None.
-    inst_flow : str, os.PathLike, pandas.DataFrame or None, optional
-        Instantaneous observed discharge, as an observation CSV path or a DataFrame.
+    inst_flow : pandas.Series, pandas.DataFrame or None, optional
+        Instantaneous observed discharge, as a datetime-indexed Series or DataFrame.
         Default is None.
-    nwsrfs_sim : str, os.PathLike, pandas.DataFrame or None, optional
-        Simulated discharge, as an autocalibration results-directory path or a
-        DataFrame. Default is None.
+    nwsrfs_sim : pandas.Series, pandas.DataFrame or None, optional
+        Simulated discharge, as a datetime-indexed Series or DataFrame. Default is None.
     blend : int, optional
         Threshold separating short and long observation gaps, and the number of
         timesteps used to blend simulation toward each end of a long gap. Gap
@@ -157,10 +132,18 @@ class AdjustQ(_AdjustQPrep):
         Maximum number of rescaling passes used to match observed daily means.
         Correction stops when the tolerance is met or this limit is reached.
         Zero disables daily correction. Default is 15.
+    grid : pandas.DatetimeIndex, optional
+        Exact output timestamps when nwsrfs_sim is omitted. Must contain at least
+        two regularly spaced timestamps with a supported whole-hour timestep and
+        the same timezone as observations. Offsets from midnight are supported.
+        The timestep is inferred; dt_hours must be omitted.
+    tolerance : str or pandas.Timedelta, optional
+        Nearest instantaneous observation matching tolerance, inclusive. Default
+        is "15min". Must be nonnegative; zero requires exact timestamps.
     dt_hours : int or None, optional
         Output timestep in hours: 1, 2, 3, 4, 6, 8, 12, or 24. Inferred from
-        simulation when omitted; required without simulation. An explicit value
-        must match the simulation spacing. Default is None.
+        simulation or grid when omitted; required when neither is supplied. An
+        explicit value is only allowed without simulation or grid. Default is None.
 
     Attributes
     ----------
@@ -178,19 +161,13 @@ class AdjustQ(_AdjustQPrep):
     flows are allowed; simulation must be finite and regularly spaced. Use the same
     timezone convention across sources. Naive timestamps remain naive.
 
-    .. rubric:: CSV and results-directory inputs
+    .. rubric:: Series and DataFrame inputs
 
-    Paths use the
-    `nwsrfs-hydro-autocalibration <https://github.com/NOAA-NWRFC/nwsrfs-hydro-autocalibration>`_
-    format. Daily observation CSVs contain ``year``, ``month``, ``day``, and
-    ``flow_cfs``; instantaneous CSVs also contain ``hour``. The simulation path
-    identifies a results directory, such as ``results_por_02``, rather than a CSV.
-
-    .. rubric:: DataFrame inputs
-
-    Use a pandas ``DatetimeIndex`` and put discharge in cfs in the first column.
-    Column names are arbitrary; additional columns are ignored. Daily observations
-    must be indexed at midnight. DataFrames are copied and can be mixed with paths.
+    Use a pandas ``DatetimeIndex`` and discharge in cfs. Series names are arbitrary.
+    For DataFrames, the first column is used and additional columns are ignored.
+    Daily observations must be indexed at midnight. Inputs are copied and either
+    type can be used independently for each source. Paths are not accepted; use
+    ``NwsrfsRun.adjustq()`` for a loaded run or load files into pandas first.
 
     .. rubric:: Output
 
@@ -199,7 +176,7 @@ class AdjustQ(_AdjustQPrep):
     Simulation determines grid alignment when supplied; otherwise it aligns to
     midnight. Simulation is not extrapolated beyond its original coverage.
 
-    Instantaneous observations are matched within 15 minutes of each grid point;
+    Instantaneous observations are matched within ``tolerance`` of each grid point;
     zero instantaneous values are treated as unavailable. Daily correction may
     rescale selected observations. At 24 hours, enabled daily correction assigns
     available observed daily means directly. Negative calculated flows are clipped
@@ -220,7 +197,7 @@ class AdjustQ(_AdjustQPrep):
     >>> flow = model.adjustq
     >>> observed_model = AdjustQ.load_example(sim=False, dt_hours=6)
 
-    Pass your own datetime-indexed DataFrames, or mix them with paths:
+    Pass your own datetime-indexed Series or DataFrames:
 
     .. code-block:: python
 
@@ -229,18 +206,19 @@ class AdjustQ(_AdjustQPrep):
 
         # A single source is sufficient; specify the timestep without simulation.
         daily_only = AdjustQ(daily_flow=daily_df, dt_hours=6).adjustq
-        mixed = AdjustQ("flow_daily_NRKW1.csv", inst_df, dt_hours=6).adjustq
+        mixed = AdjustQ(daily_df.iloc[:, 0], inst_df, dt_hours=6).adjustq
     """
 
     def __init__(self,
-                daily_flow: str | os.PathLike | pd.DataFrame | None = None,
-                inst_flow: str | os.PathLike | pd.DataFrame | None = None,
-                nwsrfs_sim: str | os.PathLike | pd.DataFrame | None = None,
+                daily_flow: pd.Series | pd.DataFrame | None = None,
+                inst_flow: pd.Series | pd.DataFrame | None = None,
+                nwsrfs_sim: pd.Series | pd.DataFrame | None = None,
                 blend: int = 10,
                 interp_type: str = 'ratio',
                 error_tol: float = 0.01,
                 max_iterations: int = 15,
-                dt_hours: int | None = None):
+                dt_hours: int | None = None,
+                *, tolerance="15min", grid=None):
         
         #Get input timeseries 
         super().__init__(daily_flow, inst_flow, nwsrfs_sim)
@@ -258,7 +236,20 @@ class AdjustQ(_AdjustQPrep):
                 or not np.isfinite(error_tol) or error_tol < 0):
             raise ValueError("error_tol must be a finite, non-negative number.")
         self.error_tol = float(error_tol)
+        self._grid = None
+        if grid is not None:
+            if self.sim is not None:
+                raise ValueError("grid is only supported without nwsrfs_sim")
+            if not isinstance(grid, pd.DatetimeIndex):
+                raise TypeError("grid must be a DatetimeIndex")
+            if len(grid) < 2 or grid.hasnans or not grid.is_unique or not grid.is_monotonic_increasing:
+                raise ValueError("grid must contain at least two unique, increasing timestamps without NaT")
+            for source in (self.obs_daily, self.obs_inst):
+                if source is not None and str(source.index.tz) != str(grid.tz):
+                    raise ValueError("grid and observations must use the same timezone")
+            self._grid = grid.as_unit("ns").copy()
         self.dt_hours = self._resolve_dt_hours(dt_hours)
+        self.tolerance = utils._sampling_tolerance(tolerance)
 
         #Set raw_output to None until run function is executed
         self.__raw_output = None
@@ -273,25 +264,35 @@ class AdjustQ(_AdjustQPrep):
         return int(value)
 
     def _resolve_dt_hours(self, dt_hours) -> int:
-        """Infer or validate a supported timestep against every simulation interval."""
-        if dt_hours is not None:
-            dt_hours = int(utils._integer_hours(
+        """Validate an explicit timestep or infer it exclusively from an index.
+
+        Without simulation or grid, dt_hours is required. With either index,
+        dt_hours is forbidden and every interval must match the inferred,
+        supported whole-hour timestep.
+        """
+        index = self.sim.index if self.sim is not None else self._grid
+        # Without a grid/simulation there is no spacing to infer; require an explicit value.
+        if index is None:
+            if dt_hours is None:
+                raise ValueError("dt_hours is required when neither simulation nor grid is supplied.")
+            return int(utils._integer_hours(
                 self._nonnegative_integer(dt_hours, "dt_hours"), "dt_hours"
             ))
-        if self.sim is None:
-            if dt_hours is None:
-                raise ValueError("dt_hours is required when simulation is not supplied.")
-            return dt_hours
 
-        intervals = self.sim.index[1:] - self.sim.index[:-1]
-        if dt_hours is None:
-            inferred = intervals[0] / pd.Timedelta(hours=1)
-            dt_hours = int(utils._integer_hours(
-                self._nonnegative_integer(inferred, "dt_hours"), "dt_hours"
-            ))
+        # With an index, inference is exclusive: even a matching explicit timestep is rejected.
+        if dt_hours is not None:
+            raise ValueError("dt_hours cannot be supplied with grid or nwsrfs_sim; the timestep is inferred")
+
+        intervals = index[1:] - index[:-1]
+        inferred = intervals[0] / pd.Timedelta(hours=1)
+        dt_hours = int(utils._integer_hours(
+            self._nonnegative_integer(inferred, "dt_hours"), "dt_hours"
+        ))
+        # One interval determines the candidate step; every interval must agree.
         if not (intervals == pd.Timedelta(hours=dt_hours)).all():
+            source = "sim" if self.sim is not None else "grid"
             raise ValueError(
-                f"sim timestamps must step by exactly {dt_hours} hour(s) "
+                f"{source} timestamps must step by exactly {dt_hours} hour(s) "
                 "with no gaps, duplicates, or reversed timestamps."
             )
         return dt_hours
@@ -311,6 +312,9 @@ class AdjustQ(_AdjustQPrep):
         contribute bounds. Instantaneous and simulation coverage use their original
         first and last timestamps; grid expansion does not extrapolate source values.
         """
+        # An explicit grid sets both extent and phase, including offsets from midnight.
+        if self._grid is not None:
+            return self._grid.copy()
         step = pd.Timedelta(hours=self.dt_hours)
         day = pd.Timedelta(days=1)
         phase = pd.Timedelta(0)  # Without simulation, anchor the grid to midnight.
@@ -362,20 +366,16 @@ class AdjustQ(_AdjustQPrep):
     def _format_inst_flow(self, grid: pd.DatetimeIndex) -> pd.Series:
         """Snap validated observations to a caller-supplied regular grid.
 
-        Use the nearest timestamp within 15 minutes, inclusive; ties favor the
+        Use the nearest timestamp within ``self.tolerance``, inclusive; ties favor the
         earlier timestamp. Missing or zero selected flow remains NaN rather than
         choosing a farther positive observation. An omitted source returns NaN
         at every grid point. Inputs are not modified.
         """
         if self.obs_inst is None:
             return pd.Series(np.nan, index=grid, name='observed')
-        observations = self.obs_inst.rename('observed').to_frame()
-        # Nearest matching favors the earlier observation on ties.
-        formatted = pd.merge_asof(
-            pd.DataFrame(index=grid), observations,
-            left_index=True, right_index=True,
-            tolerance=pd.Timedelta(minutes=15), direction='nearest',
-        )['observed']
+        formatted = utils._nearest_flow(
+            grid, self.obs_inst.rename('observed'), tolerance=self.tolerance,
+        )
         # Reject unavailable values after matching; do not seek a farther observation.
         return formatted.where(formatted > 0)
 
@@ -738,7 +738,7 @@ class AdjustQ(_AdjustQPrep):
             ``dt_hours`` explicitly through keyword arguments.
         **kwargs
             Calculation settings passed to :class:`AdjustQ`, such as ``blend``,
-            ``interp_type``, ``error_tol``, ``max_iterations``, and ``dt_hours``.
+            ``interp_type``, ``error_tol``, ``max_iterations``, ``dt_hours``, and ``tolerance``.
 
         Returns
         -------
@@ -752,27 +752,20 @@ class AdjustQ(_AdjustQPrep):
         >>> observed = AdjustQ.load_example(sim=False, dt_hours=6).adjustq
         """
 
-        # Bundled NRKW1 source locations.
-        config = {
-            'daily_flow_csv': 'flow_daily_NRKW1.csv',
-            'inst_flow_csv': 'flow_instantaneous_NRKW1.csv',
-            'sim_flow_dir': 'results_por_02',
-        }
+        # Load bundled files internally; constructor inputs are always pandas objects.
+        from pathlib import Path
+        from .simulation import NwsrfsRun
 
-        #If the sim option is set to False then set the sim_flow_dir key to None
-        if not sim:
-            config['sim_flow_dir'] = None
-
-
-        # Load the inputs while the bundled example directory is available.
         with utils._get_example_dir('NRKW1') as example_dir:
-            # Construct paths before loading the sources.
-            daily_flow = os.path.join(example_dir,config['daily_flow_csv'])
-            inst_flow = os.path.join(example_dir,config['inst_flow_csv'])
-            #If the sim option is set to False then set the sim_path to None
-            if sim:
-                sim_path = os.path.join(example_dir,config['sim_flow_dir'])
-            else:
-                sim_path = None
-
-            return cls(daily_flow, inst_flow, sim_path, **kwargs)
+            inputs = []
+            for kind in ('daily', 'instantaneous'):
+                frame = pd.read_csv(Path(example_dir) / f'flow_{kind}_NRKW1.csv')
+                columns = ['year', 'month', 'day']
+                if kind == 'instantaneous':
+                    columns.append('hour')
+                flow = pd.Series(frame.flow_cfs.to_numpy(), index=pd.DatetimeIndex(
+                    pd.to_datetime(frame[columns]), name='date' if kind == 'daily' else 'datetime'
+                ), name='flow_cfs')
+                inputs.append(flow)
+            simulation = NwsrfsRun(example_dir, 'results_por_02').sim if sim else None
+            return cls(*inputs, simulation, **kwargs)

@@ -50,10 +50,10 @@ def parameter_flows():
     return daily, inst
 
 
-# Check that DataFrame inputs match file-based results, use the first column, and remain
+# Check that DataFrame inputs match bundled-example results, use the first column, and remain
 # independent of caller edits.
 @pytest.mark.parametrize("with_sim", [False, True])
-def test_dataframe_inputs_match_file_inputs(with_sim, adjustq_w_sim, adjustq_wout_sim):
+def test_dataframe_inputs_match_example_inputs(with_sim, adjustq_w_sim, adjustq_wout_sim):
     reference = adjustq_w_sim if with_sim else adjustq_wout_sim
     daily = reference.obs_daily.to_frame(name="daily flow")
     inst = reference.obs_inst.to_frame(name="instantaneous flow")
@@ -65,7 +65,7 @@ def test_dataframe_inputs_match_file_inputs(with_sim, adjustq_w_sim, adjustq_wou
         frame.index.name = "custom timestamp"
     originals = [frame.copy(deep=True) for frame in frames]
 
-    result = AdjustQ(daily_flow=daily, inst_flow=inst, nwsrfs_sim=sim, dt_hours=6)
+    result = AdjustQ(daily_flow=daily, inst_flow=inst, nwsrfs_sim=sim, dt_hours=None if with_sim else 6)
     pd.testing.assert_series_equal(result.adjustq, reference.adjustq)
     for frame, original in zip(frames, originals):
         pd.testing.assert_frame_equal(frame, original)
@@ -73,39 +73,6 @@ def test_dataframe_inputs_match_file_inputs(with_sim, adjustq_w_sim, adjustq_wou
     # Later caller edits must not alter the loaded input series.
     daily.iloc[0, 0] = -123
     assert result.obs_daily.iloc[0] == originals[0].iloc[0, 0]
-
-
-# Check that mixing DataFrame and CSV observations gives the same result as using CSV
-# files for both.
-@pytest.mark.parametrize("daily_in_memory", [False, True])
-def test_mixed_dataframe_and_csv_inputs(tmp_path, daily_in_memory):
-    daily = pd.DataFrame(
-        {"flow": [10.0, 12.0, 14.0]},
-        index=pd.date_range("2020-01-01", periods=3, freq="D"),
-    )
-    inst = pd.DataFrame(
-        {"flow": np.arange(13, dtype=float) + 10},
-        index=pd.date_range("2020-01-01", periods=13, freq="6h"),
-    )
-    paths = []
-    for name, frame in [("daily", daily), ("inst", inst)]:
-        csv = pd.DataFrame({
-            "year": frame.index.year,
-            "month": frame.index.month,
-            "day": frame.index.day,
-            "hour": frame.index.hour,
-            "flow_cfs": frame.iloc[:, 0].to_numpy(),
-        })
-        path = tmp_path / f"{name}.csv"
-        csv.to_csv(path, index=False)
-        paths.append(path)
-    expected = AdjustQ(*paths, dt_hours=6).adjustq
-    actual = AdjustQ(
-        daily if daily_in_memory else paths[0],
-        paths[1] if daily_in_memory else inst,
-        dt_hours=6,
-    ).adjustq
-    pd.testing.assert_series_equal(actual, expected)
 
 
 # Check that each input rejects invalid DataFrame indexes, missing flow columns, and
@@ -169,10 +136,13 @@ def test_example_interior_matches_historical_baseline(with_sim, adjustq_w_sim,
     ([True, False], TypeError),
     ([1 + 2j, 2 + 0j], TypeError),
 ])
-def test_loaded_flow_values_are_validated(argument, values, error):
+@pytest.mark.parametrize("as_series", [False, True])
+def test_loaded_flow_values_are_validated(argument, values, error, as_series):
     valid = pd.DataFrame({'flow': [1.0, 2.0]}, index=pd.date_range('2020-01-01', periods=2))
     inputs = dict(daily_flow=valid, inst_flow=valid, nwsrfs_sim=valid)
     inputs[argument] = pd.DataFrame({'flow': values}, index=valid.index)
+    if as_series:
+        inputs[argument] = inputs[argument].iloc[:, 0]
     with pytest.raises(error):
         AdjustQ(**inputs)
 
@@ -183,10 +153,13 @@ def test_loaded_flow_values_are_validated(argument, values, error):
     ['2020-01-01', '2020-01-01'],
     ['2020-01-02', '2020-01-01'],
 ])
-def test_loaded_timestamps_are_unique_and_sorted(argument, timestamps):
+@pytest.mark.parametrize("as_series", [False, True])
+def test_loaded_timestamps_are_unique_and_sorted(argument, timestamps, as_series):
     valid = pd.DataFrame({'flow': [1.0, 2.0]}, index=pd.date_range('2020-01-01', periods=2))
     inputs = dict(daily_flow=valid, inst_flow=valid, nwsrfs_sim=valid)
     inputs[argument] = valid.set_axis(pd.to_datetime(timestamps))
+    if as_series:
+        inputs[argument] = inputs[argument].iloc[:, 0]
     with pytest.raises(ValueError, match='unique and sorted'):
         AdjustQ(**inputs)
 
@@ -216,18 +189,6 @@ def test_daily_midnight_and_timezone_validation():
     AdjustQ(valid.tz_localize('UTC'), valid.tz_localize('UTC'), dt_hours=6)
 
 
-# Check that CSV observations receive the same rejection of negative and infinite flows
-# as in-memory inputs.
-@pytest.mark.parametrize('values', [[-1.0, 2.0], [np.inf, 2.0]])
-def test_csv_flow_values_are_validated(tmp_path, values):
-    path = tmp_path / 'daily.csv'
-    pd.DataFrame({'year': [2020, 2020], 'month': [1, 1], 'day': [1, 2],
-                  'flow_cfs': values}).to_csv(path, index=False)
-    inst = pd.DataFrame({'flow': [1.0, 2.0]}, index=pd.date_range('2020-01-01', periods=2))
-    with pytest.raises(ValueError, match='obs_daily'):
-        AdjustQ(path, inst)
-
-
 # Check that supported timesteps can be inferred from shifted simulation timestamps or
 # supplied explicitly.
 @pytest.mark.parametrize('dt_hours', [1, 2, 3, 4, 6, 8, 12, 24])
@@ -236,28 +197,26 @@ def test_timestep_inference_and_explicit_values(parameter_flows, dt_hours):
     # Phase-shifted timestamps must not affect interval inference.
     sim = pd.DataFrame({'flow': [10.0] * 4}, index=pd.date_range('2020-01-01 01:00', periods=4, freq=f'{dt_hours}h'))
     assert AdjustQ(daily, inst, sim).dt_hours == dt_hours
-    assert AdjustQ(daily, inst, sim, dt_hours=dt_hours).dt_hours == dt_hours
     assert AdjustQ(daily, inst, dt_hours=dt_hours).dt_hours == dt_hours
 
 
-# Check that simulations reject irregular spacing with inferred or explicit timesteps.
-@pytest.mark.parametrize('dt_hours', [None, 6])
-def test_invalid_simulation_spacing(parameter_flows, dt_hours):
+# Irregular simulation spacing is invalid both alone and with observations.
+@pytest.mark.parametrize('with_observations', [False, True])
+def test_invalid_simulation_spacing(parameter_flows, with_observations):
     daily, inst = parameter_flows
-    timestamps = ['2020-01-01 00:00', '2020-01-01 06:00', '2020-01-01 18:00']
-    sim = pd.DataFrame({'flow': [10.0] * len(timestamps)}, index=pd.to_datetime(timestamps))
+    sim = inst.drop(inst.index[3])
+    options = dict(daily_flow=daily, inst_flow=inst) if with_observations else {}
     with pytest.raises(ValueError, match='sim timestamps must step by exactly 6 hour'):
-        AdjustQ(daily, inst, sim, dt_hours=dt_hours)
+        AdjustQ(nwsrfs_sim=sim, **options)
 
 
-# Check that an explicit timestep is required without a simulation and must match
-# simulation spacing when supplied.
-def test_timestep_required_without_sim_and_must_match_sim(parameter_flows):
+# With no simulation or explicit grid, every observation combination needs dt_hours.
+@pytest.mark.parametrize('sources', ['daily', 'instantaneous', 'both'])
+def test_observation_inputs_require_timestep(parameter_flows, sources):
     daily, inst = parameter_flows
     with pytest.raises(ValueError, match='dt_hours is required'):
-        AdjustQ(daily, inst)
-    with pytest.raises(ValueError, match='exactly 12 hour'):
-        AdjustQ(daily, inst, inst, dt_hours=12)
+        AdjustQ(daily_flow=daily if sources != 'instantaneous' else None,
+                inst_flow=inst if sources != 'daily' else None)
 
 
 # Check that timestep values reject unsupported intervals, invalid numeric values, and
@@ -275,6 +234,52 @@ def test_unsupported_inferred_timestep(parameter_flows, frequency):
     sim = pd.DataFrame({'flow': [10.0] * 3}, index=pd.date_range('2020-01-01', periods=3, freq=frequency))
     with pytest.raises(ValueError, match='dt_hours'):
         AdjustQ(*parameter_flows, sim)
+
+
+# Explicit output grids and timestep/source exclusivity.
+def test_explicit_offset_grid_infers_step_and_keeps_exact_extent():
+    source = pd.date_range('2025-01-01 01:00', periods=10, freq='6h')
+    obs = pd.DataFrame({'flow': np.arange(1., 11)}, index=source)
+    grid = source[2:7]
+    model = AdjustQ(inst_flow=obs, grid=grid)
+    assert model.dt_hours == 6
+    pd.testing.assert_index_equal(model.adjustq.index, grid.as_unit('ns'))
+    np.testing.assert_allclose(model.adjustq, [3, 4, 5, 6, 7])
+    pd.testing.assert_frame_equal(obs, pd.DataFrame({'flow': np.arange(1., 11)}, index=source))
+
+
+def test_explicit_grid_daily_only_and_missing_coverage():
+    obs = pd.DataFrame({'flow': [10., 20]}, index=pd.date_range('2025-01-01', periods=2))
+    grid = pd.date_range('2025-01-01 01:00', periods=9, freq='6h')
+    with pytest.warns(UserWarning):
+        actual = AdjustQ(daily_flow=obs, grid=grid).adjustq
+    np.testing.assert_allclose(actual, [10]*4 + [20]*4 + [np.nan], equal_nan=True)
+
+
+@pytest.mark.parametrize('case', ['single', 'gap', 'duplicate', 'nat', 'timezone', 'unsupported', 'sim'])
+def test_invalid_grid(case):
+    grid = pd.date_range('2025-01-01', periods=4, freq='6h')
+    obs = pd.DataFrame({'flow': [1., 2, 3, 4]}, index=grid)
+    kwargs = {}
+    if case == 'single': grid = grid[:1]
+    if case == 'gap': grid = grid.delete(1)
+    if case == 'duplicate': grid = grid.insert(0, grid[0])
+    if case == 'nat': grid = grid.insert(0, pd.NaT)
+    if case == 'timezone': grid = grid.tz_localize('UTC')
+    if case == 'unsupported': grid = pd.date_range('2025-01-01', periods=4, freq='5h')
+    if case == 'sim': kwargs['nwsrfs_sim'] = obs
+    with pytest.raises(ValueError):
+        AdjustQ(inst_flow=obs, grid=grid, **kwargs)
+
+
+@pytest.mark.parametrize('source', ['grid', 'nwsrfs_sim'])
+@pytest.mark.parametrize('step', [3, 6])
+def test_explicit_timestep_rejected_even_when_matching(source, step):
+    grid = pd.date_range('2025-01-01', periods=4, freq='6h')
+    obs = pd.DataFrame({'flow': [1., 2, 3, 4]}, index=grid)
+    value = grid if source == 'grid' else obs
+    with pytest.raises(ValueError, match='dt_hours cannot be supplied'):
+        AdjustQ(inst_flow=obs, dt_hours=step, **{source: value})
 
 
 # Check that blend, iteration count, and error tolerance reject negative, nonfinite, and
@@ -313,24 +318,12 @@ def test_zero_and_whole_numeric_parameters(parameter_flows):
 
 
 
-# Check that a header-only CSV is rejected for either observation input.
-@pytest.mark.parametrize('argument', ['daily_flow', 'inst_flow'])
-def test_empty_observation_csv_is_rejected(tmp_path, parameter_flows, argument):
-    path = tmp_path / 'empty.csv'
-    pd.DataFrame(columns=['year', 'month', 'day', 'hour', 'flow_cfs']).to_csv(path, index=False)
-    daily, inst = parameter_flows
-    inputs = dict(daily_flow=daily, inst_flow=inst, dt_hours=6)
-    inputs[argument] = path
-    with pytest.raises(ValueError, match='at least two rows'):
-        AdjustQ(**inputs)
-
-
 # Check that every supplied flow series contains at least two rows.
 @pytest.mark.parametrize('argument', ['daily_flow', 'inst_flow', 'nwsrfs_sim'])
 @pytest.mark.parametrize('row_count', [0, 1])
 def test_all_flow_series_require_two_rows(parameter_flows, argument, row_count):
     daily, inst = parameter_flows
-    inputs = dict(daily_flow=daily, inst_flow=inst, nwsrfs_sim=inst, dt_hours=6)
+    inputs = dict(daily_flow=daily, inst_flow=inst, nwsrfs_sim=inst)
     inputs[argument] = inputs[argument].iloc[:row_count]
     with pytest.raises(ValueError, match='at least two rows'):
         AdjustQ(**inputs)
@@ -352,7 +345,7 @@ def test_snapping_exact_match_and_tolerance(parameter_flows, with_sim, tz, offse
     ]))
     original = inst.copy(deep=True)
     result = AdjustQ(daily, inst, sim if with_sim else None,
-                     dt_hours=6, max_iterations=0).adjustq
+                     dt_hours=None if with_sim else 6, max_iterations=0).adjustq
     assert result.loc[target] == expected
     pd.testing.assert_frame_equal(inst, original)
 
@@ -368,7 +361,7 @@ def test_snapping_ties_prefer_earlier_timestamp(parameter_flows, with_sim, first
         target - pd.Timedelta(minutes=10), target + pd.Timedelta(minutes=10)
     ]))
     result = AdjustQ(daily, inst, sim if with_sim else None,
-                     dt_hours=6, max_iterations=0).adjustq
+                     dt_hours=None if with_sim else 6, max_iterations=0).adjustq
     expected = first_flow if first_flow > 0 else 10.
     assert result.loc[target] == expected
 
@@ -384,7 +377,7 @@ def test_snapping_and_fallback_in_both_paths(parameter_flows, with_sim, nearest_
     ]))
     original = inst.copy(deep=True)
     result = AdjustQ(daily, inst, sim if with_sim else None,
-                     dt_hours=6, max_iterations=0).adjustq
+                     dt_hours=None if with_sim else 6, max_iterations=0).adjustq
     # Zero/missing nearest flow uses simulation or daily fallback (both 10),
     # never the farther observation of 99.
     expected = nearest_flow if nearest_flow > 0 else 10.
@@ -642,7 +635,7 @@ def test_all_timesteps_match_daily_volume(dt_hours, with_sim):
     inst = inst.drop(inst.index[30:45]).drop(inst.index[150:195], errors='ignore')
     sim_index = pd.date_range('2020-01-01', '2020-01-13', freq=f'{dt_hours}h')
     sim = pd.DataFrame({'flow': 80.}, index=sim_index) if with_sim else None
-    result = AdjustQ(daily, inst, sim, dt_hours=dt_hours, max_iterations=25).adjustq
+    result = AdjustQ(daily, inst, sim, dt_hours=None if sim is not None else dt_hours, max_iterations=25).adjustq
     assert result.index.to_series().diff().dropna().eq(pd.Timedelta(hours=dt_hours)).all()
     assert np.isfinite(result).all()
     assert (result >= 0).all()
@@ -781,7 +774,7 @@ def test_daily_timestep_observation_priority_in_output(with_sim):
     daily = pd.DataFrame({'flow': [20., np.nan, 0.]}, index=pd.date_range('2020-01-01', periods=3))
     inst = pd.DataFrame({'flow': [10., 15., 10.]}, index=daily.index)
     sim = pd.DataFrame({'flow': [5., 5., 5.]}, index=daily.index) if with_sim else None
-    result = AdjustQ(daily, inst, sim, dt_hours=24).adjustq
+    result = AdjustQ(daily, inst, sim, dt_hours=None if sim is not None else 24).adjustq
     np.testing.assert_allclose(result, [20., 15., 0.])
 
 
@@ -814,44 +807,13 @@ def test_all_inputs_omitted_rejected(dt_hours):
         AdjustQ(dt_hours=dt_hours)
 
 
-# Check that either observation source used alone requires an explicit timestep.
-@pytest.mark.parametrize('argument', ['daily_flow', 'inst_flow'])
-def test_single_observation_input_requires_timestep(parameter_flows, argument):
-    source = parameter_flows[0 if argument == 'daily_flow' else 1]
-    with pytest.raises(ValueError, match='dt_hours is required'):
-        AdjustQ(**{argument: source})
-
-
 # Check that an explicitly empty source supplied alone is rejected rather than treated
 # as omitted; the row-count test covers empty sources alongside valid ones.
 @pytest.mark.parametrize('argument', ['daily_flow', 'inst_flow', 'nwsrfs_sim'])
 def test_supplied_empty_input_is_not_omission(parameter_flows, argument):
     _, inst = parameter_flows
     with pytest.raises(ValueError, match='at least two rows'):
-        AdjustQ(**{argument: inst.iloc[:0]}, dt_hours=6)
-
-
-# Check that either observation source can be loaded alone from CSV without a
-# simulation.
-@pytest.mark.parametrize('argument', ['daily_flow', 'inst_flow'])
-def test_optional_observation_csv_input(tmp_path, argument):
-    path = tmp_path / 'flow.csv'
-    pd.DataFrame({'year': [2020, 2020], 'month': [1, 1], 'day': [1, 2],
-                  'hour': [0, 0], 'flow_cfs': [10., 20.]}).to_csv(path, index=False)
-    model = AdjustQ(**{argument: path}, dt_hours=6)
-    observed = model.obs_daily if argument == 'daily_flow' else model.obs_inst
-    np.testing.assert_array_equal(observed, [10., 20.])
-    assert model.sim is None
-
-
-# Check that simulation-only inputs still reject mismatched explicit timesteps and gaps
-# in simulation spacing.
-def test_simulation_only_still_validates_spacing(parameter_flows):
-    _, sim = parameter_flows
-    with pytest.raises(ValueError, match='exactly 12 hour'):
-        AdjustQ(nwsrfs_sim=sim, dt_hours=12)
-    with pytest.raises(ValueError, match='exactly 6 hour'):
-        AdjustQ(nwsrfs_sim=sim.drop(sim.index[3]))
+        AdjustQ(**{argument: inst.iloc[:0]}, dt_hours=None if argument == "nwsrfs_sim" else 6)
 
 
 # Check that an all-missing observation series is retained as a supplied source rather
@@ -943,7 +905,7 @@ def test_formatters_do_not_depend_on_other_sources(parameter_flows):
     for argument, source, method in [('daily_flow', daily, '_format_daily_flow'),
                                       ('inst_flow', inst, '_format_inst_flow'),
                                       ('nwsrfs_sim', inst, '_format_sim_flow')]:
-        alone = AdjustQ(**{argument: source}, dt_hours=6)
+        alone = AdjustQ(**{argument: source}, dt_hours=None if argument == "nwsrfs_sim" else 6)
         pd.testing.assert_series_equal(getattr(alone, method)(grid), getattr(together, method)(grid))
 
 
@@ -963,7 +925,7 @@ def test_shared_grid_all_source_combinations(dt_hours, supplied):
     sim = pd.DataFrame({'flow': 40.}, index=pd.date_range(
         pd.Timestamp('2020-01-03') + phase, pd.Timestamp('2020-01-04') + phase, freq=step))
     model = AdjustQ(daily if has_daily else None, inst if has_inst else None,
-                    sim if has_sim else None, dt_hours=dt_hours, max_iterations=0)
+                    sim if has_sim else None, dt_hours=None if has_sim else dt_hours, max_iterations=0)
     bounds = []
     if has_daily:
         if not has_sim and dt_hours < 24:
@@ -1055,7 +1017,7 @@ def test_unified_calculation_dispatch_and_compatibility_wrapper(supplied, dt_hou
     daily = pd.DataFrame({'flow': [10., 10.]}, index=pd.date_range('2020-01-01', periods=2))
     subdaily = pd.DataFrame({'flow': 10.}, index=pd.date_range('2020-01-01', '2020-01-03', freq=f'{dt_hours}h'))
     model = AdjustQ(daily if has_daily else None, subdaily if has_inst else None,
-                    subdaily if has_sim else None, dt_hours=dt_hours, max_iterations=max_iterations)
+                    subdaily if has_sim else None, dt_hours=None if has_sim else dt_hours, max_iterations=max_iterations)
     calls = []
     # Build a wrapper that records correction-method calls so the test can verify
     # dispatch and caching.
@@ -1201,3 +1163,50 @@ def test_finalization_clips_negative_flow_preserves_gaps_and_repeats_warning_onl
     assert [item.category for item in caught] == [DeprecationWarning, UserWarning]
     pd.testing.assert_series_equal(wrapped, result)
     assert model.adjustq is wrapped
+
+
+@pytest.mark.parametrize('series_sources', [
+    (daily, inst, sim) for daily in (False, True)
+    for inst in (False, True) for sim in (False, True)
+])
+def test_series_dataframe_combinations_match_and_copy(parameter_flows, series_sources):
+    daily, inst = parameter_flows
+    frames = [daily, inst, inst]
+    sources = [source.iloc[:, 0].rename(None) if use_series else source.copy()
+               for source, use_series in zip(frames, series_sources)]
+    expected = AdjustQ(*frames).adjustq
+    model = AdjustQ(*sources)
+    pd.testing.assert_series_equal(model.adjustq, expected)
+    for source in sources:
+        source.iloc[0] = 999
+    assert model.obs_daily.iloc[0] == 10
+    assert model.obs_inst.iloc[0] == 10
+    assert model.sim.iloc[0] == 10
+
+
+@pytest.mark.parametrize('argument', ['daily_flow', 'inst_flow', 'nwsrfs_sim'])
+@pytest.mark.parametrize('path_type', ['str', 'pathlib', 'pathlike'])
+def test_paths_are_rejected_without_loading(tmp_path, argument, path_type):
+    class CustomPath:
+        def __fspath__(self):
+            raise AssertionError('Path inputs must not be read')
+    path = tmp_path / 'nonexistent.csv'
+    value = str(path) if path_type == 'str' else path if path_type == 'pathlib' else CustomPath()
+    with pytest.raises(TypeError, match=f'{argument} must be a pandas Series'):
+        AdjustQ(**{argument: value})
+
+
+@pytest.mark.parametrize('argument', ['daily_flow', 'inst_flow', 'nwsrfs_sim'])
+def test_nullable_series_missing_and_index_validation(argument):
+    index = pd.date_range('2025-01-01', periods=2)
+    source = pd.Series([1., pd.NA], index=index, dtype='Float64')
+    kwargs = {} if argument == 'nwsrfs_sim' else {'dt_hours': 6}
+    if argument == 'nwsrfs_sim':
+        with pytest.raises(ValueError, match='finite'):
+            AdjustQ(**{argument: source}, **kwargs)
+    else:
+        model = AdjustQ(**{argument: source}, **kwargs)
+        with pytest.warns(UserWarning):
+            assert model.adjustq.isna().any()
+    with pytest.raises(TypeError, match='DatetimeIndex'):
+        AdjustQ(**{argument: source.reset_index(drop=True)}, **kwargs)

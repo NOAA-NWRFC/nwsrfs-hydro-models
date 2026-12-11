@@ -23,6 +23,7 @@ def local_prep(tmp_path):
         for kind, name in [('sac', 'uztwm'), ('uh', 'unit_shape'), ('snow', 'mfmax')]
     ]).to_csv(prep.pars_path, index=False)
     prep.daily_flow_path = tmp_path / 'daily.csv'
+    prep.daily_flow_logic = True
     pd.DataFrame({'year': [2000], 'month': [1], 'day': [1],
                   'flow_cfs': [1.]}).to_csv(prep.daily_flow_path, index=False)
     paths = []

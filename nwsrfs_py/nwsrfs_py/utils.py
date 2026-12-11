@@ -8,6 +8,59 @@ import pandas as pd
 import numpy as np
 
 
+def _sampling_tolerance(tolerance):
+    """Normalize a nonnegative nearest-observation matching tolerance."""
+    tolerance = pd.Timedelta(tolerance)
+    if pd.isna(tolerance) or tolerance < pd.Timedelta(0):
+        raise ValueError("tolerance must be a nonnegative duration")
+    return tolerance
+
+
+def _nearest_flow(grid: pd.DatetimeIndex, observations: pd.Series,
+                  tolerance="15min") -> pd.Series:
+    """Sample observations at grid timestamps using nearest matching.
+
+    Parameters
+    ----------
+    grid : pandas.DatetimeIndex
+        Unique, increasing, nonmissing target timestamps.
+    observations : pandas.Series
+        Flow values with a unique, increasing, nonmissing DatetimeIndex using
+        the same timezone as grid. Callers validate numeric flow eligibility.
+    tolerance : str or pandas.Timedelta, default '15min'
+        Nonnegative maximum timestamp distance, inclusive.
+
+    Returns
+    -------
+    pandas.Series
+        Observations on the target grid, preserving the observation name.
+        Unmatched targets are NaN. Ties favor the earlier observation. Selected
+        zero or missing values are retained; no farther observation is sought.
+        Inputs are not modified. Flow filtering remains the caller's responsibility.
+    """
+    tolerance = _sampling_tolerance(tolerance)
+    if not isinstance(observations, pd.Series):
+        raise TypeError("observations must be a Series")
+    for index in (grid, observations.index):
+        if not isinstance(index, pd.DatetimeIndex):
+            raise TypeError("grid and observations must use DatetimeIndex")
+        if index.hasnans or not index.is_unique or not index.is_monotonic_increasing:
+            raise ValueError("timestamps must be unique, nonmissing and increasing")
+    if str(grid.tz) != str(observations.index.tz):
+        raise ValueError("grid and observations must use the same timezone")
+    source = observations.rename("observed").to_frame()
+    source.index = source.index.as_unit("ns")
+    # The left grid retains every target timestamp; nearest matches within tolerance
+    # supply observations, otherwise NaN. The final column selection returns a Series.
+    result = pd.merge_asof(
+        pd.DataFrame(index=grid.as_unit("ns")), source,
+        left_index=True, right_index=True,
+        tolerance=tolerance, direction="nearest",
+    )["observed"]
+    result.index = grid.copy()
+    return result.rename(observations.name)
+
+
 def _daily_mean(data: pd.DataFrame | pd.Series) -> pd.DataFrame | pd.Series:
     """Average a regular time series using the AdjustQ daily-mean convention.
 
