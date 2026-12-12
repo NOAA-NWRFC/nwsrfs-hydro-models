@@ -1,0 +1,177 @@
+import numpy as np
+import pandas as pd
+import pytest
+
+from nwsrfs_py.utils import _daily_mean as daily_mean
+
+
+# _daily_mean integrates ramps across supported timesteps and preserves frame metadata.
+@pytest.mark.parametrize("dt_hours", [1, 2, 3, 4, 6, 8, 12])
+@pytest.mark.parametrize("phase", [0, 0.5])
+@pytest.mark.parametrize("timezone", [None, "UTC", "Etc/GMT+8"])
+def test_daily_mean_timesteps_columns_and_metadata(dt_hours, phase, timezone):
+    index = pd.date_range("2020-01-01", "2020-01-03", freq=f"{dt_hours}h",
+                          tz=timezone, name="time") + pd.Timedelta(hours=phase)
+    hours = np.arange(len(index)) * dt_hours + phase
+    frame = pd.DataFrame({"rising": hours, "falling": -2 * hours}, index=index)
+    frame.columns.name = "variable"
+    original = frame.copy(deep=True)
+    # Integrating a linear ramp gives its midpoint; shifted samples use their
+    # arithmetic midpoint and exclude the final single-sample day.
+    first = 12.0 if phase == 0 else phase + (24 - dt_hours) / 2
+    expected = pd.DataFrame(
+        {"rising": [first, first + 24], "falling": [-2 * first, -2 * (first + 24)]},
+        index=pd.date_range("2020-01-01", periods=2, tz=timezone, name="time"),
+    )
+    expected.columns.name = "variable"
+    pd.testing.assert_frame_equal(daily_mean(frame), expected, check_freq=False)
+    pd.testing.assert_frame_equal(frame, original)
+
+
+# _daily_mean half-weights midnight endpoints and propagates shared missing values.
+def test_daily_mean_unequal_endpoints_and_shared_missing_value():
+    frame = pd.DataFrame(
+        {"flow": [0., 10., 20., 30., 80., 30., 20., 10., 0.], "constant": 2.},
+        index=pd.date_range("2020-01-01", periods=9, freq="6h"),
+    )
+    np.testing.assert_allclose(daily_mean(frame), [[25., 2.], [25., 2.]])
+    frame.iloc[4, 0] = np.nan
+    np.testing.assert_allclose(daily_mean(frame), [[np.nan, 2.], [np.nan, 2.]], equal_nan=True)
+
+
+# _daily_mean excludes partial days and keeps missing values isolated by column.
+@pytest.mark.parametrize("phase", [0, 0.5])
+def test_daily_mean_excludes_partial_edges_and_preserves_missing_columns(phase):
+    index = pd.date_range("2020-01-01 06:00", "2020-01-03 12:00", freq="6h")
+    index += pd.Timedelta(hours=phase)
+    frame = pd.DataFrame({"complete": 3., "missing": 5.}, index=index)
+    frame.loc[index[5], "missing"] = np.nan
+    expected = pd.DataFrame({"complete": [3.], "missing": [np.nan]},
+                            index=pd.DatetimeIndex(["2020-01-02"]))
+    pd.testing.assert_frame_equal(daily_mean(frame), expected, check_freq=False)
+
+
+# _daily_mean normalizes daily timestamps without averaging their values.
+@pytest.mark.parametrize("phase", [0, 6])
+def test_daily_mean_daily_values_are_not_averaged(phase):
+    index = pd.date_range("2020-01-01", periods=3, tz="UTC", name="date")
+    frame = pd.DataFrame({"value": pd.array([10, None, -20], dtype="Int64")},
+                         index=index + pd.Timedelta(hours=phase))
+    expected = pd.DataFrame({"value": [10., np.nan, -20.]}, index=index)
+    pd.testing.assert_frame_equal(daily_mean(frame), expected)
+
+
+# _daily_mean treats a single row as daily regardless of its frequency metadata.
+@pytest.mark.parametrize("frequency", [None, "6h", "D"])
+@pytest.mark.parametrize("value", [3., np.nan])
+def test_daily_mean_single_row_is_daily_regardless_of_frequency(frequency, value):
+    index = pd.DatetimeIndex(["2020-01-01 06:00"], tz="UTC", name="time", freq=frequency)
+    frame = pd.DataFrame({"flow": [value]}, index=index)
+    expected = pd.DataFrame({"flow": [value]}, index=index.normalize())
+    pd.testing.assert_frame_equal(daily_mean(frame), expected)
+
+
+# _daily_mean rejects empty DataFrames and Series.
+@pytest.mark.parametrize("as_series", [False, True])
+def test_daily_mean_rejects_empty_data(as_series):
+    frame = pd.DataFrame({"flow": []}, index=pd.DatetimeIndex([]))
+    with pytest.raises(ValueError, match="at least one row"):
+        daily_mean(frame.flow if as_series else frame)
+
+
+# _daily_mean rejects subdaily input with fewer than one day of samples.
+@pytest.mark.parametrize("dt_hours", [1, 2, 3, 4, 6, 8])
+@pytest.mark.parametrize("as_series", [False, True])
+def test_daily_mean_requires_a_days_sample_count(dt_hours, as_series):
+    count = 24 // dt_hours - 1
+    frame = pd.DataFrame({"flow": np.ones(count)},
+                         index=pd.date_range("2020-01-01 00:30", periods=count, freq=f"{dt_hours}h"))
+    with pytest.raises(ValueError, match=f"at least {count + 1} rows"):
+        daily_mean(frame.flow if as_series else frame)
+
+
+# _daily_mean accepts the exact sample-count boundary for shifted daily windows.
+@pytest.mark.parametrize("dt_hours", [1, 2, 3, 4, 6, 8, 12])
+def test_daily_mean_accepts_exactly_a_days_shifted_samples(dt_hours):
+    count = 24 // dt_hours
+    frame = pd.DataFrame({"flow": np.arange(count, dtype=float)},
+                         index=pd.date_range("2020-01-01 00:30", periods=count, freq=f"{dt_hours}h"))
+    expected = pd.DataFrame({"flow": [(count - 1) / 2]}, index=pd.DatetimeIndex(["2020-01-01"]))
+    pd.testing.assert_frame_equal(daily_mean(frame), expected, check_freq=False)
+
+
+# _daily_mean returns an empty frame when sufficient samples span no complete day.
+@pytest.mark.parametrize("start", ["2020-01-01 00:00", "2020-01-01 12:30"])
+def test_daily_mean_sample_minimum_without_complete_window(start):
+    frame = pd.DataFrame({"flow": [10., 20., 30., 40.]},
+                         index=pd.date_range(start, periods=4, freq="6h"))
+    pd.testing.assert_frame_equal(daily_mean(frame), frame.iloc[:0], check_freq=False)
+
+
+# _daily_mean rejects intervals that are not integer-hour divisors of 24.
+@pytest.mark.parametrize("frequency", ["30min", "90min", "5h", "7h", "25h", "48h"])
+def test_daily_mean_rejects_unsupported_timesteps(frequency):
+    frame = pd.DataFrame({"flow": [1., 2.]},
+                         index=pd.date_range("2020-01-01", periods=2, freq=frequency))
+    with pytest.raises(ValueError, match="data timestep.*hours.*divides 24"):
+        daily_mean(frame)
+
+
+# _daily_mean requires valid, ordered, unique, regularly spaced timestamps.
+@pytest.mark.parametrize("index, message", [
+    (pd.Index([0, 1]), "DatetimeIndex"),
+    (pd.DatetimeIndex(["2020-01-01", pd.NaT]), "NaT"),
+    (pd.DatetimeIndex(["2020-01-01", "2020-01-01"]), "unique and sorted"),
+    (pd.DatetimeIndex(["2020-01-02", "2020-01-01"]), "unique and sorted"),
+    (pd.DatetimeIndex(["2020-01-01", "2020-01-01 06:00", "2020-01-01 18:00"]), "equal timesteps"),
+])
+@pytest.mark.parametrize("as_series", [False, True])
+def test_daily_mean_rejects_invalid_indexes(index, message, as_series):
+    frame = pd.DataFrame({"flow": np.ones(len(index))}, index=index)
+    with pytest.raises((TypeError, ValueError), match=message):
+        daily_mean(frame.flow if as_series else frame)
+
+
+# _daily_mean rejects string, Boolean, and complex values in frames and Series.
+@pytest.mark.parametrize("values", [["1", "2"], [True, False], [1 + 1j, 2 + 2j]])
+@pytest.mark.parametrize("as_series", [False, True])
+def test_daily_mean_requires_real_numeric_columns(values, as_series):
+    frame = pd.DataFrame({"flow": values}, index=pd.date_range("2020-01-01", periods=2))
+    with pytest.raises(TypeError, match="real numeric"):
+        daily_mean(frame.flow if as_series else frame)
+
+
+# _daily_mean rejects containers other than a DataFrame or Series.
+@pytest.mark.parametrize("data", [[1., 2.], np.array([1., 2.]), {"flow": [1., 2.]}])
+def test_daily_mean_requires_dataframe_or_series(data):
+    with pytest.raises(TypeError, match="DataFrame or Series"):
+        daily_mean(data)
+
+
+# _daily_mean preserves Series names, metadata, values, and independence from inputs.
+@pytest.mark.parametrize("name", [None, "flow", 0, ("basin", "flow")])
+@pytest.mark.parametrize("values, frequency, phase, expected_values", [
+    ([0, 10, 20, 30, 80], "6h", 0, [25.]),
+    ([0, 10, 20, 30], "6h", 0.5, [15.]),
+    ([0, 10, 20, 30], "6h", 0, []),
+    ([0, None, 20, 30, 80], "6h", 0, [np.nan]),
+    ([10, None, -20], "24h", 6, [10., np.nan, -20.]),
+    ([10], "6h", 6, [10.]),
+    ([None], "6h", 6, [np.nan]),
+])
+def test_daily_mean_series_type_name_metadata_and_values(
+        name, values, frequency, phase, expected_values):
+    index = pd.date_range("2020-01-01", periods=len(values), freq=frequency,
+                          tz="UTC", name="time") + pd.Timedelta(hours=phase)
+    series = pd.Series(pd.array(values, dtype="Int64"), index=index, name=name)
+    original = series.copy(deep=True)
+    expected = pd.Series(expected_values, dtype=float, name=name,
+                         index=pd.date_range("2020-01-01", periods=len(expected_values),
+                                             tz="UTC", name="time"))
+
+    result = daily_mean(series)
+    pd.testing.assert_series_equal(result, expected, check_freq=False)
+    pd.testing.assert_series_equal(series, original)
+    if len(result):
+        result.iloc[0] = -999.
+        pd.testing.assert_series_equal(series, original)

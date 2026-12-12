@@ -64,10 +64,9 @@ pixi run test-all             # run both
 pixi run check-r              # R CMD check (no manual)
 pixi run build-r              # build R source tarball
 pixi run check-r-cran         # CRAN submission check on built tarball
-pixi run build-docs           # build all docs (Python + R + R README)
+pixi run build-docs           # build all docs (Python + R)
 pixi run build-docs-py        # build Python Sphinx docs only
 pixi run build-docs-r         # build R pkgdown docs only
-pixi run build-docs-r-readme  # render R README.qmd to HTML
 ```
 
 

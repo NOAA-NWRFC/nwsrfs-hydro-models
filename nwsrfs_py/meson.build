@@ -1,5 +1,5 @@
 project('nwsrfspy', 'c', 'fortran',
-  version : '1.0.3',
+  version : '1.1.0',
   meson_version: '>= 1.1.0',
   default_options : [
     'warning_level=1',
@@ -83,24 +83,39 @@ py_dep = py.dependency()
 ext_link_args = []
 
 if host_machine.system() == 'darwin'
-  ext_link_args += [
-    '-Wl,-undefined,dynamic_lookup',
-    '-static-libgfortran',
-  ]
-  
-  # Query gfortran for static libquadmath
-  qm_res = run_command(
-    fc.cmd_array(), ['-print-file-name=libquadmath.a'],
-    check : false
-  )
-  qm_path = qm_res.stdout().strip()
+  ext_link_args += ['-Wl,-undefined,dynamic_lookup']
 
-  # gfortran returns an absolute path if found, or just 'libquadmath.a' if not found.
-  if qm_path.startswith('/')
-    ext_link_args += [qm_path]
-  else
-    # Fallback for environments (like Conda/Pixi) where static quadmath isn't present
-    ext_link_args += fc.get_supported_link_arguments('-lquadmath')
+  # Link the gfortran runtime statically so the wheel carries no external dylib
+  # dependency and delocate has nothing to bundle. That sidesteps delocate's check
+  # that every bundled dylib is old enough for MACOSX_DEPLOYMENT_TARGET, which is
+  # what broke when the runner image moved to macOS 26.
+  #
+  # The archives are linked by absolute path rather than via -static-libgfortran.
+  # That flag is understood only by the gcc driver, so it silently does nothing when
+  # the extension is linked by Apple clang. Absolute paths work with either linker
+  # and keep clang as the C compiler.
+  #
+  # gfortran prints an absolute path when the archive exists and echoes the bare
+  # name when it does not, so a leading slash is the "found" test. Conda and pixi
+  # ship no static archives; those builds fall through to dynamic linking.
+  foreach lib : ['libgfortran.a', 'libquadmath.a']
+    res = run_command(fc.cmd_array(), ['-print-file-name=' + lib], check : false)
+    path = res.stdout().strip()
+    if path.startswith('/')
+      ext_link_args += [path]
+    elif lib == 'libquadmath.a'
+      ext_link_args += fc.get_supported_link_arguments('-lquadmath')
+    endif
+  endforeach
+
+  # libgcc must come last: it resolves the soft-float helpers (__divtf3 and friends)
+  # pulled in by the two archives above. Without it the link still succeeds, because
+  # -undefined,dynamic_lookup defers the symbols, and the failure only appears as an
+  # ImportError at load time.
+  gcc_res = run_command(fc.cmd_array(), ['-print-file-name=libgcc.a'], check : false)
+  gcc_path = gcc_res.stdout().strip()
+  if gcc_path.startswith('/')
+    ext_link_args += [gcc_path]
   endif
 endif
 
@@ -136,6 +151,7 @@ all_package_files = files(
   'nwsrfs_py/__init__.py',
   'nwsrfs_py/simulation.py',
   'nwsrfs_py/adjustq.py',
+  'nwsrfs_py/performance.py',
   'nwsrfs_py/utils.py',
   
   # Wrapper files
@@ -187,6 +203,84 @@ all_package_files = files(
   'nwsrfs_py/data/NRKW1/results_por_02/optimal_6hr_inst.csv',
   'nwsrfs_py/data/NRKW1/results_por_02/optimal_states_6hr.csv',
   'nwsrfs_py/data/NRKW1/results_por_02/lagk_tables.csv',
+
+  # DSBT2 Data
+  'nwsrfs_py/data/DSBT2/__init__.py',
+  'nwsrfs_py/data/DSBT2/FIXED_UHG_pars_default.csv',
+  'nwsrfs_py/data/DSBT2/FIXED_UHG_pars_limits.csv',
+  'nwsrfs_py/data/DSBT2/flow_daily_DSBT2.csv',
+  'nwsrfs_py/data/DSBT2/flow_instantaneous_DSBT2.csv',
+  'nwsrfs_py/data/DSBT2/forcing_por_DSBT2-1.csv',
+
+  # DSBT2 Results
+  'nwsrfs_py/data/DSBT2/results_por_01/__init__.py',
+  'nwsrfs_py/data/DSBT2/results_por_01/pars_optimal.csv',
+
+  # FSSO3 Data
+  'nwsrfs_py/data/FSSO3/__init__.py',
+  'nwsrfs_py/data/FSSO3/area_elevation_FSSO3.csv',
+  'nwsrfs_py/data/FSSO3/flow_daily_FSSO3.csv',
+  'nwsrfs_py/data/FSSO3/flow_instantaneous_FSSO3.csv',
+  'nwsrfs_py/data/FSSO3/forcing_por_FSSO3-1.csv',
+  'nwsrfs_py/data/FSSO3/pars_default.csv',
+  'nwsrfs_py/data/FSSO3/pars_limits.csv',
+
+  # FSSO3 Results
+  'nwsrfs_py/data/FSSO3/results_por_01/__init__.py',
+  'nwsrfs_py/data/FSSO3/results_por_01/pars_optimal.csv',
+
+  # WCHW1 Data
+  'nwsrfs_py/data/WCHW1/__init__.py',
+  'nwsrfs_py/data/WCHW1/flow_daily_WCHW1.csv',
+  'nwsrfs_py/data/WCHW1/flow_instantaneous_WCHW1.csv',
+  'nwsrfs_py/data/WCHW1/forcing_por_WCHW1-1.csv',
+  'nwsrfs_py/data/WCHW1/forcing_por_WCHW1-2.csv',
+  'nwsrfs_py/data/WCHW1/pars_default.csv',
+  'nwsrfs_py/data/WCHW1/pars_limits.csv',
+
+  # WCHW1 Results
+  'nwsrfs_py/data/WCHW1/results_por_01/__init__.py',
+  'nwsrfs_py/data/WCHW1/results_por_01/pars_optimal.csv',
+
+  # WGCM8 Data
+  'nwsrfs_py/data/WGCM8/__init__.py',
+  'nwsrfs_py/data/WGCM8/flow_daily_WGCM8.csv',
+  'nwsrfs_py/data/WGCM8/flow_instantaneous_WGCM8.csv',
+  'nwsrfs_py/data/WGCM8/forcing_por_WGCM8-1.csv',
+  'nwsrfs_py/data/WGCM8/forcing_por_WGCM8-2.csv',
+  'nwsrfs_py/data/WGCM8/pars_default.csv',
+  'nwsrfs_py/data/WGCM8/pars_limits.csv',
+
+  # WGCM8 Results
+  'nwsrfs_py/data/WGCM8/results_por_01/__init__.py',
+  'nwsrfs_py/data/WGCM8/results_por_01/pars_optimal.csv',
+
+  # SAKW1 Data
+  'nwsrfs_py/data/SAKW1/__init__.py',
+  'nwsrfs_py/data/SAKW1/area_elevation_SAKW1.csv',
+  'nwsrfs_py/data/SAKW1/flow_daily_SAKW1.csv',
+  'nwsrfs_py/data/SAKW1/flow_instantaneous_SAKW1.csv',
+  'nwsrfs_py/data/SAKW1/forcing_por_SAKW1-1.csv',
+  'nwsrfs_py/data/SAKW1/forcing_por_SAKW1-2.csv',
+  'nwsrfs_py/data/SAKW1/pars_default.csv',
+  'nwsrfs_py/data/SAKW1/pars_limits.csv',
+  'nwsrfs_py/data/SAKW1/upflow_WCHW1.csv',
+
+  # SAKW1 Results
+  'nwsrfs_py/data/SAKW1/results_por_01/__init__.py',
+  'nwsrfs_py/data/SAKW1/results_por_01/pars_optimal.csv',
+
+  # SNAI1 Data
+  'nwsrfs_py/data/SNAI1/__init__.py',
+  'nwsrfs_py/data/SNAI1/flow_daily_SNAI1.csv',
+  'nwsrfs_py/data/SNAI1/flow_instantaneous_SNAI1.csv',
+  'nwsrfs_py/data/SNAI1/pars_default.csv',
+  'nwsrfs_py/data/SNAI1/pars_limits.csv',
+  'nwsrfs_py/data/SNAI1/upflow_SHYI1.csv',
+
+  # SNAI1 Results
+  'nwsrfs_py/data/SNAI1/results_por_01/__init__.py',
+  'nwsrfs_py/data/SNAI1/results_por_01/pars_optimal.csv',
 
   # Adjustq check
   'nwsrfs_py/data/Adjustq_check/__init__.py',

@@ -1,0 +1,272 @@
+"""Calendar membership and integration tests for grouped evaluation."""
+import numpy as np
+import pandas as pd
+import pytest
+
+from nwsrfs_py.performance import Evaluation, Groupings, Metric
+
+
+def frame(dates, obs=None, sim=None):
+    n = len(dates)
+    return pd.DataFrame(
+        {"obs": np.arange(1, n + 1) if obs is None else obs,
+         "sim": np.arange(1, n + 1) if sim is None else sim},
+        index=pd.to_datetime(dates),
+    )
+
+
+def test_water_year_evaluation():
+    data = frame(["2025-09-29", "2025-09-30", "2025-10-01", "2026-09-30"],
+                 [1, 2, 3, 5], [2, 2, 4, 5])
+    result = Evaluation(data, "obs", "sim").evaluate("water_year", ["nse", "kge"])
+    assert isinstance(result, pd.DataFrame)
+    assert result.index.tolist() == [2025, 2026]
+    assert result.index.name == "water_year"
+    assert result.columns.tolist() == ["n", "mean_observed", "mean_simulated", "nse", "kge"]
+    for year, subset in zip([2025, 2026], [data.iloc[:2], data.iloc[2:]]):
+        fit = Metric(subset.obs, subset.sim)
+        assert result.loc[year, "n"] == 2
+        assert result.loc[year, "nse"] == pytest.approx(fit.nse())
+        assert result.loc[year, "kge"] == pytest.approx(fit.kge(), nan_ok=True)
+
+
+def test_month_order_and_pooling():
+    data = frame(["2024-10-01", "2025-10-01", "2025-09-01", "2024-02-29"])
+    groups = dict(Groupings(data).groups("month"))
+    assert list(groups) == [10, 11, 12, 1, 2, 3, 4, 5, 6, 7, 8, 9]
+    assert len(groups[10]) == 2
+    assert len(groups[2]) == 1  # Monthly grouping keeps leap day.
+    assert groups[11].empty
+
+
+def test_daily_calendar_and_rolling_wrap():
+    data = frame(["2023-12-31", "2024-01-01", "2024-02-28", "2024-02-29",
+                  "2024-03-01", "2024-09-30", "2024-10-01", "2025-01-01"])
+    groups = dict(Groupings(data).groups("month_day"))
+    assert len(groups) == 365
+    assert list(groups)[0] == "10-01"
+    assert list(groups)[-1] == "09-30"
+    assert "02-29" not in groups
+    assert len(groups["01-01"]) == 2
+    rolling = dict(Groupings(data).groups("rolling", window_days=2))
+    assert rolling["01-01"].index.tolist() == data.index[[0, 1, 7]].tolist()
+    assert rolling["03-01"].index.tolist() == data.index[[2, 4]].tolist()
+    assert rolling["10-01"].index.tolist() == data.index[[5, 6]].tolist()
+    one_day = dict(Groupings(data).groups("rolling", window_days=1))
+    pd.testing.assert_frame_equal(one_day["01-01"], groups["01-01"])
+    full = dict(Groupings(data).groups("rolling", window_days=365))
+    assert all(len(group) == 7 for group in full.values())
+
+
+def test_single_metric_missing_pairs_and_options():
+    data = frame(["2025-10-01", "2025-10-02", "2025-10-03"],
+                 [3, np.nan, 6], [4, 99, np.nan])
+    result = Evaluation(data, "obs", "sim").evaluate(
+        metrics="npbias", metric_options={"npbias": {"dec": None}})
+    assert isinstance(result, pd.DataFrame)
+    assert result.columns.tolist() == ["n", "mean_observed", "mean_simulated", "npbias"]
+    assert result.loc["all", "n"] == 1
+    assert result.loc["all", "npbias"] == pytest.approx(2 / 3)
+
+
+def test_rolling_evaluates_raw_pairs():
+    data = frame(["2024-10-01", "2024-10-02", "2025-10-01", "2025-10-03"],
+                 [1, 2, 8, 100], [2, 1, 10, 1])
+    result = Evaluation(data, "obs", "sim").evaluate(
+        "rolling", ["nse"], window_days=2)
+    assert result.loc["10-02", "n"] == 3
+    assert result.loc["10-02", "nse"] == pytest.approx(Metric([1, 2, 8], [2, 1, 10]).nse())
+    assert result.loc["11-01", "n"] == 0
+    assert np.isnan(result.loc["11-01", "nse"])
+
+
+def test_backward_window_includes_anchor_and_exactly_fifteen_days():
+    dates = pd.date_range("2024-09-16", "2024-10-02").append(
+        pd.date_range("2025-09-16", "2025-10-02")
+    )
+    data = frame(dates)
+    groups = dict(Groupings(data).groups("rolling", window_days=15))
+    expected = data.loc[
+        ((data.index.month == 9) & (data.index.day >= 17))
+        | ((data.index.month == 10) & (data.index.day == 1))
+    ]
+    assert len(expected) == 30
+    pd.testing.assert_frame_equal(groups["10-01"], expected)
+
+
+def test_empty_input():
+    evaluator = Evaluation(frame([]), "obs", "sim")
+    result = evaluator.evaluate("water_year", ["nse"])
+    assert isinstance(result, pd.DataFrame)
+    assert result.empty
+    assert result.columns.tolist() == ["n", "mean_observed", "mean_simulated", "nse"]
+    assert evaluator.evaluate().loc["all", "n"] == 0
+
+
+def test_sorting_copy_and_timezone():
+    data = frame(["2025-10-01", "2025-09-30"])
+    data.index = data.index.tz_localize("America/Los_Angeles")
+    grouping = Groupings(data)
+    data.iloc[0, 0] = 100
+    groups = dict(grouping.groups("water_year"))
+    assert list(groups) == [2025, 2026]
+    assert groups[2026].iloc[0].obs == 1
+    assert str(groups[2025].index.tz) == "America/Los_Angeles"
+
+
+@pytest.mark.parametrize("data,error", [
+    (pd.DataFrame({"obs": [1]}), TypeError),
+    (frame(["2025-01-01", "2025-01-01"]), ValueError),
+    (frame([None]), ValueError),
+])
+def test_invalid_index(data, error):
+    with pytest.raises(error):
+        Groupings(data)
+
+
+@pytest.mark.parametrize("kwargs", [
+    {"grouping": "invalid"}, {"metrics": ["gof"]}, {"metrics": []},
+    {"metrics": ["nse", "nse"]}, {"metrics": ["_valid"]},
+    {"grouping": "month", "metrics": ["cp"]},
+    {"grouping": "rolling", "window_days": 0},
+    {"grouping": "rolling", "window_days": 366},
+    {"grouping": "rolling", "window_days": 1.5},
+    {"grouping": "rolling", "window_days": True},
+    {"metric_options": {"rmse": {}}},
+])
+def test_invalid_evaluation_options(kwargs):
+    evaluator = Evaluation(frame(["2025-01-01"]), "obs", "sim")
+    with pytest.raises(ValueError):
+        evaluator.evaluate(**kwargs)
+
+
+def test_missing_column_and_invalid_metric_parameter():
+    data = frame(["2025-01-01"])
+    with pytest.raises(ValueError, match="column"):
+        Evaluation(data, "missing", "sim")
+    with pytest.raises(TypeError):
+        Evaluation(data, "obs", "sim").evaluate(metric_options={"nse": {"unknown": 1}})
+
+
+def test_flow_quantile_default_membership_and_evaluation():
+    # Reverse chronological flow order to verify grouping preserves timestamps.
+    obs = np.arange(100, -1, -1, dtype=float)
+    data = frame(pd.date_range("2024-01-01", periods=101), obs, obs + 2)
+    groups = dict(Groupings(data).groups("flow_quantile", flow_column="obs"))
+    labels = ["q0-q50", "q50-q80", "q80-q90", "q90-q95", "q95-q100"]
+    assert list(groups) == labels
+    assert [len(group) for group in groups.values()] == [51, 30, 10, 5, 5]
+    for group, (low, high) in zip(groups.values(), [(0, 50), (51, 80), (81, 90), (91, 95), (96, 100)]):
+        pd.testing.assert_frame_equal(group, data.loc[data.obs.between(low, high)])
+    combined = pd.concat(groups.values()).sort_index()
+    pd.testing.assert_frame_equal(combined, data, check_freq=False)
+    result = Evaluation(data, "obs", "sim").evaluate("flow_quantile", ["rmse", "me"])
+    assert isinstance(result, pd.DataFrame)
+    assert result.index.name == "flow_quantile"
+    assert result.index.tolist() == labels
+    assert result.columns.tolist() == ["n", "quantile_min", "quantile_max", "rmse", "me"]
+    np.testing.assert_allclose(result[["rmse", "me"]], 2)
+
+
+def test_flow_quantile_ties_and_custom_boundaries():
+    data = frame(pd.date_range("2025-01-01", periods=4), [0, 0, 0, 10])
+    groups = dict(Groupings(data).groups("flow_quantile", flow_column="obs",
+                                        quantiles=[0, 25, 50, 75, 100]))
+    assert [len(group) for group in groups.values()] == [3, 0, 0, 1]
+    constant = data.assign(obs=1, sim=1)
+    result = Evaluation(constant, "obs", "sim").evaluate("flow_quantile", ["me"])
+    assert result.n.tolist() == [4, 0, 0, 0, 0]
+    assert result.iloc[0]["me"] == 0
+    assert result.iloc[1:]["me"].isna().all()
+    # Linear interpolation places the 75th percentile at 2.5, above all zeros.
+    assert groups["q50-q75"].empty
+
+
+def test_flow_quantile_observations_define_thresholds_before_pair_removal():
+    data = frame(pd.date_range("2024-02-27", periods=5),
+                 [0, 10, 20, 30, np.nan], [np.nan, 10, 20, 30, 100])
+    result = Evaluation(data, "obs", "sim").evaluate(
+        "flow_quantile", ["me"], quantiles=[0, 50, 100])
+    # Median of all observations is 15, not 20 from valid pairs only.
+    groups = dict(Groupings(data).groups("flow_quantile", flow_column="obs",
+                                        quantiles=[0, 50, 100]))
+    assert groups["q50-q100"].obs.tolist() == [20, 30]
+    assert pd.Timestamp("2024-02-29") in groups["q50-q100"].index
+    assert result.n.tolist() == [1, 2]
+    assert result.me.tolist() == [0, 0]
+
+
+@pytest.mark.parametrize("obs", [[], [np.nan, np.nan]])
+def test_flow_quantile_empty_data(obs):
+    data = frame(pd.date_range("2025-01-01", periods=len(obs)), obs, obs)
+    result = Evaluation(data, "obs", "sim").evaluate("flow_quantile", ["nse"])
+    assert len(result) == 5
+    assert result.n.eq(0).all()
+    assert result.nse.isna().all()
+
+
+@pytest.mark.parametrize("quantiles", [
+    [], [0], [10, 100], [0, 90], [0, 80, 50, 100],
+    [0, 50, 50, 100], [0, np.nan, 100], [0, np.inf, 100],
+    [[0, 100]], [0, 101, 100],
+])
+def test_invalid_quantile_boundaries(quantiles):
+    evaluator = Evaluation(frame([]), "obs", "sim")
+    with pytest.raises(ValueError, match="quantiles"):
+        evaluator.evaluate("flow_quantile", quantiles=quantiles)
+
+
+def test_flow_quantile_rejects_invalid_column_and_persistence():
+    data = frame(["2025-01-01"])
+    for column in (None, "missing"):
+        with pytest.raises(ValueError, match="flow_column"):
+            list(Groupings(data).groups("flow_quantile", flow_column=column))
+    with pytest.raises(ValueError, match="infinities"):
+        list(Groupings(data.assign(obs=np.inf)).groups("flow_quantile", flow_column="obs"))
+    with pytest.raises(ValueError, match="cp"):
+        Evaluation(data, "obs", "sim").evaluate("flow_quantile", ["cp"])
+
+
+@pytest.mark.parametrize("grouping,label,observed_mean,simulated_mean", [
+    ("period_of_record", "all", 4, 6),
+    ("water_year", 2025, 2, 4),
+    ("month", 10, 4, 6),
+    ("month_day", "10-01", 4, 6),
+    ("rolling", "10-01", 4, 6),
+])
+def test_evaluation_means_use_only_valid_pairs(grouping, label, observed_mean, simulated_mean):
+    data = frame(["2024-10-01 00:00", "2024-10-01 06:00",
+                  "2024-10-01 12:00", "2025-10-01 00:00"],
+                 [2, 100, np.nan, 6], [4, np.nan, 999, 8])
+    result = Evaluation(data, "obs", "sim").evaluate(grouping, ["me"])
+    assert result.loc[label, "mean_observed"] == observed_mean
+    assert result.loc[label, "mean_simulated"] == simulated_mean
+    assert "quantile_min" not in result.columns
+    empty = result.n == 0
+    assert result.loc[empty, ["mean_observed", "mean_simulated"]].isna().all().all()
+
+
+def test_evaluation_empty_means_and_dtypes():
+    for data in (frame([]), frame(["2025-01-01"], [2], [np.nan])):
+        result = Evaluation(data, "obs", "sim").evaluate(metrics=["rmse"])
+        assert result.loc["all", "n"] == 0
+        assert result[["mean_observed", "mean_simulated"]].isna().all().all()
+        assert result["mean_observed"].dtype == np.dtype("float64")
+        assert result["mean_simulated"].dtype == np.dtype("float64")
+        assert result.n.dtype == np.dtype("int64")
+
+
+def test_quantile_range_columns_use_thresholds_not_group_extrema():
+    data = frame(pd.date_range("2025-01-01", periods=4),
+                 [0, 10, 20, 30], [np.nan, 11, 21, 31])
+    result = Evaluation(data, "obs", "sim").evaluate(
+        "flow_quantile", ["rmse"], quantiles=[0, 25, 50, 75, 100])
+    np.testing.assert_allclose(result.quantile_min, [0, 7.5, 15, 22.5])
+    np.testing.assert_allclose(result.quantile_max, [7.5, 15, 22.5, 30])
+    assert result.n.tolist() == [0, 1, 1, 1]
+    assert "mean_observed" not in result.columns
+    constant = Evaluation(data.assign(obs=2), "obs", "sim").evaluate("flow_quantile")
+    np.testing.assert_allclose(constant[["quantile_min", "quantile_max"]], 2)
+    for missing in (data.iloc[:0], data.assign(obs=np.nan)):
+        result = Evaluation(missing, "obs", "sim").evaluate("flow_quantile")
+        assert result[["quantile_min", "quantile_max"]].isna().all().all()

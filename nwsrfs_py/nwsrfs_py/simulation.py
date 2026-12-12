@@ -4,7 +4,7 @@ import pandas as pd
 import numpy as np
 from . import nwsrfs
 from . import utils
-#import pdb; pdb.set_trace()
+#import pdb; pdb.set_trace() | breakpoint()
 
 #create a new type for sacsnow_tci output
 SACSnowTCI = NewType('SACSnowTCI',pd.DataFrame)
@@ -18,19 +18,11 @@ when passing tci data between the :class:`~nwsrfs_py.nwsrfs.SacSnow` and :class:
 
 class _NwrfcAcPrep:
 
-    '''
-    This function reads in forcing, streamflow, and optimized parameters from the NWRFC autocalibration process.  
+    """Load and validate NWRFC autocalibration inputs for ``NwsrfsRun``.
 
-    Files and folders in ``autocalb_dir`` must follow file conventions of the NOAA-NWRFC/nwsrfs-hydro-autocalibration repository 
-    optimization tools. The forcing csv files must be in the directory ``'forcing_por_*'``, even if it is a routing only reach 
-    (i.e. no local inflow modeled by SAC-SMA, Snow17, UH).
-
-    If no ``run_dir`` is provided, the first ``'results_*'`` directory found within the ``autocalb_dir`` path will be used.
-
-    Arguments:
-        autocalb_dir (str): Path to a NWRFC autocalibration directory
-        run_dir (str | None): Name of optimization run subdirectory within the ``autocal_dir``. If ``'None'`` is provided, defaults to using first ``'results_*'``' directory found within the ``autocalb_dir``.
-    '''
+    See :doc:`configure_simulation` for the shared file-format specification and
+    :class:`NwsrfsRun` for the public constructor contract.
+    """
 
     def __init__(self,
                 autocalb_dir: str, 
@@ -73,29 +65,8 @@ class _NwrfcAcPrep:
             #Read in files
             self._load_files()
 
-            #Catalog nwsrfs model being utilized
-            self._interrogate_pars()
-
-            #Extract time vectors
-            self.dates = self.forcings_raw['map'].index.rename('datetime')
-            self.year = self.forcings_raw['map'].index.year.to_numpy()
-            self.month = self.forcings_raw['map'].index.month.to_numpy()
-            self.day = self.forcings_raw ['map'].index.day.to_numpy()
-            self.hour = self.forcings_raw['map'].index.hour.to_numpy()
-
-            #Model timestep in hours
-            self.dt_hours = int(utils._define_timestep_sec(self.year, self.month, self.day, self.hour)/3600)
-
-            # If a routing only reach only set forcings to None, otherwise assign zones to each DataFrame's column names
-            if not self.localflow_logic:
-                self.forcings_raw = None
-            else:
-                self.forcings_raw = {key: df.set_axis(self.zone_names, axis=1) for key, df in self.forcings_raw.items()}
-
-            #If a routing component, assign upflow names to columns
-            if self.upflow_logic:
-                self.upflow = self.upflow.set_axis(self.upflow_names, axis=1)
-
+            #Get time attributes
+            self._interrogate_time()
 
     def _validate_contents(self):
 
@@ -112,19 +83,29 @@ class _NwrfcAcPrep:
         #Check for flow_daily files
         self._daily_flow_df = self.autocalb_files.loc[self.autocalb_files.file_name.str.startswith('flow_daily')]
         if len(self._daily_flow_df) == 0:
-            msg = 'Daily flow csv file is missing.  File must start with flow_daily_*.'
-            raise ValueError(msg)
-        elif len(self._daily_flow_df) > 1:
+            self.daily_flow_logic = False
+            self.daily_flow_path = None
+        elif len(self._daily_flow_df) == 1:
+            self.daily_flow_logic = True
+            self.daily_flow_path = os.path.join(self._daily_flow_df.path.squeeze(),self._daily_flow_df.file_name.squeeze())
+        else:
             msg = 'Daily flow csv file is ambiguous. Only one csv file must start with flow_daily_*.'
             raise ValueError(msg)
-        self.daily_flow_path = os.path.join(self._daily_flow_df.path.squeeze(),self._daily_flow_df.file_name.squeeze())
 
         #Check for forcing files
         self.forcings_por_df = self.autocalb_files.loc[self.autocalb_files.file_name.str.startswith('forcing_por')].copy()
         self.forcings_por_df.sort_values(by='file_name',inplace=True)
-        if len(self.forcings_por_df) == 0:
-            msg = 'POR forcing csv files are missing. Files must start with forcing_por_*.'
-            raise ValueError(msg)
+
+        #Check for an optional area-elevation file used for precipitation typing
+        area_elev_df = self.autocalb_files.loc[
+            self.autocalb_files.file_name.str.startswith('area_elev')]
+        if len(area_elev_df) > 1:
+            raise ValueError(
+                'Area-elevation csv file is ambiguous. Only one csv file must start with area_elev*.')
+        self.area_elev_logic = len(area_elev_df) == 1
+        self.area_elev_path = (
+            os.path.join(area_elev_df.path.squeeze(), area_elev_df.file_name.squeeze())
+            if self.area_elev_logic else None)
 
         #Check for instantaneous flow file 
         self._inst_flow_df = self.autocalb_files.loc[self.autocalb_files.file_name.str.startswith('flow_instantaneous')]
@@ -157,32 +138,70 @@ class _NwrfcAcPrep:
         #Make par file edits for CHANLOSS
         self.pars = self._cl_parfile_edits(self.pars)
 
-        #Read daily flow file
-        self.daily_flow = pd.read_csv(self.daily_flow_path)
-        self.daily_flow.index = pd.to_datetime(self.daily_flow[['year', 'month', 'day']])
-        #Added errors='ignore' to ignore missing hour column
-        self.daily_flow.drop(drop_cols,axis=1,inplace=True,errors='ignore')
-        self.daily_flow =self.daily_flow.resample('6h').ffill()
+        #Catalog nwsrfs model being utilized
+        self._interrogate_pars()
 
-        #Read forcing file data as DataFrame and reconstruct as a dictionary with each forcing as a key
-        forcings_import = self._read_tsfiles(self.forcings_por_df, drop_cols)
-        self.forcings_raw = {'map': pd.DataFrame(index=forcings_import[0].index),
-                             'mat': pd.DataFrame(index=forcings_import[0].index),
-                             'ptps': pd.DataFrame(index=forcings_import[0].index)}
-        
-        #Create lists for each type of forcing
-        map_list, mat_list, ptps_list = [], [], []
-        for i in range(len(forcings_import)):
-            map_list.append(forcings_import[i].loc[:,'map_mm'].rename(f'zone_{str(i)}'))
-            mat_list.append(forcings_import[i].loc[:,'mat_degc'].rename(f'zone_{str(i)}'))
-            ptps_list.append(forcings_import[i].loc[:,'ptps'].rename(f'zone_{str(i)}'))
+        #Reject configurations with neither local flow nor upstream inputs.
+        if not self.localflow_logic and not self.upflow_logic:
+            raise ValueError('No local-flow zones or upstream flow inputs are available.')
 
-        #Concatenate forcing list into a dictionary
-        self.forcings_raw = {
-            'map': pd.concat(map_list, axis=1),
-            'mat': pd.concat(mat_list, axis=1),
-            'ptps': pd.concat(ptps_list, axis=1)
+        if self.localflow_logic and self.forcings_por_df.empty:
+            raise ValueError('POR forcing csv files are missing. Files must start with forcing_por_*.')
+        self.forcings_raw = None
+        self.ptps_logic = False
+        self.area_elev = None
+        if self.localflow_logic:
+            #Validate forcing file names.
+            forcing_zones = [os.path.splitext(name)[0].removeprefix('forcing_por_')
+                             for name in self.forcings_por_df.file_name]
+            if len(self.zone_names) != len(forcing_zones) or set(forcing_zones) != set(self.zone_names):
+                raise ValueError(
+                    'Forcing filenames must match the SAC-SMA parameter zones exactly: '
+                    'provide one forcing_por_<zone>.csv per zone. '
+                    f'Expected {self.zone_names}; found {forcing_zones}.')
+            #Read forcing file data as DataFrame and reconstruct as a dictionary with each forcing as a key
+            forcings_import = self._read_tsfiles(self.forcings_por_df, drop_cols)
+            #PTPS is usable only when it is supplied for every forcing file.
+            has_ptps = ['ptps' in forcing.columns for forcing in forcings_import]
+            self.ptps_logic = all(has_ptps)
+            self._typing_check(any_ptps=any(has_ptps))
+
+            #Create lists for each type of forcing
+            map_list, mat_list, ptps_list = [], [], []
+            for zone, forcing in zip(forcing_zones, forcings_import):
+                missing = {'map_mm', 'mat_degc'} - set(forcing.columns)
+                if missing:
+                    raise ValueError(
+                        f'Forcing file for zone {zone} is missing required columns: '
+                        + ', '.join(sorted(missing)) + '.')
+                map_list.append(forcing.loc[:, 'map_mm'].rename(zone))
+                mat_list.append(forcing.loc[:, 'mat_degc'].rename(zone))
+                if self.ptps_logic:
+                    ptps_list.append(forcing.loc[:, 'ptps'].rename(zone))
+
+            #PTPS will be calculated separately when area-elevation data is needed.
+            self.forcings_raw = {
+                'map': pd.concat(map_list, axis=1),
+                'mat': pd.concat(mat_list, axis=1)
             }
+            if self.ptps_logic:
+                self.forcings_raw['ptps'] = pd.concat(ptps_list, axis=1)
+            self.forcings_raw = {key: frame.reindex(columns=self.zone_names)
+                                 for key, frame in self.forcings_raw.items()}
+
+            if self.area_elev_logic:
+                self.area_elev = pd.read_csv(self.area_elev_path, index_col=0)
+                self.area_elev.index.name = 'quantile'
+                self.area_elev = self.area_elev.sort_index(axis=1)
+
+        #If exists, read daily flow file
+        if self.daily_flow_logic:
+            self.daily_flow = pd.read_csv(self.daily_flow_path)
+            self.daily_flow.index = pd.to_datetime(self.daily_flow[['year', 'month', 'day']])
+            #Added errors='ignore' to ignore missing hour column
+            self.daily_flow.drop(drop_cols,axis=1,inplace=True,errors='ignore')
+        else:
+            self.daily_flow = None
 
         #If exists, read in instantaneous flow file
         if self.inst_flow_logic:
@@ -195,9 +214,20 @@ class _NwrfcAcPrep:
         #If exists, read in upflow flow files and reconstruct as a single DataFrame
         if self.upflow_logic:
             upflow_import = self._read_tsfiles(self.upflow_df, drop_cols)
-            self.upflow = pd.DataFrame(index=upflow_import[0].index)
-            for i in range(len(upflow_import)):
-                self.upflow  = pd.concat([self.upflow,upflow_import[i].flow_cfs.rename(f'upflow_{i}')],axis=1)
+            reference = upflow_import[0].index
+            if len(reference) < 2 or not reference.is_unique or not reference.is_monotonic_increasing:
+                raise ValueError('Upstream flow timestamps must be unique, increasing, and contain at least two rows.')
+            #Validate upstream flow file names.
+            reach_names = [os.path.splitext(name)[0].removeprefix('upflow_')
+                           for name in self.upflow_df.file_name]
+            if len(reach_names) != len(self.upflow_names) or set(reach_names) != set(self.upflow_names):
+                raise ValueError('Upstream flow filenames must match the Lag-K parameter reaches.')
+            for frame in upflow_import:
+                if not frame.index.equals(reference):
+                    raise ValueError('All upstream flow files must have identical timestamps.')
+            self.upflow = pd.concat(
+                [frame.flow_cfs.rename(name) for frame, name in zip(upflow_import, reach_names)],
+                axis=1).reindex(columns=self.upflow_names)
         else:
             self.upflow = None
 
@@ -208,16 +238,61 @@ class _NwrfcAcPrep:
         '''
 
         #Get zone names and number , if present
-        self.zone_names = tuple(self.pars.loc[(self.pars.zone.str.contains('-'))].zone.sort_values().unique())
+        self.zone_names = tuple(self.pars.loc[(self.pars.zone.str.contains('-'))&
+                                (self.pars.type == 'sac')].zone.sort_values().unique())
         self.n_zones = len(self.zone_names)
         if self.n_zones > 0:
             self.localflow_logic = True
         else:
             self.localflow_logic = False
         
+        if self.localflow_logic:
+
+            #Identify if snow17 parameters are provided.
+            if self.pars.loc[self.pars.name!='alat'].type.eq('snow').any():
+                self.snow17_logic = True
+            else:
+                self.snow17_logic = False
+
+            #Identify the unit hydrograph from parameter names in the UH rows.
+            uh_names = self.pars.loc[self.pars.type == 'uh', 'name']
+            has_shape = uh_names.eq('unit_shape').any()
+            has_ordinates = uh_names.str.fullmatch(r'uh_[0-9]+', na=False).any()
+            if has_shape and has_ordinates:
+                raise ValueError(
+                    "UH parameters are ambiguous: unit_shape and uh_<number> entries "
+                    "cannot both be provided in rows where type == 'uh'.")
+            if has_shape:
+                self.uh_type = 'gamma'
+            elif uh_names.eq('uh_0').any():
+                self.uh_type = 'ordinate'
+            else:
+                raise ValueError(
+                    "UH parameters (type == 'uh') must include unit_shape for a gamma "
+                    "unit hydrograph or uh_<number> entries starting with uh_0 "
+                    "for an ordinate unit hydrograph.")
+
+            #Get names of UH zone names
+            marker = 'unit_shape' if self.uh_type == 'gamma' else 'uh_0'
+            self.uh_zone_names = tuple(
+                self.pars.loc[
+                    (self.pars.type == 'uh') & (self.pars.name == marker),
+                    'zone',
+                ].sort_values().unique()
+            )
+            self.shared_uh_logic = (len(self.uh_zone_names) == 1) & (len(self.zone_names) != 1)
+            #Multiple hydrographs must match the SAC-Snow zones.
+            if not self.shared_uh_logic:
+                if set(self.uh_zone_names) != set(self.zone_names):
+                    raise ValueError(
+                        "Provide one shared UH parameter set or one set per SAC-Snow zone."
+                    )
+        else:
+            self.uh_type = self.uh_zone_names = self.shared_uh_logic = self.snow17_logic = None
+
         #Catalog routing, if present
         if self.upflow_logic:
-           self.upflow_names = tuple(self.pars.loc[self.pars.type=='lagk'].zone.unique())
+           self.upflow_names = tuple(sorted(self.pars.loc[self.pars.type=='lagk'].zone.unique()))
            self.n_upflow = len(self.upflow_names)
         else:
            self.upflow_names = None
@@ -238,6 +313,68 @@ class _NwrfcAcPrep:
             self.chanloss_logic = True
         else:
             self.chanloss_logic = False
+
+    def _typing_check(self, any_ptps: bool):
+        '''
+        Evaluates logic attributes regarding typing and throws an error when ambiguous inputs are passed
+        (e.g. typing forcing with no SNOW-17 parameters, both RSnwElev parameter AND ptps forcings).
+
+        Args:
+            any_ptps (bool): Whether any forcing file contains a PTPS column.
+                Unlike ptps_logic, this also detects partial PTPS coverage.
+        '''
+
+        if not self.localflow_logic:
+            return
+
+        #Raise error if PTPS forcings or area elevation curve is supplied without SNOW-17 parameters
+        if not self.snow17_logic and (any_ptps or self.area_elev_logic):
+            raise ValueError(
+                'Ambiguous precipitation typing inputs: without SNOW-17 model parameters '
+                'all ptps columns should be removed from forcing files. '
+                'In addition remove any area_elev* CSV files.')
+        elif self.snow17_logic:
+            if self.ptps_logic and self.area_elev_logic:
+                raise ValueError(
+                    'Ambiguous precipitation typing inputs: every forcing file contains '
+                    'a ptps column, but an area_elev* CSV is also present. '
+                    'Remove the area_elev* CSV to use supplied PTPS, or remove the '
+                    'ptps columns from the forcing files to calculate PTPS with RSnwElev.')
+            elif not (self.ptps_logic or self.area_elev_logic):
+                raise ValueError(
+                    'Precipitation typing requires a ptps column in every forcing file '
+                    'or a single area_elev* csv file.')
+
+    def _interrogate_time(self):
+        '''
+        Set simulation time attributes after input files have been loaded.
+
+        Use the precipitation forcing index for local-flow configurations and
+        the upstream flow index for routing-only configurations. Set ``dates``
+        with index name ``datetime``, derive the ``year``, ``month``, ``day``,
+        and ``hour`` arrays, and calculate ``dt_hours`` from the mean interval
+        between timestamps, converted to integer hours.
+
+        When upstream inputs accompany local forcings, their timestamp indexes
+        must match exactly. This method does not validate timestep regularity
+        or supported timestep values; model wrappers perform those checks.
+
+        Raises:
+            ValueError: Forcing and upstream flow timestamp indexes differ.
+        '''
+
+        time_source = self.forcings_raw['map'] if self.localflow_logic else self.upflow
+        self.dates = time_source.index.rename('datetime')
+        self.year = self.dates.year.to_numpy()
+        self.month = self.dates.month.to_numpy()
+        self.day = self.dates.day.to_numpy()
+        self.hour = self.dates.hour.to_numpy()
+        if self.upflow_logic and not self.upflow.index.equals(self.dates):
+            raise ValueError('Forcing and upstream flow timestamps must match.')
+
+        #Model timestep in hours
+        self.dt_hours = int(utils._define_timestep_sec(self.year, self.month, self.day, self.hour)/3600)
+
 
     def _cl_parfile_edits(self, pars:pd.DataFrame):
         '''
@@ -310,54 +447,121 @@ class _NwrfcAcPrep:
 
 
 class NwsrfsRun(_NwrfcAcPrep,
+                nwsrfs.RSnwElev,
                 nwsrfs.FA,
                 nwsrfs.SacSnow,
-                nwsrfs.GammaUh,
                 nwsrfs.Lagk,
                 nwsrfs.Chanloss):
     '''
     Orchestrates the execution of NWSRFS models (SAC-SMA, Snow17, lagk, etc.) using NWRFC autocalibration data.
 
+    Public outputs for inactive model components return ``None``. RSnwElev
+    outputs are available only when precipitation typing is calculated from
+    temperature and elevation; supplied PTPS and runs without snow modeling
+    do not initialize RSnwElev. Errors from active models still propagate.
 
-    Files and folders in ``autocalb_dir`` must follow file conventions of the 
-    `NOAA-NWRFC/nwsrfs-hydro-autocalibration repository <https://github.com/NOAA-NWRFC/nwsrfs-hydro-autocalibration>`_ optimization tools.
-    Sample calibration data is available on `Zenodo <https://doi.org/10.5281/zenodo.18829935>`_.
+    Inputs follow the NWRFC autocalibration directory format. Local-flow runs
+    require one forcing file per SAC-SMA zone; routing-only runs use upstream
+    flow timestamps. Daily and instantaneous observations are optional and
+    remain None when omitted; multiple files for either source are invalid.
+    Accepted timesteps are 1, 2, 3, 4, 6, 8, 12, and 24 hours, inferred from
+    inputs.
 
-    If no ``run_dir`` is provided, the first ``'results_*'`` directory found within the ``autocalb_dir`` path will be used.
+    See :doc:`configure_simulation` for file requirements, snow and
+    unit-hydrograph setup, and routing-only examples.
 
-    Arguments:
-        autocalb_dir (str): Path to a NWRFC autocalibration run directory
-        run_dir (str | None): Name of optimization run subdirectory within the ``autocal_dir``. If ``'None'`` is provided, defaults to using first ``'results_*'`` directory found within the ``autocalb_dir``.
-        forcing_adj (bool | list[str]):  If ``True`` monthly climatological forcing adjustments will be applied to all forcings.  Alternatively, a list with
-            with specific forcing to apply climatological forcing adjustments can be supplied: ``'map'``, ``'mat'``, ``'ptps'``, ``'pet'``. Default: ``True``.
-        return_inst (bool): Specifies to return instantaneous streamflow, rather than period average.  Default: ``True``.
-        shift_sf (bool):  Shifts :class:`~nwsrfs_py.nwsrfs.GammaUh` derived streamflow forward on one timestep.  Requirement for NWRFC calibrations. Default: ``True``.
-    Attributes:
-        pars (pd.DataFrame):  Contains all parameters used with NWSRFS models
-        forcings_raw (dict[str, pd.DataFrame]):  A dictionary with forcings prior to applying :class:`~nwsrfs_py.nwsrfs.FA` adjustments
+    Parameters
+    ----------
+    autocalb_dir : str
+        Path to a NWRFC autocalibration run directory
+    run_dir : str | None
+        Name of optimization run subdirectory within ``autocalb_dir``. If ``None`` is provided, defaults to using first ``'results_*'`` directory found within the ``autocalb_dir``.
+    forcing_adj : bool | list[str]
+        If ``True`` monthly climatological forcing adjustments will be applied to all forcings.  Alternatively, a list with
+        specific forcings to apply climatological forcing adjustments can be supplied: ``'map'``, ``'mat'``, ``'ptps'``, ``'pet'``. Default: ``True``.
+    shift_sf : bool
+        Shifts streamflow from the selected UH model forward by one timestep.  Requirement for NWRFC calibrations. Default: ``False``.
+
+    Attributes
+    ----------
+    pars : pd.DataFrame
+        Contains all parameters used with NWSRFS models
+    forcings_raw : dict[str, pd.DataFrame]
+        A dictionary with forcings prior to applying :class:`~nwsrfs_py.nwsrfs.FA` adjustments
            
-           The dictionary keys are:
+        The dictionary keys are:
            
-            * **map**: Precipitation (units: mm) 
-            * **mat**: Air temperature (units: degc)
-            * **ptps**: Fraction of precipitation as snow (units: fraction 0-1)
+        * **map**: Precipitation (units: mm)
+        * **mat**: Air temperature (units: degc)
+        * **ptps**: Fraction of precipitation as snow (units: fraction 0-1).
+          Included during input preparation only when ``ptps_logic`` is ``True``.
         
-        zone_names (tuple):  Names of zones modeled in basin.
-        cu_names (tuple):  Names of consuse zones modeled in basin.
-        daily_flow (pd.DataFrame):  Daily mean observed flow.
-        inst_flow (pd.DataFrame|None):  Instantaneous observed flow.
-        upflow (pd.DataFrame|None): Upstream flow derived from the :class:`adjustq.AdjustQ`.
-        fa_pars (dict[str, nwsrfs.FAPars]|None):  If ``localflow_logic`` is ``True``, than dictionary of :class:`~nwsrfs_py.nwsrfs.FAPars` classes representing ``'map'``, ``'mat'``, ``'ptps'``, and ``'pet'``, otherwise ``'None'``.
-        sacsnow_pars (nwsrfs.SacSnowPars|None): If ``localflow_logic`` is ``True``, than :class:`~nwsrfs_py.nwsrfs.SacSnowPars` class, otherwise ``'None'``.
-        gammauh_pars (nwsrfs.GammaUhPars|None): If ``localflow_logic`` is ``True``, than :class:`~nwsrfs_py.nwsrfs.GammmaUhPars` class, otherwise ``'None'``.
-        lagk_pars (nwsrfs.LagkPars|None): If ``upflow_logic`` is ``True``, than :class:`~nwsrfs_py.nwsrfs.LagkPars` class, otherwise ``'None'``.
-        chanloss_pars (nwsrfs.ChanlossPars|None): If ``chanloss_logic`` is ``True``, than :class:`~nwsrfs_py.nwsrfs.ChanlossPars` class, otherwise ``'None'``.
-        consuse_pars (dict[str, nwsrfs.ConsusePars]|None): If ``consuse_logic`` is ``True``, than dictionary of :class:`~nwsrfs_py.nwsrfs.ConsusePars` classes representing each ``cu_names``, otherwise ``'None'``.
-        localflow_logic (bool): Logic if :class:`~nwsrfs_py.nwsrfs.FAPars`, :class:`~nwsrfs_py.nwsrfs.SacSnow`, and :class:`~nwsrfs_py.nwsrfs.GammaUh` models exist in configuration.
-        upflow_logic (bool): Logic if :class:`~nwsrfs_py.nwsrfs.Lagk` model exist in configuration.
-        chanloss_logic (bool): Logic if :class:`~nwsrfs_py.nwsrfs.Chanloss` model exist in configuration.
-        consuse_logic (bool): Logic if :class:`~nwsrfs_py.nwsrfs.Consuse` model exist in configuration.
-        n_zones (integer):  Number of zones in the configuration.
+
+    zone_names : tuple
+        Names of zones modeled in basin.
+    cu_names : tuple
+        Names of consuse zones modeled in basin.
+    n_zones : integer
+        Number of zones in the configuration.
+    daily_flow : pd.DataFrame|None
+        Daily mean observed flow in cfs, indexed
+        at midnight on the original observation dates without resampling;
+        ``None`` when no daily observation CSV is supplied.
+    inst_flow : pd.DataFrame|None
+        Instantaneous observed flow in cfs;
+        ``None`` when no instantaneous observation CSV is supplied.
+    upflow : pd.DataFrame|None
+        Upstream flow derived from the :class:`adjustq.AdjustQ`.
+    fa_pars : dict[str, nwsrfs.FAPars]|None
+        If ``localflow_logic`` is ``True``, than dictionary of :class:`~nwsrfs_py.nwsrfs.FAPars` classes representing ``'map'``, ``'mat'``, ``'ptps'``, and ``'pet'``, otherwise ``'None'``.
+    rsnwelev_pars : nwsrfs.RSnwElevPars|None
+        If ``localflow_logic`` is ``True`` and ``ptps_logic`` is ``False``, a :class:`~nwsrfs_py.nwsrfs.RSnwElevPars` instance containing precipitation typing inputs; otherwise ``None``.
+    sacsnow_pars : nwsrfs.SacSnowPars|None
+        If ``localflow_logic`` is ``True``, than :class:`~nwsrfs_py.nwsrfs.SacSnowPars` class, otherwise ``'None'``.
+    uh_pars : nwsrfs.GammaUhPars | nwsrfs.OrdinatesUhPars | None
+        Parameters for
+        the selected :class:`~nwsrfs_py.nwsrfs.GammaUh` or
+        :class:`~nwsrfs_py.nwsrfs.OrdinatesUh` model; ``None`` without local flow.
+    lagk_pars : nwsrfs.LagkPars|None
+        If ``upflow_logic`` is ``True``, than :class:`~nwsrfs_py.nwsrfs.LagkPars` class, otherwise ``'None'``.
+    chanloss_pars : nwsrfs.ChanlossPars|None
+        If ``chanloss_logic`` is ``True``, than :class:`~nwsrfs_py.nwsrfs.ChanlossPars` class, otherwise ``'None'``.
+    consuse_pars : dict[str, nwsrfs.ConsusePars]|None
+        If ``consuse_logic`` is ``True``, than dictionary of :class:`~nwsrfs_py.nwsrfs.ConsusePars` classes representing each ``cu_names``, otherwise ``'None'``.
+    localflow_logic : bool
+        ``True`` when the configuration includes local runoff from SAC/Snow and a unit hydrograph.
+    upflow_logic : bool
+        Logic if :class:`~nwsrfs_py.nwsrfs.Lagk` model exist in configuration.
+    chanloss_logic : bool
+        Logic if :class:`~nwsrfs_py.nwsrfs.Chanloss` model exist in configuration.
+    consuse_logic : bool
+        Logic if :class:`~nwsrfs_py.nwsrfs.Consuse` model exist in configuration.
+    snow17_logic : bool
+        ``True`` when SNOW-17 parameters other than ``alat``
+        are present; otherwise ``False`` for local-flow configurations.
+    ptps_logic : bool
+        ``True`` when every forcing CSV contains a ``ptps``
+        column; otherwise ``False``. Area-elevation data is required only
+        when SNOW-17 is enabled.
+    area_elev_logic : bool
+        ``True`` when a single ``area_elev*`` CSV is
+        present in the input file inventory, regardless of whether it is loaded.
+    shared_uh_logic : bool | None
+        ``True`` when multiple SAC-Snow zones
+        share one UH parameter set; their TCI is area-weighted before routing.
+        ``False`` for a single SAC-Snow zone or one UH per zone.
+        ``None`` when there is no local SAC-Snow runoff.
+    uh_type : str
+        Unit hydrograph method determined from parameter names
+        in rows where ``type == 'uh'``: ``'gamma'`` for ``unit_shape`` or
+        ``'ordinate'`` for numbered ``uh_<number>`` entries including ``uh_0``.
+        Ambiguous or unrecognized parameter sets raise :exc:`ValueError`.
+
+    Raises
+    ------
+    ValueError
+        Required inputs are missing or ambiguous, or model parameters and
+        forcing data fail validation. See :doc:`configure_simulation` for constraints.
 
     '''
 
@@ -365,14 +569,11 @@ class NwsrfsRun(_NwrfcAcPrep,
                 autocalb_dir: str, 
                 run_dir: str | None = None,
                 forcing_adj: bool | list[str] = True,
-                return_inst: bool = True,
-                shift_sf: bool = True):
+                shift_sf: bool = False):
 
         #Initiate nwsrfs_prep  
         _NwrfcAcPrep.__init__(self, autocalb_dir, run_dir)
 
-        #Set return_inst attribute
-        self.return_inst = return_inst
         #Set shift_sf attribute
         self.shift_sf = shift_sf
 
@@ -389,7 +590,7 @@ class NwsrfsRun(_NwrfcAcPrep,
 
         Args:
             forcing_adj (bool | list[str]):  If ``True`` monthly climatological forcing adjustments will be applied to all forcings.  Alternatively, a list with
-                with specific forcing to apply climatological forcing adjustments can be supplied: 'map','mat', 'ptps','pet' 
+                specific forcings to apply climatological forcing adjustments can be supplied: 'map','mat', 'ptps','pet'
         '''
 
         #Validate forcing_adj argument
@@ -417,7 +618,10 @@ class NwsrfsRun(_NwrfcAcPrep,
                 self.forcing_adj_types = tuple(forcing_types.intersection(forcing_adj))
             else:
                 msg = f'One or more string forcing_adj argument string not understood, expecting: {", ".join(forcing_types)}'
-                raise ValueError(msg)   
+                raise ValueError(msg)
+        #if no SNOW-17 parameters then do not perform forcing adjustments to ptps
+        if not self.snow17_logic and 'ptps' in self.forcing_adj_types:
+            self.forcing_adj_types = tuple(forcing for forcing in self.forcing_adj_types if forcing != 'ptps')
 
     def nwsrfs_run(self):
         '''
@@ -425,14 +629,30 @@ class NwsrfsRun(_NwrfcAcPrep,
         '''
 
         #Set all dataclass attributes to None
-        self.fa_pars = self.sacsnow_pars = self.gammauh_pars = self.lagk_pars = self.chanloss_pars = self.consuse_pars = None
+        self.rsnwelev_pars = self.fa_pars = self.sacsnow_pars = self.uh_pars = self.lagk_pars = self.chanloss_pars = self.consuse_pars = None
 
-        #If there is a sac-snow model, perform forcing adjustments and activate SAC-SMA, SNOW17, UH Gamma models
-        if not self.localflow_logic:
-            self.fa_factors = self.forcings_climo = None            
-        else:
+        self._uh = None
+
+        #Prepare forcing adjustments, SAC-SMA, SNOW17, and the selected UH.
+        if not self.localflow_logic and self.consuse_logic:
+            raise ValueError('Consuse requires local forcing inputs for PET.')
+        if self.localflow_logic:
+            if not self.ptps_logic and self.snow17_logic:
+                self._rsnwelev_run()
+            elif not self.snow17_logic:
+                #if not SNOW-17 parameters, set dummy ptps values equal to 0 for all timesteps
+                self.forcings_raw['ptps'] = self.forcings_raw['mat'].multiply(0)
+
             self._fa_run()
-            self._sacsnow_uh_run()
+            self._sacsnow_run()
+
+            #initate uh, depending on which version using (gamma or ordinates)
+            if self.uh_type == 'gamma':
+                self._gammauh_run()
+            elif self.uh_type == 'ordinate':
+                self._ordinatesuh_run()
+            else:
+                raise ValueError(f"Unknown unit hydrograph type: {self.uh_type!r}")
 
         #If there is a lagk model, activate
         if self.upflow_logic:
@@ -447,43 +667,172 @@ class NwsrfsRun(_NwrfcAcPrep,
             self._consuse_run()
 
     def update_pars(self, new_pars: pd.DataFrame):
-        '''
-        Updates the ``pars`` file with new values.  
+        """Update existing parameter values and rebuild the models atomically.
 
-        **DataFrame Format**
+        ``new_pars`` must contain ``p_name`` and ``value`` columns. Parameter
+        names must be non-null, unique, and present in ``self.pars``. Additional
+        columns are ignored; existing parameter metadata is preserved, including
+        normalized CHANLOSS names and zones. Missing values retain the old value.
 
-        ``new_pars`` must have a ``'p_name'`` and ``'value'`` column. All values in the ``'p_name'`` columns must map to an row in the exiting ``pars`` DataFrame attribute.
+        This method updates values only, not model types or zone structure.
+        If validation or model setup fails, the existing model is unchanged.
 
         Args:
-            new_pars (pd.DataFrame): dataframe with parameters to update nwsrfs models
-        '''
+            new_pars (pd.DataFrame): Parameters to update.
 
-        new_pars = new_pars.sort_values('p_name')
-        #Make par file edits for CHANLOSS
-        new_pars = self._cl_parfile_edits(new_pars)
+        Raises:
+            TypeError: The input is not a DataFrame.
+            ValueError: Required columns are missing, parameter names are invalid,
+                or the updated model parameters fail validation.
+        """
+        if not isinstance(new_pars, pd.DataFrame):
+            raise TypeError('new_pars must be a pandas DataFrame.')
+        if not new_pars.columns.is_unique:
+            raise ValueError('new_pars must have unique column names.')
+        if not {'p_name', 'value'}.issubset(new_pars.columns):
+            raise ValueError('new_pars must contain p_name and value columns.')
+        if new_pars.p_name.isna().any() or new_pars.p_name.duplicated().any():
+            raise ValueError('new_pars p_name values must be non-null and unique.')
+        if self.pars.p_name.isna().any() or self.pars.p_name.duplicated().any():
+            raise ValueError('Existing pars p_name values must be non-null and unique.')
+        if not new_pars.p_name.isin(self.pars.p_name).all():
+            raise ValueError('All p_name values in new_pars must exist in pars.')
+        if new_pars.empty:
+            return
 
-        #If the p_name column can't be mapped to p_name values in the existing ``pars`` attribute, then throw a error
-        if not set(new_pars.p_name).issubset(self.pars.p_name):
-            msg = 'All values in the p_value column of "new_pars" argument must exist in the ``pars`` attribute.'
-            raise ValueError(msg)
+        #Build in isolation: setup can mutate nested forcing data before failing.
+        candidate = copy.deepcopy(self)
+        replacements = candidate.pars.p_name.map(new_pars.set_index('p_name').value)
+        candidate.pars['value'] = replacements.where(
+            replacements.notna(), candidate.pars.value)
+        candidate.nwsrfs_run()
 
-        #Get old parameter dataframe and rename values column
-        old_pars = self.pars.rename({'value':'old_value'},axis=1)
+        #Commit only after every model has been successfully initialized.
+        self.__dict__.update(candidate.__dict__)
 
-        #Merge old parameter file with new parameter file
-        pars = old_pars.merge(new_pars.loc[:,['p_name','value']],on='p_name',how='left')
+    def _parameter_arrays(self, par_type, names, zones, model=None):
+        """Read required parameters, checking for missing or duplicate rows.
 
-        #For row with which no new value was provided use the old value
-        pars['value'] = pars.value.where(~pars.value.isna(),pars.old_value)
-        #Reassign parameter attribute
-        self.pars = pars.drop('old_value',axis=1)
+        Args:
+            par_type (str): Value of the parameter table's ``type`` column.
+            names (sequence[str]): Required parameter names.
+            zones (str | sequence[str]): Required identifiers from the ``zone``
+                column, in output order. Accepts a single basin name (for example,
+                ``'SSSW1'``), or zone, upstream reach, or channel-loss period names.
+            model (str | None): Model label used in error messages.
 
-        #Rerun all the NWRFS models with new pars file
-        self.nwsrfs_run()
+        Returns:
+            dict[str, np.ndarray]: Parameter arrays aligned with ``zones``.
+                A single identifier produces one-element arrays.
+
+        Raises:
+            ValueError: A required parameter is missing or duplicated. These
+                structural checks also run when wrapper validation is disabled.
+        """
+        model = model or par_type
+        zones = (zones,) if isinstance(zones, str) else tuple(zones)
+        if not zones:
+            raise ValueError(f"{model} requires at least one basin, zone, reach, or period.")
+        parameters = self.pars.loc[self.pars.type == par_type]
+        result, errors = {}, []
+        for name in names:
+            rows = parameters.loc[parameters.name == name]
+            rows = rows.loc[rows.zone.isin(zones)]
+            counts = rows.groupby('zone').size().reindex(zones, fill_value=0)
+            invalid = counts[counts != 1]
+            if not invalid.empty:
+                details = ', '.join(f"{zone} (found {count})" for zone, count in invalid.items())
+                errors.append(f"{name}: {details}")
+            else:
+                result[name] = rows.set_index('zone').value.reindex(zones).to_numpy()
+        if errors:
+            raise ValueError(
+                f"{model} requires exactly one value for each required parameter "
+                f"with type == '{par_type}'; " + '; '.join(errors))
+        return result
+
+    def _rsnwelev_run(self, validate: bool = True):
+        """
+        Calculate precipitation typing from unadjusted temperature and elevation.
+
+        For each modeled zone, ``pars`` must contain exactly one ``pxtemp``
+        and ``talr`` parameter with ``type == 'rsnwelev'``, and one ``elev``
+        parameter with ``type == 'snow'``.  ``area_elev`` must have and an elevation 
+        column named for each zone. The index is loaded from the first CSV column 
+        regardless of its original header.
+
+        The calculated fractions populate ``forcings_raw['ptps']``. PTPS is
+        removed from ``forcing_adj_types`` before :meth:`_fa_run` is called.
+        ``ptps_logic`` remains ``False`` so parameter updates recalculate PTPS.
+        Supplied PTPS and routing-only configurations are left unchanged.
+
+        Args:
+            validate (bool): Validate :class:`~nwsrfs_py.nwsrfs.RSnwElevPars`
+                inputs. Default: ``True``.
+
+        Raises:
+            ValueError: Required zone parameters or area-elevation columns
+                are missing, or zone parameters are duplicated.
+        """
+        if not self.localflow_logic or self.ptps_logic:
+            return None
+
+        pars_dict = self._parameter_arrays(
+            'rsnwelev', ['pxtemp', 'talr'], self.zone_names, 'RSnwElev')
+        pars_dict['taelev'] = self._parameter_arrays(
+            'snow', ['elev'], self.zone_names, 'RSnwElev')['elev']
+
+        #The first CSV column was loaded as the nonexceedance-fraction index.
+        required_columns = list(self.zone_names)
+        if self.area_elev is None:
+            raise ValueError('RSnwElev requires area-elevation data.')
+        missing_columns = [name for name in required_columns if name not in self.area_elev.columns]
+        if missing_columns:
+            raise ValueError(
+                f"Area-elevation CSV is missing required columns: {', '.join(missing_columns)}.")
+
+        rsnwelev_dc = nwsrfs.RSnwElevPars(
+            year=self.year, month=self.month, day=self.day, hour=self.hour,
+            pxtemp=pars_dict['pxtemp'], taelev=pars_dict['taelev'], talr=pars_dict['talr'],
+            aetbl_index=self.area_elev.index.to_numpy(),
+            aetbl_values=self.area_elev.loc[:, list(self.zone_names)].to_numpy(),
+            forcings_mat=self.forcings_raw['mat'].loc[:, list(self.zone_names)].to_numpy(),
+            zone_names = self.zone_names)
+
+        #Initialize the parent and evaluate its lazy PTPS output.
+        nwsrfs.RSnwElev.__init__(self, pars_dataclass=rsnwelev_dc, validate=validate)
+        ptps = nwsrfs.RSnwElev.forcing_ptps.fget(self)
+        self.forcings_raw['ptps'] = ptps.set_axis(self.zone_names, axis=1)
+        self.forcing_adj_types = tuple(f for f in self.forcing_adj_types if f != 'ptps')
+
+    @property
+    def forcing_ptps(self) -> pd.DataFrame | None:
+        """Return calculated snow fractions, or None when RSnwElev is inactive.
+
+        For supplied PTPS or rain-only runs, use ``forcings_raw['ptps']``.
+        Columns follow the model's zone order; values are fractions from 0 to 1.
+        """
+        if not self.localflow_logic or not self.snow17_logic or self.ptps_logic:
+            return None
+        return super().forcing_ptps
+
+    @property
+    def area_elev_table(self) -> pd.DataFrame | None:
+        """Return zone elevations by area quantile, or None if RSnwElev is inactive.
+
+        Elevations are in meters, with zone columns and a ``quantiles`` index.
+        """
+        if not self.localflow_logic or not self.snow17_logic or self.ptps_logic:
+            return None
+        return super().area_elev_table
 
     def _fa_run(self,validate:bool = True):
         '''
-        Apply monthly climatological forcing adjustments to forcing specified by the ``forcing_adj_types`` attribute
+        Apply monthly climatological forcing adjustments to forcing specified by the ``forcing_adj_types`` attribute.
+
+        Monthly lower and upper limits are read from ``pars`` only for enabled
+        forcing adjustments. Disabled adjustments use the Fortran default-limit
+        sentinel ``-999.0`` and do not require limit parameters in the CSV.
         
         Args:
             validate (bool): Validate that map, mat, ptps, and pet inputs are correct format/type. Default: True
@@ -496,7 +845,7 @@ class NwsrfsRun(_NwrfcAcPrep,
         #If forcing_adj_types is None or then set all fa_pars values to scale=1, p_redist=0, std=10, shift=0
         nofa_pars = np.array([1,0,10,0])
         #fa adjustment parameters:  scale, p_redist, std, shift 
-        df_2_dict = dict(zip(self.pars.loc[self.pars.type == 'fa'].name,self.pars.loc[self.pars.type == 'fa'].value))
+        basin_name = self.zone_names[0].split('-', 1)[0]
         fa_pars = {}
         for f in ['map','mat','ptps','pet']:
             #Turn off fa adjustments for all forcings not within forcing_adj_types attribute 
@@ -504,24 +853,22 @@ class NwsrfsRun(_NwrfcAcPrep,
                 fa_pars[f] = nofa_pars
             #Otherwise use forcing adjustment parameters provided in pars
             else:
-                fa_pars[f] = np.array([df_2_dict[f'{f}_scale'], df_2_dict[f'{f}_p_redist'],
-                                          df_2_dict[f'{f}_std'], df_2_dict[f'{f}_shift']])
+                names = [f'{f}_{suffix}' for suffix in ['scale', 'p_redist', 'std', 'shift']]
+                values = self._parameter_arrays('fa', names, basin_name, 'FA')
+                fa_pars[f] = np.array([values[name].item() for name in names])
             
-        # monthly forcing adjustments
-        fa_limits = {key: np.full([12, 2], np.nan)  for key in ['map','mat','ptps','pet']}
-        peadj_m = np.full([12, self.n_zones], np.nan)
-        peadj = {key:None for key in ['map','mat','ptps']}
-        
-        for i in range(12):
-            m = i + 1
-            for f in ['map','mat','ptps','pet']:
-                fa_limits[f][i, 0] = self.pars[(self.pars.name == f'{f}_lower_{m:02}')&(self.pars.zone==self.zone_names[0])].value.item()
-                fa_limits[f][i, 1] = self.pars[(self.pars.name == f'{f}_upper_{m:02}')&(self.pars.zone==self.zone_names[0])].value.item()
-            for j, z in zip(range(self.n_zones), self.zone_names):
-                #import pdb; pdb.set_trace()
-                peadj_m[i, j] = self.pars.loc[(self.pars.name == f'peadj_{m:02}') & (self.pars.zone == z) &
-                        (self.pars.type == 'sac')].value.item()
-        peadj['pet'] = peadj_m
+        #Use Fortran default limits unless forcing adjustments are enabled.
+        fa_limits = {key: np.full([12, 2], -999.0) for key in ['map','mat','ptps','pet']}
+        for f in self.forcing_adj_types:
+            names = [f'{f}_{bound}_{month:02}' for month in range(1, 13)
+                     for bound in ['lower', 'upper']]
+            #FA limits are shared; preserve the first-zone convention.
+            values = self._parameter_arrays('fa_limit', names, self.zone_names[:1], 'FA')
+            fa_limits[f] = np.array([values[name].item() for name in names]).reshape(12, 2)
+        monthly_names = [f'peadj_{month:02}' for month in range(1, 13)]
+        monthly = self._parameter_arrays('sac', monthly_names, self.zone_names, 'FA')
+        peadj = {key: None for key in ['map', 'mat', 'ptps']}
+        peadj['pet'] = np.stack([monthly[name] for name in monthly_names])
 
         #Make dummy climo input
         climo = None
@@ -533,8 +880,8 @@ class NwsrfsRun(_NwrfcAcPrep,
         forcings_raw['pet'] = None
 
         #Get alat and area parameters
-        alat=self.pars.loc[self.pars.name.str.contains('alat')].value.to_numpy()
-        area=self.pars.loc[self.pars.name.str.contains('zone_area')].value.to_numpy()
+        alat = self._parameter_arrays('snow', ['alat'], self.zone_names, 'FA')['alat']
+        area = self._parameter_arrays('uh', ['zone_area'], self.zone_names, 'FA')['zone_area']
 
         #Create a dictionary for each forcings dataclass
         fa_dc = {}
@@ -546,7 +893,8 @@ class NwsrfsRun(_NwrfcAcPrep,
                             limits = fa_limits[f],
                             forcings = forcings_raw[f],
                             peadj_m = peadj[f],
-                            climo = climo)
+                            climo = climo,
+                            zone_names = self.zone_names)
 
         #Initiate fa wrapper class
         nwsrfs.FA.__init__(self,
@@ -557,89 +905,87 @@ class NwsrfsRun(_NwrfcAcPrep,
             validate = validate)
 
     @property
+    def fa_factors(self) -> pd.DataFrame | None:
+        """Return forcing diagnostics, or None when local-flow modeling is disabled."""
+        if not self.localflow_logic:
+            return None
+        return super().fa_factors
+
+    @property
+    def forcings_climo(self) -> pd.DataFrame | None:
+        """Return forcing diagnostics, or None when local-flow modeling is disabled."""
+        if not self.localflow_logic:
+            return None
+        return super().forcings_climo
+
+    @property
+    def peadj_table(self) -> pd.DataFrame | None:
+        """Return forcing diagnostics, or None when local-flow modeling is disabled."""
+        if not self.localflow_logic:
+            return None
+        return super().peadj_table
+
+    @property
     def forcings(self) -> dict[str, pd.DataFrame]:
-        '''
-        Generates a dictionary of :class:`~nwsrfs_py.nwsrfs.FA` adjusted forcings as DataFrames. 
-
-        The dictionary keys are:
-
-        * **map**: Precipitation (units: mm) 
-        * **mat**: Air temperature (units: degc)
-        * **ptps**: Fraction of precipitation as snow (units: fraction 0-1)
-        * **pet**: Potential evaporation (units: mm)
-        * **etd**: Evaporation demand (units: mm)
-        '''
-        
+        """Return adjusted forcings keyed by map, mat, ptps, pet, and etd."""
         #If SAC-SMA and SNOW17 parameter don't exist return none
         if not self.localflow_logic:
             return None
+        return super().forcings
 
-        #Get forcings from fa class
-        #Use .fget (Function Get) to grab the actual function inside because forcings is a property object
-        raw_output = nwsrfs.FA.forcings.fget(self)
-
-        #Remove "_fa" from dictionary keys and rename columns based on zone_names
-        fixed_output = {key.split('_')[0]:value.set_axis(self.zone_names, axis=1) for key, value in raw_output.items()}
-        
-        return fixed_output
-
-
-    def _sacsnow_uh_run(self, validate:bool=True):
+    def _sacsnow_run(self, validate:bool=True):
         '''
-        Run SAC-SMA, SNOW17, and gamma UH with the parameters specified in ``pars``.
+        Run SAC-SMA and SNOW-17 with the parameters specified in ``pars``.
 
         Args:
-            validate (bool): Validate that SAC-SMA, Snow17, and gamma UH inputs are correct format/type. Default: True
+            validate (bool): Validate that SAC-SMA and Snow17 inputs are correct format/type. Default: True
         '''
 
         #If SAC-SMA and SNOW17 parameter don't exist return none
         if not self.localflow_logic:
             return None
 
-        #Get a nested dictionary for SAC-SMA, Snow17, and gamma UH with parameter values
-        pars_dict = {}
-        for par_type in ['sac','snow','uh']:
-            pars_dict[par_type]= {}
-            for par in self.pars.loc[self.pars.type==par_type].name.unique():
-                pars_dict[par_type][par] = self.pars.loc[(self.pars.type==par_type)&
-                    (self.pars['name'] == par)].sort_values(by='zone')['value'].to_numpy()
+        #These lists also define the order expected by the Fortran wrapper.
+        sac_names = ['uztwm', 'uzfwm', 'lztwm', 'lzfpm', 'lzfsm', 'adimp',
+                     'uzk', 'lzpk', 'lzsk', 'zperc', 'rexp', 'pctim',
+                     'pfree', 'riva', 'side', 'rserv', 'efc']
+        sac_required = sac_names + ['pxadj', 'peadj']
+        #Check for missing parameters
+        sac_pars_dict = self._parameter_arrays('sac', sac_required, self.zone_names, 'SAC-SMA')
+        #Format required dataclass inputs for sac_pars
+        sac_pars = np.stack([sac_pars_dict[name] for name in sac_names])
 
-        #Apply toc adjustment to toc parameter
-        toc = pars_dict['uh']['unit_toc'] * pars_dict['uh']['unit_toc_adj'] 
+        if self.snow17_logic:
+            snow_names = ['scf', 'mfmax', 'mfmin', 'uadj', 'si', 'nmf', 'tipm',
+                          'mbase', 'plwhc', 'daygm', 'adc_a', 'adc_b', 'adc_c']
+            snow_required = snow_names + ['alat', 'elev', 'init_swe']
+            #Check for missing parameters
+            snow_pars_dict = self._parameter_arrays('snow', snow_required, self.zone_names, 'SNOW-17')
+            #Format required dataclass inputs for snow_pars
+            snow_pars = np.stack([snow_pars_dict[name] for name in snow_names])
+        else:
+            #create dummy parameters
+            snow_pars_dict = {'alat': np.repeat(40,self.n_zones),
+                        'elev':np.repeat(100,self.n_zones),
+                        'init_swe':np.repeat(0,self.n_zones)}
+            snow_pars = np.array([[1],[1],[0.3],[0.1],[9999],[0.1],[0.1],
+                                [0],[0.1],[0.1],[0.1],[0.1],[0.1]])
+            snow_pars = np.repeat(snow_pars,self.n_zones,axis=1)
 
-        #Initate gammauh_pars data class
-        gamma_dc = nwsrfs.GammaUhPars(dt_hours = self.dt_hours, area = pars_dict['uh']['zone_area'], 
-                        shape = pars_dict['uh']['unit_shape'], toc = toc)
-
-        #Initiate GammaUh wrapper class
-        nwsrfs.GammaUh.__init__(self,pars_dataclass = gamma_dc,validate = validate)        
-
-        #Format required dataclass inputs sac_pars and snow_pars
-        sac_pars = np.concatenate([[pars_dict['sac']['uztwm']], [pars_dict['sac']['uzfwm']], [pars_dict['sac']['lztwm']],
-                                    [pars_dict['sac']['lzfpm']],[pars_dict['sac']['lzfsm']], [pars_dict['sac']['adimp']],
-                                    [pars_dict['sac']['uzk']],[pars_dict['sac']['lzpk']], [pars_dict['sac']['lzsk']],
-                                    [pars_dict['sac']['zperc']],[pars_dict['sac']['rexp']], [pars_dict['sac']['pctim']],
-                                    [pars_dict['sac']['pfree']],[pars_dict['sac']['riva']], [pars_dict['sac']['side']],
-                                    [pars_dict['sac']['rserv']],[pars_dict['sac']['efc']]
-                                    ],axis=0)
-        
-        snow_pars = np.concatenate([[pars_dict['snow']['scf']], [pars_dict['snow']['mfmax']], [pars_dict['snow']['mfmin']],
-                            [pars_dict['snow']['uadj']],[pars_dict['snow']['si']], [pars_dict['snow']['nmf']],
-                            [pars_dict['snow']['tipm']],[pars_dict['snow']['mbase']], [pars_dict['snow']['plwhc']],
-                            [pars_dict['snow']['daygm']],[pars_dict['snow']['adc_a']], [pars_dict['snow']['adc_b']],
-                            [pars_dict['snow']['adc_c']]
-                            ],axis=0)
+        #Retrieve adjusted forcings once for all dataclass inputs.
+        forcings = self.forcings
 
         #Initate SacSnowPars data class
         sacsnow_dc = nwsrfs.SacSnowPars(year = self.year,month =self.month,day = self.day,hour = self.hour,
-                                alat = pars_dict['snow']['alat'], elev = pars_dict['snow']['elev'], 
+                                alat = snow_pars_dict['alat'], elev = snow_pars_dict['elev'], 
                                 sac_pars =  sac_pars, snow_pars = snow_pars,
-                                init_swe = pars_dict['snow']['init_swe'], 
-                                pxadj =  pars_dict['sac']['pxadj'], peadj = pars_dict['sac']['peadj'],
-                                forcings_map = self.forcings['map'].to_numpy(),
-                                forcings_mat = self.forcings['mat'].to_numpy(),
-                                forcings_ptps = self.forcings['ptps'].to_numpy(),
-                                forcings_etd = self.forcings['etd'].to_numpy())
+                                init_swe = snow_pars_dict['init_swe'], 
+                                pxadj =  sac_pars_dict['pxadj'], peadj = sac_pars_dict['peadj'],
+                                forcings_map = forcings['map'].to_numpy(),
+                                forcings_mat = forcings['mat'].to_numpy(),
+                                forcings_ptps = forcings['ptps'].to_numpy(),
+                                forcings_etd = forcings['etd'].to_numpy(),
+                                zone_names = self.zone_names)
 
         #Initiate sacsnow wrapper class
         nwsrfs.SacSnow.__init__(self,
@@ -647,123 +993,168 @@ class NwsrfsRun(_NwrfcAcPrep,
             validate = validate)
 
     @property
-    def sacsnow_tci(self) -> 'SACSnowTCI':
-        '''
-        Generates a custom type alias for total channel inflow (tci) using :class:`~nwsrfs_py.nwsrfs.SacSnow` with a column for each zone (units - mm).
-        '''
-
-        #If SAC-SMA and SNOW17 parameters don't exist return none
+    def sacsnow_tci(self) -> pd.DataFrame | None:
+        """Return total channel inflow (mm), or None without local runoff."""
         if not self.localflow_logic:
             return None
-
-        #Get tci from sacsnow class
-        #Use .fget (Function Get) to grab the actual function inside because forcings is a property object
-        raw_output = nwsrfs.SacSnow.sacsnow_tci.fget(self) 
-
-        #Rename column of Dataframe to correpond to zone names
-        return raw_output.set_axis(self.zone_names, axis=1)    
+        return super().sacsnow_tci
 
     @property
-    def sacsnow_states(self) -> dict[str, pd.DataFrame]:
-        '''
-        Returns a dictionary of DataFrames containing all :class:`~nwsrfs_py.nwsrfs.SacSnow` model states with a column for each zone. 
-            
-            The dictionary keys are:
+    def sacsnow_states(self) -> dict[str, pd.DataFrame] | None:
+        """Return SAC-Snow state tables, or None without local runoff."""
+        if not self.localflow_logic:
+            return None
+        return super().sacsnow_states
 
-            * **tci**: Total channel inflow (units: mm).
-            * **map_pxadj**: Precipitation after pxadj applied (units: mm).
-            * **etd_peadj**: Evaporation demand after peadj, efc, and aesc adjustments applied (units: mm).
-            * **aet**: Actual evapotranspiration (units: mm).
-            * **uztwc**: Upper zone tension water contents (units: mm).
-            * **uzfwc**: Upper zone free water contents (units: mm).
-            * **lztwc**: Lower zone tension water contents (units: mm).
-            * **lzfsc**: Lower zone free supplemental water contents (units: mm).
-            * **lzfpc**: Lower zone free primary water contents (units: mm).
-            * **adimc**: Additional impervious area water contents (units: mm).
-            * **roimp**: Impervious runoff prior to riparian vegetation adjustment (units:  mm).
-            * **sdro**: Direct runoff prior to riparian vegetation adjustment (units:  mm).
-            * **ssur**: Surface runoff prior to riparian vegetation adjustment (units:  mm).
-            * **sif**: Interflow prior to riparian vegetation adjustment (units:  mm).
-            * **bfs**: Baseflow supplemental runoff prior to riparian vegetation adjustment (units:  mm).
-            * **bfp**: Baseflow primary runoff prior to riparian vegetation adjustment (units:  mm).
-            * **swe**: Snow water equivalent (units: mm).
-            * **aesc**: Areal extent of snow cover (units: fraction 0-1).
-            * **neghs**: Snowpack heat deficit (units:  mm).
-            * **liqw**: Liquid water held by snow against gravity drainage (units: mm).
-            * **raim**: Total rain plus snowmelt (units: mm).
-            * **psfall**:  Precipitation falling as snow after scf adjustment has been applied (units: mm).
-            * **prain**: Precipitation falling as rain (units: mm).
+    @property
+    def adc_table(self) -> pd.DataFrame | None:
+        """Return areal depleation curve (ADC) tables, or None without local runoff or a SNOW17 model."""
+        if not self.localflow_logic or not self.snow17_logic:
+            return None
+        return super().adc_table
+
+
+    def _gammauh_run(self, validate:bool=True):
+        '''
+        Run gamma UH with the parameters specified in ``pars``.
+
+        Args:
+            validate (bool): Validate that UH inputs are correct format/type. Default: True
         '''
 
-        #If SAC-SMA and SNOW17 parameters don't exist return none
         if not self.localflow_logic:
             return None
 
-        #Get states from sacsnow class
-        #Use .fget (Function Get) to grab the actual function inside because forcings is a property object
-        raw_output = nwsrfs.SacSnow.sacsnow_states.fget(self)
+        area = self._parameter_arrays(
+            'uh', ['zone_area'], self.zone_names, 'UH'
+            )['zone_area']
 
-        #For each dictionary value, rename column of Dataframe to correpond to zone names
-        return {key: df.set_axis(self.zone_names, axis=1) for key, df in raw_output.items()}
+        if self.shared_uh_logic:
+            area = np.array([area.sum()])
+
+        names = ['unit_shape', 'unit_toc', 'unit_toc_adj']
+        pars_dict = self._parameter_arrays('uh', names, self.uh_zone_names, 'GammaUh')
+
+        #Apply toc adjustment to toc parameter
+        toc = pars_dict['unit_toc'] * pars_dict['unit_toc_adj'] 
+
+        #Initate gammauh_pars data class
+        self.uh_pars = nwsrfs.GammaUhPars(dt_hours = self.dt_hours, area = area,
+                        shape = pars_dict['unit_shape'], toc = toc,
+                        zone_names = self.uh_zone_names)
+
+        #Initiate GammaUh wrapper class
+        self._uh = nwsrfs.GammaUh(pars_dataclass = self.uh_pars,validate = validate)  
+
+    def _ordinatesuh_run(self, validate: bool = True):
+        """Prepare and initialize the supplied-ordinate unit hydrograph.
+
+        Rows with ``type == 'uh'`` must contain ``zone_area`` for every
+        SAC-Snow zone and numbered ``uh_0``, ``uh_1``, ... parameters for
+        each UH zone. A shared UH uses the sum of the SAC-Snow zone areas. Ordinate
+        numbers must be consecutive from zero and values are in cfs/in at
+        ``dt_hours`` intervals. Shorter zone hydrographs are padded with NaN.
+
+        Args:
+            validate (bool): Validate :class:`~nwsrfs_py.nwsrfs.OrdinatesUhPars`
+                inputs, including hydrograph volume. Default: ``True``.
+
+        Raises:
+            ValueError: Required parameters are missing, duplicated, or ordinate
+                numbering is not consecutive from zero.
+        """
+        if not self.localflow_logic:
+            return None
+
+        area = self._parameter_arrays(
+            'uh', ['zone_area'], self.zone_names, 'OrdinatesUh')['zone_area']
+        if self.shared_uh_logic:
+            area = np.array([area.sum()])
+        rows = self.pars.loc[(self.pars.type == 'uh') &
+                             self.pars.name.str.fullmatch(r'uh_[0-9]+', na=False)]
+        zone_ordinates = []
+        for zone in self.uh_zone_names:
+            names = sorted(rows.loc[rows.zone == zone, 'name'].unique(),
+                           key=lambda name: int(name.split('_')[1]))
+            if not names or names != [f'uh_{i}' for i in range(len(names))]:
+                raise ValueError(
+                    f"OrdinatesUh requires consecutive uh_0, uh_1, ... parameters "
+                    f"for zone {zone}; found: {', '.join(names) or 'none'}.")
+            ordin_dict = self._parameter_arrays('uh', names, zone, 'OrdinatesUh')
+            zone_ordinates.append(np.array([ordin_dict[name].item() for name in names]))
+
+        ordinates = np.full((max(map(len, zone_ordinates)), len(self.uh_zone_names)), np.nan)
+        for i, values in enumerate(zone_ordinates):
+            ordinates[:len(values), i] = values
+        self.uh_pars = nwsrfs.OrdinatesUhPars(
+            dt_hours=self.dt_hours, area=area, ordinates=ordinates,
+            zone_names=self.uh_zone_names)
+        self._uh = nwsrfs.OrdinatesUh(pars_dataclass=self.uh_pars, validate=validate)
 
     def return_uh(self,tstep):
         '''
-        Generates a unit hydrograph as a DataFrame, using :class:`~nwsrfs_py.nwsrfs.GammaUh`, at a timestep specified by ``tstep``.
+        Generates a unit hydrograph as a DataFrame, using the selected UH model, at a timestep specified by ``tstep``.
 
         Args:
             tstep (int): Specifies timestep of unit hydrograph (units: hours).
         Returns:
-             pd.DataFrame: A DataFrame containing unit hydrograph (uh) with a column for each zone (units: cfs/in).
+             pd.DataFrame: A DataFrame containing unit hydrograph (uh) with a column for each UH parameter set (units: cfs/in).
         '''
 
         #If SAC-SMA and SNOW17 parameter don't exist return none
         if not self.localflow_logic:
             return None
 
-        raw_output = nwsrfs.GammaUh.return_uh(self,tstep)
-
-        #Rename column of Dataframe to correpond to zone names
-        return raw_output.set_axis(self.zone_names, axis=1)
+        return self._uh.return_uh(tstep)
 
     @property
     def uh(self) -> pd.DataFrame:
         '''
-        Generates a unit hydrograph as a DataFrame, using :class:`~nwsrfs_py.nwsrfs.GammaUh`, at a timestep specified by the ``dt_hours`` attribute (units - cfs/in).
+        Generates a unit hydrograph as a DataFrame, using the selected UH model, at a timestep specified by the ``dt_hours`` attribute (units - cfs/in).
         '''
 
         #If SAC-SMA and SNOW17 parameters don't exist return none
         if not self.localflow_logic:
             return None
 
-        #Get uh from gamma_uh class
-        #Use .fget (Function Get) to grab the actual function inside because forcings is a property object
-        raw_output = nwsrfs.GammaUh.uh.fget(self)
+        #note:  call is the same whether using GammaUH or OrdinatesUH
+        return self._uh.uh
 
-        #Rename column of Dataframe to correpond to zone names
-        return raw_output.set_axis(self.zone_names, axis=1)
-
-    def return_sf(self,tci:SACSnowTCI):
+    def return_sf(self,tci:SACSnowTCI, return_inst: bool = True):
         '''
-        Generates a timeseries of streamflow as a DataFrame using :class:`~nwsrfs_py.nwsrfs.GammaUh` and input ``tci``.
+        Generates a timeseries of streamflow as a DataFrame using the selected UH model and input ``tci``.
+        A shared UH routes the area-weighted mean TCI across all SAC-Snow zones.
 
         Args:
             tci (SACSnowTCI): Custom type alias for total channel inflow from :class:`~nwsrfs_py.nwsrfs.SacSnow`  (units:  mm).
+            return_inst (bool): Specifies to return instantaneous streamflow, rather than period average.  Default: ``True``.
         Returns:
-            pd.DataFrame: A DataFrame containing streamflow with a column for each zone (units: cfs).
+            pd.DataFrame: A DataFrame containing streamflow with a column for each UH parameter set (units: cfs).
         '''
 
         #If SAC-SMA and SNOW17 parameter don't exist return none
         if not self.localflow_logic:
             return None
 
-        raw_output = nwsrfs.GammaUh.return_sf(self,tci,self.return_inst)
-        #Rename column of Dataframe to correpond to zone names
-        return raw_output.set_axis(self.zone_names, axis=1)
+        if self.shared_uh_logic:
+            if len(tci.columns) != self.n_zones or set(tci.columns) != set(self.zone_names):
+                raise ValueError("tci must contain exactly one column per SAC-Snow zone.")
+            areas = self._parameter_arrays(
+                'uh', ['zone_area'], self.zone_names, 'UH')['zone_area']
+            weights = pd.Series(areas / areas.sum(), index=self.zone_names)
+            tci = tci.mul(weights, axis=1).sum(axis=1).to_frame()
 
-    @property
-    def sacsnow_sf(self)-> pd.DataFrame:
+        #note:  call is the same whether using GammaUH or OrdinatesUH
+        return self._uh.return_sf(tci, return_inst=return_inst)
+
+    def sacsnow_sf(self, return_inst: bool = True)-> pd.DataFrame:
         '''
-        Calculates streamflow for each zone using :class:`~nwsrfs_py.nwsrfs.SacSnow` and :class:`~nwsrfs_py.nwsrfs.GammaUh` models (units - cfs). 
+        Calculates streamflow for each zone using :class:`~nwsrfs_py.nwsrfs.SacSnow` and the selected UH model (units - cfs).
+
+        Args:
+            return_inst (bool): Specifies to return instantaneous streamflow, rather than period average.  Default: ``True``.
+        Returns:
+            pd.DataFrame: A DataFrame containing streamflow with a column for each UH parameter set (units: cfs).
         '''
 
         #If SAC-SMA and SNOW17 parameters don't exist return none
@@ -773,8 +1164,8 @@ class NwsrfsRun(_NwrfcAcPrep,
         #Get tci from sacsnow class
         tci_output = self.sacsnow_tci
 
-        #Get streamflow from return_sf gamma_uh class function
-        sf_output = self.return_sf(tci=tci_output)
+        #Route through the selected unit hydrograph.
+        sf_output = self.return_sf(tci=tci_output, return_inst=return_inst)
 
         #For NWRFC Calibrations, UH output needs to be shifted forward one timestep because of how forcings are treated in AutoCalb
         #Repeat the first flow data point and append to the beginning of the ts, so there is no loss in a timestep
@@ -796,12 +1187,11 @@ class NwsrfsRun(_NwrfcAcPrep,
         if not self.upflow_logic:
             return None
 
-        #Get a dictionary of lagk parameter values
-        pars_dict = {}
-        for par in self.pars.loc[self.pars.type=='lagk'].name.unique():
-            pars_dict[par] = self.pars.loc[(self.pars.type=='lagk')&
-                (self.pars['name'] == par)].sort_values(by='zone')['value'].to_numpy()
-
+        names = ['lagtbl_a', 'lagtbl_b', 'lagtbl_c', 'lagtbl_d',
+                 'ktbl_a', 'ktbl_b', 'ktbl_c', 'ktbl_d',
+                 'lagk_lagmax', 'lagk_lagmin', 'lagk_kmax', 'lagk_kmin',
+                 'lagk_qmax', 'lagk_qmin', 'init_co', 'init_stor', 'init_if', 'init_of']
+        pars_dict = self._parameter_arrays('lagk', names, self.upflow_names, 'LagK')
 
         lagk_dc = nwsrfs.LagkPars(year = self.year,month =self.month,day = self.day,hour = self.hour,
                     tbl_lageq_a = pars_dict['lagtbl_a'], tbl_lageq_b = pars_dict['lagtbl_b'],
@@ -813,71 +1203,33 @@ class NwsrfsRun(_NwrfcAcPrep,
                     tbl_qmax = pars_dict['lagk_qmax'], tbl_qmin = pars_dict['lagk_qmin'],
                     init_co = pars_dict['init_co'], init_stor = pars_dict['init_stor'],
                     init_qin = pars_dict['init_if'], init_qout = pars_dict['init_of'],
-                    qin = self.upflow.to_numpy())
+                    qin = self.upflow.to_numpy(),
+                    reach_names = self.upflow_names)
 
         nwsrfs.Lagk.__init__(self,
             pars_dataclass = lagk_dc,
             validate = validate)
 
     @property
-    def lagk_route(self) -> pd.DataFrame:
-        '''
-        Generates routed flows as a DataFrame using :class:`~nwsrfs_py.nwsrfs.Lagk` with a column for each upstream reach (units - cfs).
-        '''
-
-        #If lagk parameters don't exist return none
+    def lagk_route(self) -> pd.DataFrame | None:
+        """Return routed flow by upstream reach (cfs), or None without Lag-K."""
         if not self.upflow_logic:
             return None
-
-        #Get routings from lagk class
-        #Use .fget (Function Get) to grab the actual function inside because forcings is a property object
-        raw_output = nwsrfs.Lagk.lagk_route.fget(self) 
-
-        #Rename column of Dataframe to correpond to upstream reach name
-        return raw_output.set_axis(self.upflow_names, axis=1)    
+        return super().lagk_route
 
     @property
-    def lagk_states(self) -> dict[str, pd.DataFrame]:
-        '''
-        Generates a dictionary of DataFrames containing all :class:`~nwsrfs_py.nwsrfs.Lagk` model states with a column for each upstream reach.
-            
-            The dictionary keys are:
-
-            * **routed**: Routed flow with lag and k applied (units: cfs).
-            * **lag_time**: Lag applied to upstream flow (units: hours).
-            * **k_inflow**: upstreamflow with only lag applied  (units: cfs).
-            * **k_storage**: Attenuation storage (units: cfs).
-        '''
-
-        #If lagk parameter don't exist return none
+    def lagk_states(self) -> dict[str, pd.DataFrame] | None:
+        """Return Lag-K state tables, or None without upstream routing."""
         if not self.upflow_logic:
             return None
-
-        #Get states from lagk class
-        #Use .fget (Function Get) to grab the actual function inside because forcings is a property object
-        raw_output = nwsrfs.Lagk.lagk_states.fget(self)
-
-        #For each dictionary value, rename column of Dataframe to correpond to zone names
-        return {key: df.set_axis(self.upflow_names, axis=1) for key, df in raw_output.items()}
+        return super().lagk_states
 
     @property
-    def _sacsnow_lagk_sim(self) -> pd.Series:
-        '''
-          Returns a Series of the sum of any sacsnow run off and upstream routed flow for each timestep (units: cfs)
-        '''
-
-        #Create blank simulation series
-        qin=pd.Series(0,index=self.dates)
-
-        #If there are sac/snow zone, calculate runoff
-        if self.localflow_logic:
-            qin += self.sacsnow_sf.sum(axis=1)
-
-        #If there are upstream reaches to route, add them to the total flow
-        if self.upflow_logic:
-            qin += self.lagk_route.sum(axis=1)
-
-        return qin.rename('sqin')
+    def lagk_table(self) -> dict[str, pd.DataFrame] | None:
+        """Return Lag-K lookup tables, or None without upstream routing."""
+        if not self.upflow_logic:
+            return None
+        return super().lagk_table
 
     def _chanloss_run(self, validate:bool=True):
 
@@ -892,11 +1244,15 @@ class NwsrfsRun(_NwrfcAcPrep,
         if not self.chanloss_logic:
             return None
 
-        #Get a dictionary of chanloss parameter values
-        pars_dict = {}
-        for par in self.pars.loc[self.pars.type=='chanloss'].name.unique():
-            pars_dict[par] = self.pars.loc[(self.pars.type=='chanloss')&
-                (self.pars['name'] == par)].sort_values(by='zone')['value'].to_numpy()
+        #Period parameters use synthetic *_CLxx zones; controls are shared.
+        period_names = ['cl_period_start', 'cl_period_end', 'cl_factor']
+        period_zones = tuple(sorted(self.pars.loc[
+            (self.pars.type == 'chanloss') & self.pars.zone.str.contains('_CL'),
+            'zone'].unique()))
+        pars_dict = self._parameter_arrays('chanloss', period_names, period_zones, 'Chanloss')
+        basin_name = period_zones[0].rsplit('_CL', 1)[0]
+        pars_dict.update(self._parameter_arrays(
+            'chanloss', ['cl_type', 'cl_min_q'], basin_name, 'Chanloss'))
 
         periods =  np.column_stack((pars_dict['cl_period_start'],pars_dict['cl_period_end']))
 
@@ -910,6 +1266,8 @@ class NwsrfsRun(_NwrfcAcPrep,
         nwsrfs.Chanloss.__init__(self,
             pars_dataclass = chanloss_dc,
             validate = validate)
+
+
 
     def chanloss_apply(self, qin:pd.Series, validate:bool=True):
         '''
@@ -935,15 +1293,22 @@ class NwsrfsRun(_NwrfcAcPrep,
         return cl_class.chanloss_qadj
 
     @property
-    def _sacsnow_lagk_chanloss_sim(self) -> pd.Series:
-        '''
-          Returns a Series of the sum of any sacsnow run off and upstream routed flow for each timestep with chanloss applied (units: cfs)
-        '''
+    def chanloss_qadj(self) -> pd.Series | None:
+        """Return channel-loss-adjusted flow (cfs), or None if CHANLOSS is inactive."""
+        if not self.chanloss_logic:
+            return None
+        return super().chanloss_qadj
 
-        if self.chanloss_logic:
-            return self.chanloss_qadj.rename('sqin')
-        else:
-            return self._sacsnow_lagk_sim
+    @property
+    def adj_table(self) -> pd.DataFrame | None:
+        """Return monthly channel-loss factors, or None if CHANLOSS is inactive.
+
+        The ``Chanloss_Adj`` column contains multipliers for mode 1 or amounts
+        in cfs for mode 2, indexed by month (1 through 12).
+        """
+        if not self.chanloss_logic:
+            return None
+        return super().adj_table
 
     def _consuse_run(self, validate:bool=True):
 
@@ -961,27 +1326,16 @@ class NwsrfsRun(_NwrfcAcPrep,
         #Create dictionary of ConsusePars dataclass
         self.consuse_pars = dict()
 
-        #Get a dictionary of chanloss parameter values
-        pars_dict = dict()
-        for par in self.pars.loc[self.pars.type=='consuse'].name.unique():
-            pars_dict[par] = self.pars.loc[(self.pars.type=='consuse')&
-                (self.pars['name'] == par)].sort_values(by='zone')['value'].to_numpy()
-
-        #format peadj for consuse calculation 
-        peadj_cu = np.full([12, self.n_consuse], np.nan)
-        for i in range(12):
-            m = i + 1
-            for j, z in enumerate(self.consuse_names):
-                peadj_cu[i, j] = self.pars.loc[(self.pars.name == 'peadj_cu_' + f'{m:02}') & (self.pars.zone == z) &
-                        (self.pars.type == 'consuse')].value.item()
+        monthly_names = [f'peadj_cu_{month:02}' for month in range(1, 13)]
+        names = ['area_km2', 'irr_eff', 'min_flow', 'rf_accum_rate', 'rf_decay_rate']
+        pars_dict = self._parameter_arrays(
+            'consuse', names + monthly_names, self.consuse_names, 'Consuse')
+        peadj_cu = np.stack([pars_dict[name] for name in monthly_names])
+        pet_adjustments = self._parameter_arrays(
+            'sac', ['peadj'], self.consuse_names, 'Consuse')['peadj']
 
         #Get natural flow
-        qnat = self._sacsnow_lagk_chanloss_sim
-
-        #Convert natural streamflow to daily average
-        qnat_peravg = self._inst_to_ave(qnat.to_numpy())
-        qnat_peravg = pd.Series(qnat_peravg,index=self.dates)
-        qnat_daily = qnat_peravg.resample('1D').mean()
+        qnat_daily = utils._daily_mean(self._sacsnow_lagk_chanloss_sim)
 
         #Get Daily PET
         #NOTE:  To match CHPS results have to be shifted back 1 hr so 00:00 timestep
@@ -999,7 +1353,7 @@ class NwsrfsRun(_NwrfcAcPrep,
         for n, cu_name in enumerate(self.consuse_names):
 
             #Get peadj associated with cu zones
-            peadj = self.pars.loc[(self.pars.name=='peadj')&(self.pars.zone==cu_name),'value'].squeeze()   
+            peadj = pet_adjustments[n]
 
             #Concat the two timeseries and remove any na values
             ts_df = pd.concat([pet_daily[cu_name],qnat_daily],axis=1)
@@ -1048,7 +1402,7 @@ class NwsrfsRun(_NwrfcAcPrep,
         '''
         Generates a dictionary of DataFrames containing all :class:`~nwsrfs_py.nwsrfs.Consuse` states with a column for each zone.
             
-            The dictionary keys are:
+         The dictionary keys are:
 
             * **qadj**: Streamflow with all consumptive use adjustments applied (units: cfsd)
             * **qdiv**: Flow diverted for consumptive use (units: cfsd)
@@ -1067,9 +1421,46 @@ class NwsrfsRun(_NwrfcAcPrep,
         return self._consuse_states       
 
     @property
+    def _sacsnow_lagk_sim(self) -> pd.Series:
+        '''
+        Returns a Series of the sum of any sacsnow run off and upstream routed flow for each timestep (units: cfs)
+
+        Returns:
+            pd.Series: A Series containing streamflow total streamflow from SNOW-17+SAC-SMA+UH and LAG-K (units: cfs).
+        '''
+
+        #Create blank simulation series
+        qin=pd.Series(0,index=self.dates)
+
+        #If there are sac/snow zone, calculate runoff
+        if self.localflow_logic:
+            qin += self.sacsnow_sf().sum(axis=1)
+
+        #If there are upstream reaches to route, add them to the total flow
+        if self.upflow_logic:
+            qin += self.lagk_route.sum(axis=1)
+
+        return qin.rename('sqin')
+
+    @property
+    def _sacsnow_lagk_chanloss_sim(self) -> pd.Series:
+        '''
+        Returns a Series of the sum of any sacsnow run off and upstream routed flow for each timestep with chanloss applied (units: cfs)
+
+        Returns:
+            pd.Series: A Series containing streamflow total SNOW-17+SAC-SMA+LagK streamflow adjusted by chanloss.
+        '''
+
+        if self.chanloss_logic:
+            return self.chanloss_qadj.rename('sqin')
+        else:
+            return self._sacsnow_lagk_sim
+
+
+    @property
     def sim(self) -> pd.Series:
         '''
-        Generates a Series of the sum of any local flow runoff (:class:`~nwsrfs_py.nwsrfs.SacSnow` + :class:`~nwsrfs_py.nwsrfs.GammaUh`)  and upstream routed (:class:`~nwsrfs_py.nwsrfs.Lagk`) flow for each timestep
+        Generates a Series of the sum of any local flow runoff (:class:`~nwsrfs_py.nwsrfs.SacSnow` and the selected UH model)  and upstream routed (:class:`~nwsrfs_py.nwsrfs.Lagk`) flow for each timestep
         with chanloss (:class:`~nwsrfs_py.nwsrfs.Chanloss`) and consuse (:class:`~nwsrfs_py.nwsrfs.Consuse`) applied (units - cfs).
         '''
 
@@ -1092,34 +1483,191 @@ class NwsrfsRun(_NwrfcAcPrep,
         else:
             return qnat.rename('sqin')
 
+    def evaluation(self, observations="daily_flow", *, tolerance="15min",
+                   adjustq_options=None):
+        """Create an evaluator comparing this run with observed flow.
+
+        Parameters
+        ----------
+        observations : {'daily_flow', 'inst_flow', 'adjustq'}, default 'daily_flow'
+            Observation source. Daily evaluation averages simulated flow;
+            instantaneous evaluation uses nearest matching. AdjustQ evaluation
+            always excludes simulation from the observation target.
+        tolerance : str or pandas.Timedelta, default '15min'
+            Nearest-match tolerance for instantaneous observations.
+        adjustq_options : dict, optional
+            Observation-only AdjustQ options. See
+            :meth:`~nwsrfs_py.performance.Evaluation.from_run`.
+
+        Returns
+        -------
+        nwsrfs_py.performance.Evaluation
+            Snapshot of aligned pairs. Inspect ``evaluation.data`` or call
+            ``evaluation.evaluate(grouping="water_year", metrics=["nse", "kge"])``.
+            Recreate the evaluator after changing the run.
+        """
+        from .performance import Evaluation
+
+        # Delegate preparation to Evaluation; this method returns an evaluator, not scores.
+        return Evaluation.from_run(
+            self, observations=observations, tolerance=tolerance,
+            adjustq_options=adjustq_options,
+        )
+
+    def adjustq(
+        self,
+        blend: int = 10,
+        interp_type: str = 'ratio',
+        error_tol: float = 0.01,
+        max_iterations: int = 15,
+        dt_hours: int | None = None,
+        *,
+        include_daily_flow: bool = True,
+        include_inst_flow: bool = True,
+        include_sim: bool = True,
+        tolerance="15min",
+        grid=None,
+    ) -> pd.Series:
+        """Combine this run's observations and simulation using AdjustQ.
+
+        Parameters
+        ----------
+        blend : int, optional
+            Gap threshold and number of blending timesteps. Zero disables gap
+            adjustment. Default is 10.
+        interp_type : {'ratio', 'difference'}, optional
+            Interpolation method for short gaps. Default is 'ratio'.
+        error_tol : float, optional
+            Fractional tolerance for daily-mean correction. Default is 0.01.
+        max_iterations : int, optional
+            Maximum daily-correction passes. Zero disables daily correction.
+            Default is 15.
+        dt_hours : int or None, optional
+            Output timestep in hours, inferred from ``sim`` when included.
+            Otherwise defaults to this run's ``dt_hours`` when no grid is supplied.
+            An explicit value is only allowed with include_sim=False and no grid.
+        tolerance : str or pandas.Timedelta, optional
+            Nearest instantaneous observation matching tolerance, inclusive.
+            Default is "15min"; zero requires exact timestamps.
+        grid : pandas.DatetimeIndex, optional
+            Exact output grid when include_sim=False. The timestep is inferred
+            from this grid; offsets from midnight are supported.
+        include_daily_flow : bool, optional
+            Include this run's daily observations when available. Default is True.
+        include_inst_flow : bool, optional
+            Include this run's instantaneous observations when available.
+            Default is True.
+        include_sim : bool, optional
+            Include this run's simulated flow. Default is True. When False,
+            ``sim`` is not evaluated.
+
+        Returns
+        -------
+        pandas.Series
+            Adjusted discharge in cfs, named ``AdjustQ_Inst``. An explicit grid fixes the output timestamps; otherwise the grid
+            covers all included input periods. Unresolved gaps remain NaN and produce
+            a UserWarning.
+
+        Raises
+        ------
+        TypeError
+            An input-selection switch is not a boolean.
+        ValueError
+            No included flow source is available, or AdjustQ inputs or options
+            are invalid.
+
+        Notes
+        -----
+        Uses the selected ``daily_flow``, ``inst_flow``, and ``sim`` on every
+        call without modifying them. When present, daily observations are passed
+        directly to AdjustQ at their original daily resolution, indexed at midnight.
+        Either observation source may be ``None``. Without daily observations,
+        daily-mean correction is skipped. Without either observation source,
+        AdjustQ returns the simulation on its output grid.
+        Set an ``include_*`` switch to False to omit that source for this call.
+        At least one included source must be available.
+        See :class:`~nwsrfs_py.adjustq.AdjustQ` for adjustment and validation rules.
+
+        Examples
+        --------
+        >>> run = NwsrfsRun.load_example('NRKW1')
+        >>> adjusted_flow = run.adjustq()
+
+        See :doc:`adjust_flow` for source selection and observation-only grids.
+        """
+        # Import on demand to keep flow preprocessing independent of model setup.
+        from .adjustq import AdjustQ
+
+        for name, value in (
+            ('include_daily_flow', include_daily_flow),
+            ('include_inst_flow', include_inst_flow),
+            ('include_sim', include_sim),
+        ):
+            if not isinstance(value, (bool, np.bool_)):
+                raise TypeError(f'{name} must be a boolean.')
+
+        if not include_sim and dt_hours is None and grid is None:
+            dt_hours = self.dt_hours
+
+        return AdjustQ(
+            daily_flow=self.daily_flow if include_daily_flow else None,
+            inst_flow=self.inst_flow if include_inst_flow else None,
+            nwsrfs_sim=self.sim if include_sim else None,
+            blend=blend,
+            interp_type=interp_type,
+            error_tol=error_tol,
+            max_iterations=max_iterations,
+            dt_hours=dt_hours,
+            tolerance=tolerance,
+            grid=grid,
+        ).adjustq
+
     @classmethod
     def load_example(cls, lid:str='NRKW1', **kwargs):
-        '''
-        Generates a :class:`NwsrfsRun` for the package provided example data.
+        """
+        Load and run a bundled example using its calibrated parameters.
 
-        Example data are NWRFC auto calibration results for two locations:
-
-        * **NRKW1**: Nooksack River at North Cedarville, WA (USGS-12210700).  The following models are being utilized: :class:`~nwsrfs_py.nwsrfs.SacSnow`, :class:`~nwsrfs_py.nwsrfs.GammaUh`, :class:`~nwsrfs_py.nwsrfs.Lagk`.
-        * **SFLN2**: Salmon Falls Creek NR San Jacinto NV (USGS 13105000).  The following models are being utilized: :class:`~nwsrfs_py.nwsrfs.SacSnow`, :class:`~nwsrfs_py.nwsrfs.GammaUh`, :class:`~nwsrfs_py.nwsrfs.Chanloss`, :class:`~nwsrfs_py.nwsrfs.Consuse`.
-
-        Any optional arguments associated with :class:`NwsrfsRun`, can be passed.
+        Timesteps and model components are inferred from the bundled inputs.
+        See :doc:`example_basins` for station locations and configurations.
 
         Args:
-            lid (str):  Five letter identifier of example data.  Input can either be ``'NRKW1'`` or ``'SFLN2'``.  Default: ``'NRKW1'``.
-            **kwargs: Optional keyword arguments passed to :class:`NwsrfsRun`. 
+            lid (str): Case-insensitive, five-character station identifier.
+                Available examples are ``'DSBT2'``, ``'FSSO3'``, ``'NRKW1'``,
+                ``'SAKW1'``, ``'SFLN2'``, ``'SNAI1'``, ``'WCHW1'``, and
+                ``'WGCM8'``.
+                Defaults to ``'NRKW1'``.
+            **kwargs: Optional keyword arguments passed to :class:`NwsrfsRun`.
 
                 Common options include:
 
-                * **forcing_adj** (bool | list[str]): Apply monthly climatological adjustments. Default: ``True``. 
-                * **return_inst** (bool): Return instantaneous vs. period-average flow. Default: ``True``. 
-                * **shift_sf** (bool): Shift streamflow forward one timestep. Default: ``True``.
-        '''
+                * **forcing_adj** (bool | list[str]): Apply monthly
+                  climatological forcing adjustments. Defaults to ``True``.
+                * **shift_sf** (bool): Shift streamflow forward one timestep.
+                  Defaults to ``True``.
+
+        Returns:
+            NwsrfsRun: Initialized model with the example simulation completed.
+
+        Raises:
+            ValueError: If ``lid`` is not a recognized station identifier.
+
+        Examples:
+            >>> model = NwsrfsRun.load_example('FSSO3', forcing_adj=False)
+            >>> model.dt_hours
+            6
+        """
 
         lid = lid.upper()
         # Define the mapping within the method to keep it clean
         config = {
+            'DSBT2': 'results_por_01',
+            'FSSO3': 'results_por_01',
             'NRKW1': 'results_por_02',
-            'SFLN2': 'results_por_01'
+            'SAKW1': 'results_por_01',
+            'SFLN2': 'results_por_01',
+            'SNAI1': 'results_por_01',
+            'WCHW1': 'results_por_01',
+            'WGCM8': 'results_por_01',
         }
 
         #Throw an error if the lid argument passed is not recognized.

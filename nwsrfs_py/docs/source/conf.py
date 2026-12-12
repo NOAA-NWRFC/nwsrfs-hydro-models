@@ -13,14 +13,14 @@ sys.path.insert(0, os.path.abspath('../../'))
 project = 'NWSRFSpy'
 copyright = 'Copyright 2025 U.S. Federal Government (in countries where recognized)'
 author = 'Geoffrey Walters PE, Cameron Bracken PhD'
-release = '1.0.0'
+release = '1.1.0'
 
 # -- General configuration ---------------------------------------------------
 # https://www.sphinx-doc.org/en/master/usage/configuration.html#general-configuration
 
 extensions = [
     'sphinx.ext.autodoc',       # Core library to parse docstrings
-    'sphinx.ext.napoleon',      # Support for Google-style docstrings
+    'sphinx.ext.napoleon',      # Support for Google- and NumPy-style docstrings
     'sphinx.ext.viewcode',      # Add links to source code
     'sphinx_autodoc_typehints', # Automatically document type hints
 ]
@@ -30,7 +30,7 @@ autodoc_mock_imports = ['nwsrfs_py.wrapper.nwsrfs_src']
 
 # Napoleon settings (optional but good for explicit Google style)
 napoleon_google_docstring = True
-napoleon_numpy_docstring = False
+napoleon_numpy_docstring = True
 
 autodoc_typehints = 'description'
 autodoc_default_options = {

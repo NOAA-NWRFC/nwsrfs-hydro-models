@@ -1,505 +1,763 @@
-'''
-These class functions replicate the CHPS FEWS AdjustQ tool.
+"""Prepare upstream flow series from observations and simulation.
 
-Used as a preprocessing step to create upstream streamflow timeseries for routing reaches where LAG-K is being optimized
+AdjustQ combines daily mean observations, instantaneous observations, and
+simulated discharge for use in routing and calibration workflows. Its gap
+adjustment and daily-volume correction procedures are based on the CHPS FEWS
+AdjustQ transformations. Use :class:`AdjustQ` to load inputs and access the
+result through :attr:`AdjustQ.adjustq`.
+"""
 
-AdjustQ adjusts observed mean daily discharges using observed instantaneous and simulated discharges. If both observed 
-mean daily and instantaneous data are missing, simulated discharge is used (if available).   
-The process combines two CHPS FEWS transformations:
-
-    1. **AdjustQUsingInstantaneousDischarge**: Corrects simulated discharges based on instantaneous observations.
-    2. **AdjustQUsingMeanDailyDischarge**: Applies additional corrections if mean daily discharges exceed the error tolerance.
-
-Any resulting negative discharge values are set to zero.
-'''
-
-import os, sys, argparse, warnings
+import warnings
+import numbers
 import pandas as pd, numpy as np
-from .simulation import NwsrfsRun as nwsrfs_sim
 from . import utils
 #import pdb; pdb.set_trace()
 
 class _AdjustQPrep:
 
-    '''
-    Internal-only class to create Pandas Series for observed instantaneous data, observed daily data, 
-    and CHPS NWSRFS simulation results. Used within the adjustq class.
+    """Load and validate the sources used by :class:`AdjustQ`.
 
-    Args:
-        daily_flow_path (str): Path to daily average observed streamflow csv provided in a NWRFC autocalb directory [ex: flow_daily_[lid].csv].
-        inst_flow_path (str): Path to instantaneous observed streamflow csv provided in a NWRFC autocalb directory [ex: flow_instantaneous_[lid].csv].
-        ac_run_path (str | None): Optional path to NWRFC autocalibration results directory [ex: 2zone/[lid]/results_por_02].
-    Attributes:
-        obs_daily (pd.Series): The loaded daily observation timeseries. (units: cfs)
-        obs_inst (pd.Series): The loaded instantaneous observation timeseries. (units: cfs)
-        sim (pd.Series): The simulation timeseries (if provided). (units: cfs)
-    '''
+    Omitted sources remain None. Supplied sources become separate Series; DataFrame
+    and Series inputs are copied. Each source must have at least two valid, unique, increasing
+    timestamps and real, nonnegative flow values. Boolean and complex values are
+    rejected. Observation flows may be NaN; simulation must be finite. Daily records
+    must be at midnight, and all sources must use the same timezone convention.
+
+    Index storage is normalized to nanoseconds for pandas alignment without changing
+    clock times, timezones, or the model timestep. Input formats and public arguments
+    are documented on :class:`AdjustQ`.
+    """
 
     def __init__(self,
-                daily_flow_path: str,
-                inst_flow_path: str,
-                ac_run_path: str | None = None):
+                daily_flow: pd.Series | pd.DataFrame | None = None,
+                inst_flow: pd.Series | pd.DataFrame | None = None,
+                nwsrfs_sim: pd.Series | pd.DataFrame | None = None):
         
-        #import observations csvs
-        ob_daily_flow = pd.read_csv(daily_flow_path)
-        ob_daily_flow['date'] = pd.to_datetime(ob_daily_flow[['year','month','day']])
-        ob_daily_flow.set_index('date',inplace=True)
-        self.obs_daily =  ob_daily_flow.flow_cfs
-        
+        if daily_flow is None and inst_flow is None and nwsrfs_sim is None:
+            raise ValueError("At least one of daily_flow, inst_flow, or nwsrfs_sim must be supplied.")
 
-        ob_inst_flow = pd.read_csv(inst_flow_path)
-        ob_inst_flow['datetime'] = pd.to_datetime(ob_inst_flow[['year','month','day','hour']])
-        ob_inst_flow.set_index('datetime',inplace=True)
-        self.obs_inst =  ob_inst_flow.flow_cfs
+        self.obs_daily = self._flow_series(daily_flow, "daily_flow")
+        self.obs_inst = self._flow_series(inst_flow, "inst_flow")
+        self.sim = self._flow_series(nwsrfs_sim, "nwsrfs_sim")
 
-        if ac_run_path is not None:
-            ac_path, ac_run = os.path.split(ac_run_path)
-            ac_sim = nwsrfs_sim(ac_path,ac_run)
-            ac_sim_run = ac_sim.sim
-        else:
-            ac_sim_run = None
-        self.sim = ac_sim_run
-        
+        series = [(name, flow) for name, flow in (
+            ("obs_daily", self.obs_daily), ("obs_inst", self.obs_inst), ("sim", self.sim)
+        ) if flow is not None]
+        for name, flow in series:
+            self._validate_flow_series(flow, name, allow_missing=name != "sim")
+            # Match datetime storage units for merging; leave clock times unchanged.
+            flow.index = flow.index.as_unit('ns')
+        # Normalizing leaves the index unchanged only when every time is midnight.
+        if self.obs_daily is not None and not self.obs_daily.index.equals(self.obs_daily.index.normalize()):
+            raise ValueError("obs_daily timestamps must be at midnight.")
+        # The set must contain one timezone convention, including naive (None).
+        if len({str(flow.index.tz) for _, flow in series}) != 1:
+            raise ValueError("obs_daily, obs_inst, and sim must use the same timezone.")
+
+    @staticmethod
+    def _validate_flow_series(flow: pd.Series, name: str, allow_missing: bool):
+        """Validate a loaded source's timestamps and numeric flow values.
+
+        Require at least two rows and a DatetimeIndex with no NaT, duplicate, or reversed
+        timestamps. Reject nonnumeric, boolean, complex, infinite, and negative values.
+        With ``allow_missing=True``, exclude NaN observations from the value checks;
+        otherwise require every value to be finite. Do not modify the Series.
+        """
+        if len(flow) < 2:
+            raise ValueError(f"{name} must contain at least two rows.")
+        if not isinstance(flow.index, pd.DatetimeIndex):
+            raise TypeError(f"{name} must have a DatetimeIndex.")
+        if flow.index.hasnans:
+            raise ValueError(f"{name} index must not contain NaT.")
+        if flow.index.has_duplicates or not flow.index.is_monotonic_increasing:
+            raise ValueError(f"{name} timestamps must be unique and sorted in increasing order.")
+        if (not pd.api.types.is_numeric_dtype(flow.dtype)
+                or pd.api.types.is_bool_dtype(flow.dtype)
+                or pd.api.types.is_complex_dtype(flow.dtype)):
+            raise TypeError(f"{name} must contain real numeric flow values, not booleans.")
+        values = flow.to_numpy(dtype=float, na_value=np.nan)
+        checked = values[~np.isnan(values)] if allow_missing else values
+        if not np.all(np.isfinite(checked)):
+            raise ValueError(f"{name} must contain only finite flow values"
+                             + (" or missing observations." if allow_missing else "."))
+        if not utils._validate_positive_values(checked, allow_zero=True):
+            raise ValueError(f"{name} flow values must be non-negative (zero is allowed).")
+
+    @staticmethod
+    def _flow_series(source, argument: str) -> pd.Series | None:
+        """Copy a Series or the first DataFrame column; reject file inputs."""
+        if source is None:
+            return None
+        if isinstance(source, pd.DataFrame):
+            if source.shape[1] == 0:
+                raise ValueError(f"{argument} DataFrame must contain a flow column.")
+            source = source.iloc[:, 0]
+        if not isinstance(source, pd.Series):
+            raise TypeError(f"{argument} must be a pandas Series, DataFrame, or None; paths are not supported.")
+        return source.copy(deep=True)
+
 class AdjustQ(_AdjustQPrep):
 
-    '''
-    Class to perform an equivalent CHPS FEWS AdjustQ calculation, inheriting from :class:`_AdjustQPrep`. 
-    
-    Intended to be used within the NWRFC autocalibration folder/data structure. Uses two different 
-    procedures to determine if observed instantaneous or simulated data is used to shape daily average observed streamflow: 
+    """Combine observed and simulated discharge into an upstream flow series.
 
-        * One to correct for small gaps in observed instantaneous data.
-        * Another method for correcting large gaps in observed instantaneous data. 
+    Supply any combination of daily observations, instantaneous observations, and
+    simulation. Instantaneous observations take priority, simulation fills gaps,
+    and daily means supply remaining values. Where the required inputs exist,
+    AdjustQ shapes gaps using simulation and corrects flows to observed daily means.
 
-    The ``blend`` input variable defines which procedure to use.  If both observed mean daily and instantaneous data is missing, 
-    simulated discharge is used (if available). 
+    Parameters
+    ----------
+    daily_flow : pandas.Series, pandas.DataFrame or None, optional
+        Daily mean observed discharge, as a datetime-indexed Series or DataFrame.
+        Default is None.
+    inst_flow : pandas.Series, pandas.DataFrame or None, optional
+        Instantaneous observed discharge, as a datetime-indexed Series or DataFrame.
+        Default is None.
+    nwsrfs_sim : pandas.Series, pandas.DataFrame or None, optional
+        Simulated discharge, as a datetime-indexed Series or DataFrame. Default is None.
+    blend : int, optional
+        Threshold separating short and long observation gaps, and the number of
+        timesteps used to blend simulation toward each end of a long gap. Gap
+        length counts intervals between observations. Zero disables gap adjustment.
+        Default is 10.
+    interp_type : {'ratio', 'difference'}, optional
+        How to adjust simulation across short observation gaps: interpolate
+        observed-to-simulated ratios or observed-minus-simulated differences.
+        Default is 'ratio'.
+    error_tol : float, optional
+        Controls how closely adjusted daily averages must match observed daily
+        means before iterative correction stops. Expressed as a fraction:
+        0.01 means 1%. Default is 0.01.
+    max_iterations : int, optional
+        Maximum number of rescaling passes used to match observed daily means.
+        Correction stops when the tolerance is met or this limit is reached.
+        Zero disables daily correction. Default is 15.
+    grid : pandas.DatetimeIndex, optional
+        Exact output timestamps when nwsrfs_sim is omitted. Must contain at least
+        two regularly spaced timestamps with a supported whole-hour timestep and
+        the same timezone as observations. Offsets from midnight are supported.
+        The timestep is inferred; dt_hours must be omitted.
+    tolerance : str or pandas.Timedelta, optional
+        Nearest instantaneous observation matching tolerance, inclusive. Default
+        is "15min". Must be nonnegative; zero requires exact timestamps.
+    dt_hours : int or None, optional
+        Output timestep in hours: 1, 2, 3, 4, 6, 8, 12, or 24. Inferred from
+        simulation or grid when omitted; required when neither is supplied. An
+        explicit value is only allowed without simulation or grid. Default is None.
 
-    Args:
-        daily_flow_path (str): Path to daily average observed streamflow csv provided in a NWRFC autocalb directory.
-        inst_flow_path (str): Path to instantaneous observed streamflow csv provided in a NWRFC autocalb directory.
-        ac_run_path (str | None): Optional path to NWRFC autocalibration results directory.
-        blend (int): Threshold for determining how many time steps of missing observed instantaneous data constitutes a "large gap". Default: 10.
-        interp_type (str): Correction procedure used to correct simulated discharges for missing gaps smaller than the blend threshold. 
-            Accepts ``'ratio'`` or ``'difference'``. Default: ``'ratio'``.
-            
-            * **ratio**: Correction factor is based on the ratio between observed and simulated discharges.
-            * **difference**: Correction value is based on the difference between observed and simulated discharges.
-        
-        error_tol (float): Percent tolerance that the instantaneous daily average must match the observed daily flow average. Default: 0.01.
-        max_iterations (int): Maximum number of iterations to adjust the instantaneous daily average to match the observed daily flow. Default: 15
-    Attributes:
-        obs_daily (pd.Series): Daily observation streamflow timeseries. (units: cfs)
-        obs_inst (pd.Series): Instantaneous observation streamflow timeseries. (units: cfs)
-        sim (pd.Series): Simulation streamflow timeseries (if provided). (units: cfs)
-    '''
+    Attributes
+    ----------
+    obs_daily : pandas.Series or None
+        Loaded daily observations in cfs.
+    obs_inst : pandas.Series or None
+        Loaded instantaneous observations in cfs.
+    sim : pandas.Series or None
+        Loaded simulation in cfs.
+
+    Notes
+    -----
+    At least one source is required. Supplied inputs must have at least two rows,
+    unique increasing timestamps, and nonnegative numeric flows. Missing observed
+    flows are allowed; simulation must be finite and regularly spaced. Use the same
+    timezone convention across sources. Naive timestamps remain naive.
+
+    .. rubric:: Series and DataFrame inputs
+
+    Use a pandas ``DatetimeIndex`` and discharge in cfs. Series names are arbitrary.
+    For DataFrames, the first column is used and additional columns are ignored.
+    Daily observations must be indexed at midnight. Inputs are copied and either
+    type can be used independently for each source. :class:`NwsrfsRun` has access
+    to AdjustQ via ``NwsrfsRun.adjustq()``.
+
+    .. rubric:: Output
+
+    Access :attr:`adjustq` for a cached pandas Series in cfs. The regular output grid
+    uses ``grid`` exactly when supplied; otherwise it covers all supplied source
+    periods, including complete daily-observation dates. Simulation determines
+    alignment when supplied; without simulation or a grid it aligns to midnight. 
+    Simulation is not extrapolated beyond its original coverage.
+
+    Instantaneous observations are matched within ``tolerance`` of each grid point;
+    zero instantaneous values are treated as unavailable. Daily correction may
+    rescale selected observations. At 24 hours, enabled daily correction assigns
+    available observed daily means directly. Negative calculated flows are clipped
+    to zero. With only one source, values are mapped to the grid without correction.
+
+    .. rubric:: Missing data
+
+    Missing output values remain NaN; timestamps are never dropped to hide gaps.
+    A UserWarning reports the number of missing timesteps once per calculation.
+    Reading the cached :attr:`adjustq` result does not repeat the warning.
+
+    Examples
+    --------
+    Run the bundled example, with or without simulation (these data use six hours):
+
+    >>> from nwsrfs_py.adjustq import AdjustQ
+    >>> model = AdjustQ.load_example()
+    >>> flow = model.adjustq
+    >>> observed_model = AdjustQ.load_example(sim=False, dt_hours=6)
+
+    See :doc:`adjust_flow` for custom inputs and observation-only grids.
+    """
 
     def __init__(self,
-                daily_flow_path: str,
-                inst_flow_path: str,
-                ac_run_path: str | None = None,
-                blend: int=10,
-                interp_type:  str='ratio',
-                error_tol: float=0.01,
-                max_iterations: int=15):
+                daily_flow: pd.Series | pd.DataFrame | None = None,
+                inst_flow: pd.Series | pd.DataFrame | None = None,
+                nwsrfs_sim: pd.Series | pd.DataFrame | None = None,
+                blend: int = 10,
+                interp_type: str = 'ratio',
+                error_tol: float = 0.01,
+                max_iterations: int = 15,
+                dt_hours: int | None = None,
+                *, tolerance="15min", grid=None):
         
         #Get input timeseries 
-        super().__init__(daily_flow_path, inst_flow_path, ac_run_path)
+        super().__init__(daily_flow, inst_flow, nwsrfs_sim)
 
         #Set options
-        if interp_type == 'ratio' or interp_type == 'difference':
+        if isinstance(interp_type, str) and interp_type in ('ratio', 'difference'):
             self.interp_type = interp_type
         else:
             msg = "interp_type input must be either 'ratio' or 'difference'.  Default is 'ratio'"
             raise ValueError(msg)
-        self.blend = int(blend)
-        self.error_tol = error_tol
-        self.max_iterations = int(max_iterations)
+        self.blend = self._nonnegative_integer(blend, "blend")
+        self.max_iterations = self._nonnegative_integer(max_iterations, "max_iterations")
+        if (isinstance(error_tol, (bool, np.bool_))
+                or not isinstance(error_tol, numbers.Real)
+                or not np.isfinite(error_tol) or error_tol < 0):
+            raise ValueError("error_tol must be a finite, non-negative number.")
+        self.error_tol = float(error_tol)
+        self._grid = None
+        if grid is not None:
+            if self.sim is not None:
+                raise ValueError("grid is only supported without nwsrfs_sim")
+            if not isinstance(grid, pd.DatetimeIndex):
+                raise TypeError("grid must be a DatetimeIndex")
+            if len(grid) < 2 or grid.hasnans or not grid.is_unique or not grid.is_monotonic_increasing:
+                raise ValueError("grid must contain at least two unique, increasing timestamps without NaT")
+            for source in (self.obs_daily, self.obs_inst):
+                if source is not None and str(source.index.tz) != str(grid.tz):
+                    raise ValueError("grid and observations must use the same timezone")
+            self._grid = grid.as_unit("ns").copy()
+        self.dt_hours = self._resolve_dt_hours(dt_hours)
+        self.tolerance = utils._sampling_tolerance(tolerance)
 
         #Set raw_output to None until run function is executed
         self.__raw_output = None
 
+    @staticmethod
+    def _nonnegative_integer(value, name: str) -> int:
+        """Accept whole numeric scalars without silently truncating fractions."""
+        if (isinstance(value, (bool, np.bool_))
+                or not isinstance(value, numbers.Real)
+                or not np.isfinite(value) or value < 0 or value != int(value)):
+            raise ValueError(f"{name} must be a non-negative integer.")
+        return int(value)
+
+    def _resolve_dt_hours(self, dt_hours) -> int:
+        """Validate an explicit timestep or infer it exclusively from an index.
+
+        Without simulation or grid, dt_hours is required. With either index,
+        dt_hours is forbidden and every interval must match the inferred,
+        supported whole-hour timestep.
+        """
+        index = self.sim.index if self.sim is not None else self._grid
+        # Without a grid/simulation there is no spacing to infer; require an explicit value.
+        if index is None:
+            if dt_hours is None:
+                raise ValueError("dt_hours is required when neither simulation nor grid is supplied.")
+            return int(utils._integer_hours(
+                self._nonnegative_integer(dt_hours, "dt_hours"), "dt_hours"
+            ))
+
+        # With an index, inference is exclusive: even a matching explicit timestep is rejected.
+        if dt_hours is not None:
+            raise ValueError("dt_hours cannot be supplied with grid or nwsrfs_sim; the timestep is inferred")
+
+        intervals = index[1:] - index[:-1]
+        inferred = intervals[0] / pd.Timedelta(hours=1)
+        dt_hours = int(utils._integer_hours(
+            self._nonnegative_integer(inferred, "dt_hours"), "dt_hours"
+        ))
+        # One interval determines the candidate step; every interval must agree.
+        if not (intervals == pd.Timedelta(hours=dt_hours)).all():
+            source = "sim" if self.sim is not None else "grid"
+            raise ValueError(
+                f"{source} timestamps must step by exactly {dt_hours} hour(s) "
+                "with no gaps, duplicates, or reversed timestamps."
+            )
+        return dt_hours
+
+    def _build_output_grid(self) -> pd.DatetimeIndex:
+        """Cover the represented periods of all sources on one regular grid.
+
+        Use the simulation phase (offset from the midnight-aligned timestep grid), or
+        zero phase without simulation. Daily records represent complete dates. On a
+        midnight-aligned subdaily grid, their bounds run from one step after the first
+        midnight through the midnight following the last date. With nonzero phase, use
+        the samples inside each calendar day. At 24 hours use one phase-aligned sample
+        per date.
+
+        Take the earliest represented start and latest represented end, then round
+        outward to the selected phase. Observation timestamps with NaN values still
+        contribute bounds. Instantaneous and simulation coverage use their original
+        first and last timestamps; grid expansion does not extrapolate source values.
+        """
+        # An explicit grid sets both extent and phase, including offsets from midnight.
+        if self._grid is not None:
+            return self._grid.copy()
+        step = pd.Timedelta(hours=self.dt_hours)
+        day = pd.Timedelta(days=1)
+        phase = pd.Timedelta(0)  # Without simulation, anchor the grid to midnight.
+        if self.sim is not None:
+            # Preserve offsets such as 06:00/18:00 on a 12-hour grid.
+            phase = (self.sim.index[0] - self.sim.index[0].normalize()) % step
+
+        bounds = []
+        if self.obs_daily is not None:
+            first = self.obs_daily.index[0]
+            last = self.obs_daily.index[-1]
+            if self.dt_hours < 24 and phase == pd.Timedelta(0):
+                # Daily intervals end at the following midnight, including the final day.
+                bounds.append((first + step, last + day))
+            else:
+                # Shifted and 24-hour samples stay within each represented date.
+                bounds.append((first + phase, last + day - step + phase))
+        for source in (self.obs_inst, self.sim):
+            if source is not None:
+                bounds.append((source.index[0], source.index[-1]))
+
+        begin = min(first for first, _ in bounds)
+        end = max(last for _, last in bounds)
+        # Round outward to cover all sources: begin at/before, end at/after.
+        anchor = begin.normalize() + phase
+        begin = anchor + (begin - anchor).floor(step)
+        end = anchor + (end - anchor).ceil(step)
+        return pd.date_range(begin, end, freq=step, name='datetime_local_tz', unit='ns')
+
+    def _format_daily_flow(self, grid: pd.DatetimeIndex) -> pd.Series:
+        """Map daily means to a caller-supplied regular grid.
+
+        Midnight-aligned subdaily samples at midnight belong to the previous
+        daily record. Other subdaily samples and all 24-hour samples use their
+        calendar date. Missing dates and dates outside daily coverage remain NaN.
+        An omitted source returns an all-NaN Series. Inputs are not modified.
+        """
+        if self.obs_daily is None:
+            return pd.Series(np.nan, index=grid, name='daily_flow')
+        dates = grid.normalize()
+        if self.dt_hours < 24:
+            # Midnight uses the previous daily record; output timestamps stay unchanged.
+            dates = dates.where(grid != dates, dates - pd.Timedelta(days=1))
+        # Look up one value per grid row, repeating daily means and retaining missing dates.
+        values = self.obs_daily.reindex(dates).to_numpy(dtype=float, na_value=np.nan)
+        # Attach lookup values to output timestamps, not the daily lookup dates.
+        return pd.Series(values, index=grid, name='daily_flow')
+
+    def _format_inst_flow(self, grid: pd.DatetimeIndex) -> pd.Series:
+        """Snap validated observations to a caller-supplied regular grid.
+
+        Use the nearest timestamp within ``self.tolerance``, inclusive; ties favor the
+        earlier timestamp. Missing or zero selected flow remains NaN rather than
+        choosing a farther positive observation. An omitted source returns NaN
+        at every grid point. Inputs are not modified.
+        """
+        if self.obs_inst is None:
+            return pd.Series(np.nan, index=grid, name='observed')
+        formatted = utils._nearest_flow(
+            grid, self.obs_inst.rename('observed'), tolerance=self.tolerance,
+        )
+        # Reject unavailable values after matching; do not seek a farther observation.
+        return formatted.where(formatted > 0)
+
+    def _format_sim_flow(self, grid: pd.DatetimeIndex) -> pd.Series:
+        """Align simulation to a caller-supplied regular grid without extension.
+
+        Preserve supplied values at matching timestamps. Other timestamps remain
+        NaN; no interpolation or extrapolation is performed. An omitted source
+        returns an all-NaN Series. Inputs are not modified.
+        """
+        if self.sim is None:
+            return pd.Series(np.nan, index=grid, name='simulated')
+        # Grid expansion leaves simulation unavailable outside its supplied period.
+        return self.sim.reindex(grid).copy().rename('simulated')
+
     @property
     def adjustq(self) -> pd.Series:
+        """Return adjusted flow, calculating and caching it on first access.
 
+        Returns
+        -------
+        pandas.Series
+            Discharge in cfs, named ``AdjustQ_Inst``, on the shared DatetimeIndex named
+            ``datetime_local_tz``. Missing values remain NaN. Subsequent property reads
+            reuse this Series without repeating calculation or warnings. Call
+            :meth:`adjustq_calc` to explicitly recalculate.
         """
-        This function detects if a simulation timeseries is provided and uses the appropriate 
-        AdjustQ calculation
-        
-            a. :meth:`.AdjustQ.adjustq_calc` is used if NWRFC autocalibration simulation (``sim``) is provided.
-            b. Otherwise :meth:`.AdjustQ.inst_mean_q_merge` is used.
-
-        Returns a pd.Series.
-        """
-
-        #Get adjustq 
-        if (self.sim is not None) & (self.__raw_output is None):
+        if self.__raw_output is None:
             self.adjustq_calc()
-        elif self.__raw_output is None:
-            self.inst_mean_q_merge()
-
         return self.__raw_output
 
 
     def _adjustq_inst_smallgaps(self,obs_sim_working,gap_list):
 
+        """Adjust simulation within observation gaps shorter than ``blend``.
+
+        Parameters
+        ----------
+        obs_sim_working : pandas.DataFrame
+            Shared regular grid with ``simulated``, ``Inst_Ratio``, ``Inst_Difference``,
+            and ``AdjustQ_Inst`` columns. Updated in place.
+        gap_list : pandas.DataFrame
+            Gaps in chronological order, indexed by their ending observation. The
+            ``Period_Gap`` column counts timestep intervals between observed endpoints.
+
+        Returns
+        -------
+        pandas.DataFrame
+            The working frame with interior gap values adjusted.
+
+        Notes
+        -----
+        Require simulation support throughout the gap; otherwise leave it for the
+        caller's source fallback. Interpolate endpoint ratios or differences linearly.
+        Use difference interpolation when requested, when either endpoint ratio is
+        nonfinite, when their absolute difference exceeds 2, or when either exceeds 5.
+        Only interior samples change; preserve both observed endpoints.
         """
-        Steps to fill in missing data where the gap is < blend parameter.
 
-        This procedure uses observed instantaneous discharges to correct simulated discharges. 
-        If observed data exists, it replaces the simulated value. If not, it calculates a corrected value.
+        for end, row in gap_list.iterrows():
+            start = end - pd.Timedelta(hours=row.Period_Gap * self.dt_hours)
+            interp_period = obs_sim_working.loc[start:end]
+            # The shared grid may extend beyond simulation; unsupported gaps use fallback.
+            if interp_period.simulated.isna().any():
+                continue
+            start_ratio = interp_period.Inst_Ratio.iloc[0]
+            end_ratio = interp_period.Inst_Ratio.iloc[-1]
 
-        **Correction Methods:**
-        
-        * **Ratio Option**: Correction factor based on the ratio between observed/simulated at start/end of gap.
-        * **Difference Option**: Correction based on the difference between observed/simulated.
-
-        **Special Case:**
-        The program overrides the configured method and uses **difference** interpolation if:
-        1. The ratio between start and end ratios exceeds 2.
-        2. Either ratio is greater than 5.
-
-        Args:
-            obs_sim_working (pd.DataFrame): Internal working DataFrame used to build the adjustq timeseries.
-            gap_list (pd.DataFrame): Internal DataFrame used to identify periods with small gaps.
-            
-        Returns:
-            pd.DataFrame: The updated working DataFrame with small gaps filled.
-        """
-
-        for index, row in gap_list.iterrows():
-                #Grab the period with the missing values
-                end=index
-                periods=row.Period_Gap
-                start=end-pd.Timedelta(periods*6, unit='h')
-                interp_period=obs_sim_working.loc[start:end].copy()
-
-                #Check if the ratio tolerance limits are violated
-                start_ratio=interp_period.iloc[0].Inst_Ratio
-                end_ratio=interp_period.iloc[-1].Inst_Ratio
-
-                ratio_check1=abs(start_ratio-end_ratio)>2
-                ratio_check2=max(start_ratio,end_ratio)>5
-
-                #If interpolation type is difference or if ratio check are violated use the difference method
-                if (self.interp_type[0].lower()=='d') | (ratio_check1) | (ratio_check2):
-                    #print('Difference Procedure Initiated')
-                    interp_period['Inst_Difference']=interp_period.Inst_Difference.interpolate()
-                    interp_period['AdjustQ_Inst']=interp_period.simulated+interp_period.Inst_Difference
-                #If not using difference interpolation method, use the ratio method
-                elif self.interp_type[0].lower()=='r':
-                    #print('Ratio Procedure Initiated')
-                    interp_period['Inst_Ratio']=interp_period.Inst_Ratio.interpolate()
-                    interp_period['AdjustQ_Inst']=interp_period.simulated*interp_period.Inst_Ratio
-                #If you get here, an erroneous interpolation type was selected 
-                else:
-                    msg = "Interp method must be 'ratio' or 'difference', got '{self.interp_type}'."
-                    raise ValueError(msg)
-
-                #Add the interpolated data to the obs_sim_working dataframe
-                obs_sim_working.loc[start:end,['AdjustQ_Inst']]=interp_period.loc[start:end,['AdjustQ_Inst']]
+            # Avoid unstable ratios, including division by zero simulated flow.
+            use_difference = (
+                self.interp_type == 'difference'
+                or not np.isfinite(start_ratio)
+                or not np.isfinite(end_ratio)
+                or abs(start_ratio - end_ratio) > 2
+                or max(start_ratio, end_ratio) > 5
+            )
+            if use_difference:
+                correction = np.linspace(interp_period.Inst_Difference.iloc[0],
+                                         interp_period.Inst_Difference.iloc[-1],
+                                         len(interp_period))
+                adjusted = interp_period.simulated + correction
+            else:
+                correction = np.linspace(start_ratio, end_ratio, len(interp_period))
+                adjusted = interp_period.simulated * correction
+            # Fill only the gap interior, preserving its observed endpoints.
+            interior = interp_period.index[1:-1]
+            obs_sim_working.loc[interior, 'AdjustQ_Inst'] = adjusted.loc[interior]
 
         return obs_sim_working
 
 
-    #Steps to fill in missing data where the gap is < blend parameter
     def _adjustq_inst_largegaps(self,obs_sim_working:pd.DataFrame,gap_list:pd.DataFrame):
 
-        '''
-        Steps to fill in missing data where the gap is > blend parameter 
+        """Blend simulation within observation gaps of at least ``blend`` steps.
+
+        Parameters
+        ----------
+        obs_sim_working : pandas.DataFrame
+            Shared regular grid with ``simulated``, ``Inst_Difference``, and
+            ``AdjustQ_Inst`` columns. Updated in place.
+        gap_list : pandas.DataFrame
+            Chronological gaps indexed by their ending observation. ``Period_Gap``
+            counts timestep intervals between observed endpoints.
+
+        Returns
+        -------
+        pandas.DataFrame
+            The working frame with supported interior blend values updated.
+
+        Notes
+        -----
+        Apply each endpoint's observed-minus-simulated difference with a linear weight
+        that declines to zero over ``blend`` timesteps. Apply the back window before
+        the front window; the front window takes precedence in their overlap. Skip
+        endpoints with missing differences. Update only interior samples with simulation
+        support, preserving observed endpoints even when the windows reach them.
+        With ``blend=0``, return unchanged and let the caller apply source fallback.
+        """
         
-        When the gap in observed data is too large to fill with interpolation, this procedure 
-        uses a "blend" method to ensure a smooth transition. It blends the difference 
-        between the simulated and observed discharge at the start and end of the gap over 
-        the specified ``blend`` steps.
+        # Leave gaps for ordinary simulation/daily fallback when blending is disabled.
+        if self.blend == 0:
+            return obs_sim_working
 
-        Args:
-            obs_sim_working (pd.DataFrame): Internal working DataFrame which is used to build the adjustq timeseries
-            gap_list (pd.DataFrame): Internal DataFrame used to identify periods with large gaps 
-        Returns:
-            pd.DataFrame: The updated working DataFrame with large gaps filled.
-        '''
-        
-        #Steps to fill in missing data where the gap is > blend parameter 
-        for index, row in gap_list.iterrows():
+        step = pd.Timedelta(hours=self.dt_hours)
+        for end, row in gap_list.iterrows():
+            start = end - row.Period_Gap * step
 
-                #Pull back end of the blend period
-                end=index
-                end_blend=end-pd.Timedelta(self.blend*6, unit='h')
-                end_blend_period=obs_sim_working.loc[end_blend:end].copy()
-                end_blend_period.reset_index(inplace=True)
-                #Get the difference to blend
-                end_diff=end_blend_period.iloc[-1].Inst_Difference
-                #Blend the difference over the specified blend period
-                end_blend_period['AdjustQ_Inst']=end_blend_period.simulated+(end_blend_period.index/self.blend)*end_diff
-                end_blend_period.set_index('datetime_local_tz',inplace=True)
+            # Two blend windows can overlap when the gap is less than 2 * blend.
+            # Apply back then front so the front correction wins in the overlap.
+            end_period = obs_sim_working.loc[end - self.blend * step:end]
+            # Exclude both observations, even when blend equals the gap length.
+            end_period = end_period.loc[
+                (end_period.index > start) & (end_period.index < end)
+                & end_period.simulated.notna()
+            ]
+            end_diff = obs_sim_working.loc[end, 'Inst_Difference']
+            # Each endpoint needs its own simulation value to anchor a correction.
+            if pd.notna(end_diff):
+                # Timestamp subtraction gives duration; divide by step for interval count.
+                weights = 1 - (end - end_period.index) / step / self.blend
+                obs_sim_working.loc[end_period.index, 'AdjustQ_Inst'] = (
+                    end_period.simulated + weights * end_diff
+                )
 
-                #Add the interpolated data to the obs_sim_working dataframe
-                obs_sim_working.loc[end_blend:end,['AdjustQ_Inst']]=end_blend_period.loc[:,['AdjustQ_Inst']]
+            start_period = obs_sim_working.loc[start:start + self.blend * step]
+            start_period = start_period.loc[
+                (start_period.index > start) & (start_period.index < end)
+                & start_period.simulated.notna()
+            ]
+            start_diff = obs_sim_working.loc[start, 'Inst_Difference']
+            # The start can supply a correction even if the end cannot.
+            if pd.notna(start_diff):
+                weights = 1 - (start_period.index - start) / step / self.blend
+                obs_sim_working.loc[start_period.index, 'AdjustQ_Inst'] = (
+                    start_period.simulated + weights * start_diff
+                )
 
-                periods=row.Period_Gap
-
-                #Pull front end of the blend period
-                start=end-pd.Timedelta(periods*6, unit='h')
-                start_blend=start+pd.Timedelta(self.blend*6, unit='h')
-                start_blend_period=obs_sim_working.loc[start:start_blend].copy()
-                start_blend_period.reset_index(inplace=True)
-                #Get the difference to blend
-                start_diff=start_blend_period.iloc[0].Inst_Difference
-                #Blend the difference over the specified blend period
-                start_blend_period['AdjustQ_Inst']=start_blend_period.simulated+(1-start_blend_period.index/self.blend)*start_diff
-                start_blend_period.set_index('datetime_local_tz',inplace=True)
-
-                #Add the interpolated data to the obs_sim_working dataframe
-                obs_sim_working.loc[start:start_blend,['AdjustQ_Inst']]=start_blend_period.loc[:,['AdjustQ_Inst']]    
-        
         return obs_sim_working
 
     def _adjustq_daily(self,obs_sim_working:pd.DataFrame):
 
-        '''
-        Corrects simulated discharge using mean daily discharge values.
+        """Correct selected flows to the observed daily means.
 
-        This iterative procedure scales the instantaneous discharge so that its daily average 
-        matches the observed daily average. It repeats until the error is within the 
-        specified tolerance (``error_tol``) or ``max_iterations`` is reached.
+        Parameters
+        ----------
+        obs_sim_working : pandas.DataFrame
+            Nonempty regular output grid with an ``AdjustQ_Inst`` column. It may contain
+            NaN flows and incomplete boundary days. Updated in place. The caller invokes
+            this method only when daily observations and another source are supplied.
 
-        Args:
-            obs_sim_working (pd.DataFrame): Internal working DataFrame which is used to build the adjustq timeseries.
-        Returns:
-            pd.DataFrame: The updated working DataFrame with daily volume corrections applied.
+        Returns
+        -------
+        pandas.DataFrame
+            The working frame after daily correction. Final negative-flow clipping is
+            performed by :meth:`adjustq_calc`.
 
-        '''
+        Notes
+        -----
+        At 24 hours, assign available daily observations directly by calendar date and
+        retain fallback values where observations are missing. ``max_iterations=0``
+        bypasses this assignment as well as subdaily correction.
 
-        i = 1
-        max_error=self.error_tol+1
-        while (i < self.max_iterations+1) & (self.error_tol<max_error):
-            #print(i)
+        For midnight-aligned subdaily grids, a complete day uses ``k + 1`` samples,
+        where ``k = 24 // dt_hours``. Give the two midnight endpoints half weight and
+        interior samples full weight, then divide by k. Interior timestamps receive
+        their day's observed-to-calculated ratio; midnight samples receive the mean of
+        the available adjacent-day ratios.
 
-            #Get Daily Average simulated flow considering both 00:00 time values on either end (given half weight).
-            daily_avg=pd.DataFrame((obs_sim_working.AdjustQ_Inst.rolling(5,center=True).sum()+obs_sim_working.AdjustQ_Inst.rolling(3,center=True).sum())/8)
-            #12z time has the correct daily weighted average flow
-            daily_avg=daily_avg.loc[daily_avg.index.hour==12]
-            daily_avg.rename(columns={'AdjustQ_Inst':'Daily_Sim'},inplace=True)
-            #Remove any Na values
-            daily_avg=daily_avg.loc[~daily_avg.Daily_Sim.isna()]
-            #change timestep to daily
-            daily_avg=daily_avg.resample('1D').sum()
-            #Pull observed daily data
-            daily_avg['Daily_Obs']=self.obs_daily.loc[self.obs_daily.index.isin(daily_avg.index)]
-            #Get the daily ratio to adjust the instantaneous flow
-            daily_avg['Daily_Ratio']=daily_avg.Daily_Obs.divide(daily_avg.Daily_Sim)
-            #Get the pbias to track the tolerance
-            daily_avg['Pbias']=abs((daily_avg.Daily_Sim-daily_avg.Daily_Obs)/daily_avg.Daily_Sim)
-            
-            #Convert the index to a include a hour timestep.  
-            daily_avg.index=daily_avg.index+pd.Timedelta(12, unit='h')
+        For grids without exact midnight samples, use calendar-day arithmetic means
+        only for dates with k samples. In both branches, skip days with missing samples,
+        nonfinite or nonpositive calculated means, or missing daily observations. NaN
+        flows remain NaN. Valid neighboring days may still adjust a shared midnight.
 
-            #Add the daily ratio to the obs_sim_working dataframe set at non 00:00 time values
-            #For the 00:00 time use average of the two days
-            obs_sim_working['Daily_Ratio']=daily_avg.Daily_Ratio
-            obs_sim_working['Daily_Ratio']=obs_sim_working.Daily_Ratio.interpolate(method='nearest',limit=1,limit_direction='both')
-            obs_sim_working['Daily_Ratio']=obs_sim_working.Daily_Ratio.interpolate(limit_direction='both',limit=2)
+        Each pass measures ``abs(calculated - observed) / calculated`` before applying
+        its correction ratios. Stop after the pass when the largest eligible error is
+        within ``error_tol``, when no eligible days remain, or at ``max_iterations``.
+        The final clipped output is not guaranteed to meet the tolerance for every day.
+        """
 
-            #update the instant flow values using the ratio
-            daily_index = obs_sim_working.loc[obs_sim_working.Daily_Ratio.notna()].index
-            obs_sim_working.loc[daily_index,'AdjustQ_Inst']=obs_sim_working.loc[daily_index,'AdjustQ_Inst']*obs_sim_working.loc[daily_index,'Daily_Ratio']
+        if self.max_iterations == 0:
+            return obs_sim_working
 
-            i += 1
-            max_error=daily_avg.Pbias.max()
-            #print(max_error)
-            
+        index = obs_sim_working.index
+        dates = index.normalize()
+        if self.dt_hours == 24:
+            # A daily observation is already the target daily mean. Match by
+            # date so phase-shifted daily timestamps receive the same treatment.
+            observed = self.obs_daily.reindex(dates).to_numpy(dtype=float, na_value=np.nan)
+            available = ~np.isnan(observed)
+            obs_sim_working.loc[available, 'AdjustQ_Inst'] = observed[available]
+            return obs_sim_working
+
+        # Short subdaily grids cannot supply a daily correction. In particular,
+        # do not let _daily_mean interpret a lone subdaily sample as a daily value.
+        if len(index) < 24 // self.dt_hours:
+            return obs_sim_working
+
+        is_midnight = index == dates  # One boolean per timestamp.
+        q = obs_sim_working.AdjustQ_Inst.to_numpy(dtype=float, na_value=np.nan).copy()
+        for _ in range(self.max_iterations):
+            means = utils._daily_mean(pd.Series(q, index=index, name='AdjustQ_Inst'))
+            correction_dates = means.index
+            daily_mean = means.to_numpy()
+            # Align targets to complete days; absent observations become NaN.
+            observed = self.obs_daily.reindex(correction_dates).to_numpy(dtype=float, na_value=np.nan)
+            # One eligibility flag per day; NaN fails the finite check.
+            valid = np.isfinite(daily_mean) & (daily_mean > 0) & np.isfinite(observed)
+            # Stop only when no days can be corrected; skip individual invalid days.
+            if not valid.any():
+                break
+            day_ratios = pd.Series(np.nan, index=correction_dates)
+            day_ratios.iloc[np.flatnonzero(valid)] = observed[valid] / daily_mean[valid]
+            max_error = np.max(np.abs((daily_mean[valid] - observed[valid]) / daily_mean[valid]))
+
+            # Map each sample to its calendar day's ratio.
+            # Reindexing supplies NaN for days without a correction ratio.
+            ratios = day_ratios.reindex(dates).to_numpy(copy=True)
+            if is_midnight.any():
+                # Midnight combines available ratios from adjacent calendar days.
+                boundary = (
+                    # Include absent dates and the final midnight before averaging.
+                    day_ratios.reindex(dates.unique())
+                    .rolling(window=2, min_periods=1)  # Either adjacent ratio is enough.
+                    .mean()
+                    .reindex(dates)  # Repeat each boundary ratio for its day's samples.
+                    .to_numpy()
+                )
+                ratios[is_midnight] = boundary[is_midnight]
+            usable = np.isfinite(ratios)
+            q[usable] *= ratios[usable]
+            if max_error <= self.error_tol:
+                break
+
+        obs_sim_working['AdjustQ_Inst'] = q
         return obs_sim_working
 
+
     def adjustq_calc(self):
+        """Calculate adjusted flow and replace the cached result.
 
-        '''
-        Primary AdjustQ calculation function when NWRFC autocalibration simulation (``sim``) is provided.
+        Apply the source selection, gap adjustment, and daily correction described
+        on :class:`AdjustQ`. Direct calls recalculate; :attr:`adjustq` reuses the
+        cached result.
 
-        This method orchestrates the full adjustment process:
+        Returns
+        -------
+        pandas.Series
+            Adjusted discharge in cfs on the shared output grid. Use :attr:`adjustq`
+            to access this result without recalculating.
 
-            1. Identifies gaps in observed data.
-            2. Calls :meth:`.AdjustQ._adjustq_inst_smallgaps` for short missing periods.
-            3. Calls :meth:`.AdjustQ._adjustq_inst_largegaps` for long missing periods.
-            4. Calls :meth:`.AdjustQ._adjustq_daily` to match daily volumes.
-            5. Clips any negative results to zero.
+        Warns
+        -----
+        UserWarning
+            Once per calculation if output timesteps remain NaN, reporting their count.
+        """
+        grid = self._build_output_grid()
+        obs_step = self._format_inst_flow(grid).to_frame()
+        sim = self._format_sim_flow(grid)
+        daily_step = self._format_daily_flow(grid)
+        working = pd.concat([obs_step, sim], axis=1)
 
-        Returns:
-            pd.Series:  A Series with a adjustq timeseries (units: cfs)
-        '''
-        ###############PREP Data################################
-        
-        if self.sim is None:
-            msg = "No model simulation timeseries defined.  Use `inst_mean_q_merge` instead."
-            raise ValueError(msg)
+        working['AdjustQ_Inst'] = working['observed']
 
-        #Format the daily observed flow
-        # daily_q = self.obs_daily.copy(deep=True)
-        # daily_q.index.rename('date_local_tz',inplace=True)
-        # daily_q.rename('Daily_Avg_Streamflow_cfs',inplace=True)
+        # Gap corrections need both observed endpoints and a simulated shape.
+        if self.obs_inst is not None and self.sim is not None:
+            working['Inst_Ratio'] = working['observed'] / working['simulated']
+            working['Inst_Difference'] = working['observed'] - working['simulated']
+            # Count intervals between observations, not the number of missing rows.
+            obs_gaps = obs_step.loc[~obs_step.observed.isna()].copy()
+            obs_gaps['Period_Gap'] = obs_gaps.index.to_series().diff() / pd.Timedelta(hours=self.dt_hours)
+            obs_gaps = obs_gaps.loc[obs_gaps.Period_Gap>1,['Period_Gap']]
         
-        #Format the instantaneous observed flow
-        inst_q = self.obs_inst.copy(deep=True)
-        inst_q.index.rename('datetime_local_tz',inplace=True)
-        inst_q.rename('observed',inplace=True)
-          
-        #Grab the nearest instantaneous value, within 15min, to each 6hr timestep
-        obs_6h_begin=inst_q.index[0].floor(freq='D')
-        obs_6h_end=inst_q.index[-1].ceil(freq='D')
-        obs_6h=pd.DataFrame(index=pd.date_range(start=obs_6h_begin,end=obs_6h_end,freq='6h'))
-        obs_6h.index.rename('datetime_local_tz',inplace=True)
+            obs_gaps_interp = obs_gaps.loc[obs_gaps.Period_Gap<self.blend]
+            obs_gaps_blend = obs_gaps.loc[obs_gaps.Period_Gap>=self.blend]
         
-        obs_6h=pd.merge_asof(obs_6h,inst_q,left_index=True,right_index=True,tolerance=pd.Timedelta('15m'),direction='nearest')
-        #Remove any values below zero
-        obs_6h=obs_6h[obs_6h.observed>0]
+            #Adjust gaps in the observed data less than the blend length
+            working = self._adjustq_inst_smallgaps(working,obs_gaps_interp)
+        
+            #Adjust gaps at least as long as the blend length
+            working = self._adjustq_inst_largegaps(working,obs_gaps_blend)
+        
+        # Preserve observations outside simulation coverage, then use simulation
+        # and daily means for remaining gaps without removing any grid rows.
+        working['AdjustQ_Inst'] = (
+            working.AdjustQ_Inst.combine_first(working.observed)
+            .combine_first(working.simulated).combine_first(daily_step)
+        )
 
-        #Format Simulated 6hr Data
-        sim = self.sim.copy(deep=True)
-        sim.rename('simulated',inplace=True)
-        sim.index.rename('datetime_local_tz',inplace=True)
-        
-        #Extend the simulated data to span complete days
-        sim_begin=sim.index[0].floor(freq='D')
-        sim_end=sim.index[-1].ceil(freq='D')
-        sim_extend=pd.Index(data=pd.date_range(start=sim_begin,end=sim_end,freq='6h'),name='datetime_local_tz')
-        sim = sim.reindex(sim_extend)
-        sim = sim.interpolate(limit_direction='both')
+        # Daily correction scales the selected shape; single-source inputs need none.
+        if self.obs_daily is not None and (self.obs_inst is not None or self.sim is not None):
+            working = self._adjustq_daily(working)
 
-        #Working DataFrame
-        working=pd.concat([obs_6h,sim],axis=1,sort=True)
-
-        working['Inst_Ratio']=working['observed']/working['simulated']
-        working['Inst_Difference']=working['observed']-working['simulated']
-        working['AdjustQ_Inst']=working['observed']
-
-        ####################AdjustQ Instantaneous Discharge#################
-           
-        #Find gaps in the observed period
-        obs_gaps=obs_6h.loc[~obs_6h.observed.isna()].copy()
-        obs_gaps['Period_Gap']=(obs_gaps.index.to_series().diff()/pd.to_timedelta('1 hour'))/6
-        obs_gaps=obs_gaps.loc[obs_gaps.Period_Gap>1,['Period_Gap']].sort_values(by='Period_Gap')
-        
-        obs_gaps_interp=obs_gaps.loc[obs_gaps.Period_Gap<self.blend]
-        obs_gaps_blend=obs_gaps.loc[obs_gaps.Period_Gap>=self.blend]
-        
-        #Adjust gaps in the observed data less than the blend length
-        working=self._adjustq_inst_smallgaps(working,obs_gaps_interp)
-        
-        #Adjust gaps in the observed data more than the blend length
-        working=self._adjustq_inst_largegaps(working,obs_gaps_blend)
-        
-        #Condense working dataframe to only include the period where there is simulation data
-        working=working.loc[~working.simulated.isna()]
-        #For any rows that haven't been filled (didn't meet critera to use inst data), use simulation data directly
-        working.loc[working.AdjustQ_Inst.isna(),['AdjustQ_Inst']]=working.loc[working.AdjustQ_Inst.isna(),['simulated']].values
-        
-        ####################AdjustQ Mean Daily#################
-        working=self._adjustq_daily(working)
-        
-        #Replace any negative flow value with zero
-        working['AdjustQ_Inst']=working.AdjustQ_Inst.clip(lower=0)
-
-        self.__raw_output = working.AdjustQ_Inst
+        # Finalize every input combination identically: retain the grid and NaN,
+        # clip negative calculated flows, and cache the named output series.
+        self.__raw_output = working.AdjustQ_Inst.clip(lower=0)
+        missing_count = int(self.__raw_output.isna().sum())
+        if missing_count:
+            warnings.warn(
+                f"AdjustQ returned timeseries contains {missing_count} missing timestep(s) "
+                "due to missing flow data.",
+                UserWarning,
+                stacklevel=2,
+            )
 
         return self.__raw_output
 
     def inst_mean_q_merge(self):
+        """Recalculate adjusted flow through the compatibility entry point.
 
-        '''
-        Merges instantaneous observed streamflow data with daily mean streamflow data when NWRFC autocalibration simulation (``sim``) is ``'None'``.
+        .. deprecated:: 1.1.0
+            Use :attr:`adjustq` for cached output or :meth:`adjustq_calc` to recalculate.
 
-        For locations like reservoir outflows. 
+        Accepts the same source combinations as the main calculation. Each explicit
+        call emits a DeprecationWarning and replaces the cached result; no removal
+        version has been selected.
 
-        Where available this method uses instantaneous data to shape daily mean flow using :meth:`.AdjustQ._adjustq_daily`. 
-
-        Returns:
-            pd.Series: A Series containing the merged and adjusted discharge timeseries (units: cfs).
-        '''
-        
-        ###############PREP Data################################
-        
-        #Format the daily observed flow
-        #Shifting forward 1 timestep to have 00:00 be part of previous day average
-        daily_q_6h = self.obs_daily.copy(deep=True)
-        daily_q_6h = daily_q_6h.resample('6h').ffill()
-        daily_q_6h.index = daily_q_6h.index+pd.Timedelta(6, unit='h')
-        daily_q_6h.index.rename('datetime_local_tz',inplace=True)
-        daily_q_6h.rename('Inst_Streamflow_cfs',inplace=True)
-          
-        #Format the instantaneous observed flow
-        inst_q = self.obs_inst.copy(deep=True)
-        inst_q.index.rename('datetime_local_tz',inplace=True)
-        inst_q.rename('Inst_Streamflow_cfs',inplace=True)
-          
-        #Grab the nearest instantaneous value, within 2hours, to each 6hr timestep
-        inst_q_6h_begin=daily_q_6h.index[0].floor(freq='D')
-        inst_q_6h_end=daily_q_6h.index[-1].ceil(freq='D')
-        inst_q_6h=pd.DataFrame(index=pd.date_range(start=inst_q_6h_begin,end=inst_q_6h_end,freq='6h'))
-        inst_q_6h.index.rename('datetime_local_tz',inplace=True)
-        
-        #Grab the nearest available the instantaneous data within 15min of the 6hr timesteps
-        inst_q_6h=pd.merge_asof(inst_q_6h,inst_q,left_index=True,right_index=True,tolerance=pd.Timedelta('15m'),direction='nearest')
-        #Remove any values below zero
-        inst_q_6h=inst_q_6h[inst_q_6h.Inst_Streamflow_cfs>0]
-        
-        #For timestep where instantaneousdata was not available, supplement with daily data
-        inst_q_6h_merge=pd.DataFrame({'AdjustQ_Inst':inst_q_6h.Inst_Streamflow_cfs.combine_first(daily_q_6h)})
-        
-        ####################AdjustQ Mean Daily#################
-        inst_q_6h_merge=self._adjustq_daily(inst_q_6h_merge)
-        
-        #Replace any negative flow value with zero
-        inst_q_6h_merge['AdjustQ_Inst']=inst_q_6h_merge.AdjustQ_Inst.clip(lower=0)
-        
-        self.__raw_output = inst_q_6h_merge.AdjustQ_Inst
-
-        return self.__raw_output
+        Returns
+        -------
+        pandas.Series
+            Adjusted discharge in cfs.
+        """
+        warnings.warn(
+            "inst_mean_q_merge() is deprecated; use adjustq or adjustq_calc() instead.",
+            DeprecationWarning,
+            stacklevel=2,
+        )
+        return self.adjustq_calc()
 
     @classmethod
-    def load_example(cls, sim:bool=True, **kwargs):
-        '''
-        Generates a :class:`AdjustQ` for the package provided example data.
+    def load_example(cls, sim: bool = True, **kwargs):
+        """Create AdjustQ using the bundled NRKW1 observations and simulation.
 
-        Example data are NWRFC auto calibration results for location:
+        NRKW1 is the Nooksack River at North Cedarville, Washington (USGS-12210700).
+        The optional simulation comes from the bundled autocalibration results.
 
-        * **NRKW1**: Nooksack River at North Cedarville, WA (USGS-12210700).  The simulated timeseries is utilizing the following models: :class:`~nwsrfs_py.nwsrfs.SacSnow`, :class:`~nwsrfs_py.nwsrfs.GammaUh`, :class:`~nwsrfs_py.nwsrfs.Lagk`.
+        Parameters
+        ----------
+        sim : bool, optional
+            Include the bundled simulation. Default is True. When False, supply
+            ``dt_hours`` explicitly through keyword arguments.
+        **kwargs
+            Calculation settings passed to :class:`AdjustQ`, such as ``blend``,
+            ``interp_type``, ``error_tol``, ``max_iterations``, ``dt_hours``, and ``tolerance``.
 
-        Any optional arguments associated with :class:`AdjustQ`, can be passed.
+        Returns
+        -------
+        AdjustQ
+            An initialized instance; access :attr:`adjustq` to calculate its flow series.
 
-        Args:
-            sim (bool):  Incorporate the model simulation results in the AdjustQ calculation.  Default: ``True``.
-            **kwargs: Optional keyword arguments passed to :class:`AdjustQ`. 
+        Examples
+        --------
+        >>> model = AdjustQ.load_example()
+        >>> flow = model.adjustq
+        >>> observed = AdjustQ.load_example(sim=False, dt_hours=6).adjustq
+        """
 
-                Common options include:
+        # Load bundled files internally; constructor inputs are always pandas objects.
+        from pathlib import Path
+        from .simulation import NwsrfsRun
 
-                * **blend** (int): Threshold for determining how many time steps of missing observed instantaneous data constitutes a "large gap". Default: 10.
-                * **interp_type** (str): Correction procedure used to correct simulated discharges for missing gaps smaller than the blend threshold. Accepts ``'ratio'`` or ``'difference'``. Default: ``'ratio'``.        
-                * **error_tol** (float): Percent tolerance that the instantaneous daily average must match the observed daily flow average. Default: 0.01.
-                * **max_iterations** (int): Maximum number of iterations to adjust the instantaneous daily average to match the observed daily flow. Default: 15.
-        '''
-
-        # Define the mapping within the method to keep it clean
-        config = {
-            'daily_flow_csv': 'flow_daily_NRKW1.csv',
-            'inst_flow_csv': 'flow_instantaneous_NRKW1.csv',
-            'sim_flow_dir': 'results_por_02',
-        }
-
-        #If the sim option is set to False then set the sim_flow_dir key to None
-        if not sim:
-            config['sim_flow_dir'] = None
-
-
-        #Return :class:`nwsrfs_py.adjustq.AdjustQ` for NRKW1.
         with utils._get_example_dir('NRKW1') as example_dir:
-            # Note: Ensure __init__ loads all data BEFORE the context manager closes
-            
-            #Set paths
-            daily_flow_path = os.path.join(example_dir,config['daily_flow_csv'])
-            inst_flow_path = os.path.join(example_dir,config['inst_flow_csv'])
-            #If the sim option is set to False then set the sim_path to None
-            if sim:
-                sim_path = os.path.join(example_dir,config['sim_flow_dir'])
-            else:
-                sim_path = None
-
-            return cls(daily_flow_path, inst_flow_path, sim_path, **kwargs)
+            inputs = []
+            for kind in ('daily', 'instantaneous'):
+                frame = pd.read_csv(Path(example_dir) / f'flow_{kind}_NRKW1.csv')
+                columns = ['year', 'month', 'day']
+                if kind == 'instantaneous':
+                    columns.append('hour')
+                flow = pd.Series(frame.flow_cfs.to_numpy(), index=pd.DatetimeIndex(
+                    pd.to_datetime(frame[columns]), name='date' if kind == 'daily' else 'datetime'
+                ), name='flow_cfs')
+                inputs.append(flow)
+            simulation = NwsrfsRun(example_dir, 'results_por_02').sim if sim else None
+            return cls(*inputs, simulation, **kwargs)
