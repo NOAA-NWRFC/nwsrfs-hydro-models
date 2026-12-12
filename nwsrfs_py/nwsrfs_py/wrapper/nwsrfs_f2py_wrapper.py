@@ -1833,16 +1833,36 @@ class Chanloss:
 
     @property
     def chanloss_qadj(self) -> pd.Series:
-        '''
-        Generates a Series of streamflow with CHANLOSS adjustments applied (units - cfs).
-        '''
+        """Return adjusted streamflow in cfs, indexed by simulation datetime.
+
+        The Series is named ``qin_adj``. Use :attr:`chanloss_adj` for the
+        amount removed from the input flow.
+        """
 
         if self.__raw_output is None:
             self.__run_wrapper()
 
-        qin_adj = pd.Series(self.__raw_output, index=self.__datetime, name='qin_adj')
+        return pd.Series(self.__raw_output, index=self.__datetime, name='qin_adj')
 
-        return qin_adj
+    @property
+    def chanloss_adj(self) -> pd.Series:
+        """Return the channel-loss adjustment in cfs at each simulation datetime.
+
+        The Series, named ``cl_adj``, equals input flow minus adjusted
+        flow. 
+
+        Positive values mean removal and negative values mean added. For example, a
+        flow value of 100 implies a 100 cfs removed from the total flow.
+
+        This is the realized adjustment after flow limits are applied.
+        
+        """
+        adjusted = self.chanloss_qadj
+        return pd.Series(
+            self.chanloss_pars.qin - adjusted.to_numpy(),
+            index=self.__datetime,
+            name='cl_adj',
+        )
 
     @property
     def adj_table(self) -> pd.DataFrame:

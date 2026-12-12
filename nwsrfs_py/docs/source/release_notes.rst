@@ -16,6 +16,12 @@ Compatibility and installation
 Simulation workflow
 ~~~~~~~~~~~~~~~~~~~
 
+* Add ``Chanloss.chanloss_adj`` and ``NwsrfsRun.chanloss_adj`` for the
+  time series of flow removed by CHANLOSS in cfs (input minus adjusted
+  flow, after flow limits). Positive values mean removal and negative
+  values mean added flow. ``chanloss_qadj`` continues to return adjusted
+  streamflow. Both are properties accessed without parentheses;
+  ``NwsrfsRun.chanloss_adj`` returns ``None`` when CHANLOSS is inactive.
 * Add ``NwsrfsRun.evaluation()`` and ``Evaluation.from_run()`` for comparing
   simulations with daily observations, nearest instantaneous observations, or
   observation-only AdjustQ output. Preserve the simulation grid (complete daily

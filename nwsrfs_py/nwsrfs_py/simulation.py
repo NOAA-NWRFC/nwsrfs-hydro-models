@@ -1300,6 +1300,18 @@ class NwsrfsRun(_NwrfcAcPrep,
         return super().chanloss_qadj
 
     @property
+    def chanloss_adj(self) -> pd.Series | None:
+        """Return flow removed by CHANLOSS (cfs), or None if inactive.
+
+        Equals input flow minus adjusted flow after flow limits are applied.
+        Positive values indicate removal; negative values indicate added flow.
+        The Series is named ``cl_adj`` and indexed by simulation datetime.
+        """
+        if not self.chanloss_logic:
+            return None
+        return super().chanloss_adj
+
+    @property
     def adj_table(self) -> pd.DataFrame | None:
         """Return monthly channel-loss factors, or None if CHANLOSS is inactive.
 

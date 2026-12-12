@@ -253,7 +253,7 @@ PARENT_OUTPUTS = [
     (nwsrfs.FA, 'fa_pars', ('forcings', 'fa_factors', 'forcings_climo', 'peadj_table')),
     (nwsrfs.SacSnow, 'sacsnow_pars', ('sacsnow_tci', 'sacsnow_states')),
     (nwsrfs.Lagk, 'lagk_pars', ('lagk_route', 'lagk_states')),
-    (nwsrfs.Chanloss, 'chanloss_pars', ('chanloss_qadj', 'adj_table')),
+    (nwsrfs.Chanloss, 'chanloss_pars', ('chanloss_qadj', 'chanloss_adj', 'adj_table')),
 ]
 
 

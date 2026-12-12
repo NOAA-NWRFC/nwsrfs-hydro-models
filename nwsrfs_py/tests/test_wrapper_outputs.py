@@ -94,14 +94,22 @@ def test_consuse_peadj_table_is_labeled_and_independent(consuse_pars):
 # Check multiplicative and subtractive channel losses against direct arithmetic,
 # including the configured flow floor and preservation of caller input arrays.
 @pytest.mark.parametrize('mode, factor', [(1, 0.5), (2, 30.)])
-def test_chanloss_constant_factor_and_flow_floor(chanloss_pars, mode, factor):
+@pytest.mark.parametrize('adjustment_first', [False, True])
+def test_chanloss_constant_factor_and_flow_floor(chanloss_pars, mode, factor, adjustment_first):
     chanloss_pars.cl_type = mode
     chanloss_pars.factors[:] = factor
     chanloss_pars.qin[:3] = [0., 10., 50.]
     original = chanloss_pars.qin.copy()
     model = nwsrfs.Chanloss(chanloss_pars)
+    if adjustment_first:
+        model.chanloss_adj
     expected = original * factor if mode == 1 else original - factor
     np.testing.assert_allclose(model.chanloss_qadj, np.maximum(expected, 20.))
+    expected_loss = original - np.maximum(expected, 20.)
+    pd.testing.assert_series_equal(
+        model.chanloss_adj,
+        pd.Series(expected_loss, index=model.chanloss_qadj.index, name='cl_adj'),
+    )
     np.testing.assert_array_equal(chanloss_pars.qin, original)
     assert model.chanloss_qadj.index.name == 'datetime'
 
