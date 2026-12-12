@@ -1,5 +1,5 @@
-NWSRFS Wrapper Module
-=====================
+NWSRFS Wrapper API
+====================
 
 .. automodule:: nwsrfs_py.nwsrfs
    :members:

@@ -166,15 +166,16 @@ class AdjustQ(_AdjustQPrep):
     Use a pandas ``DatetimeIndex`` and discharge in cfs. Series names are arbitrary.
     For DataFrames, the first column is used and additional columns are ignored.
     Daily observations must be indexed at midnight. Inputs are copied and either
-    type can be used independently for each source. Paths are not accepted; use
-    ``NwsrfsRun.adjustq()`` for a loaded run or load files into pandas first.
+    type can be used independently for each source. :class:`NwsrfsRun` has access
+    to AdjustQ via ``NwsrfsRun.adjustq()``.
 
     .. rubric:: Output
 
     Access :attr:`adjustq` for a cached pandas Series in cfs. The regular output grid
-    covers all supplied source periods, including complete daily-observation dates.
-    Simulation determines grid alignment when supplied; otherwise it aligns to
-    midnight. Simulation is not extrapolated beyond its original coverage.
+    uses ``grid`` exactly when supplied; otherwise it covers all supplied source
+    periods, including complete daily-observation dates. Simulation determines
+    alignment when supplied; without simulation or a grid it aligns to midnight. 
+    Simulation is not extrapolated beyond its original coverage.
 
     Instantaneous observations are matched within ``tolerance`` of each grid point;
     zero instantaneous values are treated as unavailable. Daily correction may
@@ -197,16 +198,7 @@ class AdjustQ(_AdjustQPrep):
     >>> flow = model.adjustq
     >>> observed_model = AdjustQ.load_example(sim=False, dt_hours=6)
 
-    Pass your own datetime-indexed Series or DataFrames:
-
-    .. code-block:: python
-
-        model = AdjustQ(daily_flow=daily_df, inst_flow=inst_df, nwsrfs_sim=sim_df)
-        flow = model.adjustq
-
-        # A single source is sufficient; specify the timestep without simulation.
-        daily_only = AdjustQ(daily_flow=daily_df, dt_hours=6).adjustq
-        mixed = AdjustQ(daily_df.iloc[:, 0], inst_df, dt_hours=6).adjustq
+    See :doc:`adjust_flow` for custom inputs and observation-only grids.
     """
 
     def __init__(self,

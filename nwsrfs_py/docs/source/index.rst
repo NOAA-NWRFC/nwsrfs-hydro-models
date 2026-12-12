@@ -15,6 +15,13 @@ Key Features
 
 * **Vectorized Execution:** Run models across multiple zones and timesteps simultaneously using NumPy arrays.
 * **Pandas Integration:** Inputs and outputs are handled via Pandas DataFrames for easy analysis.
+* **Flow Adjustment:** :class:`~nwsrfs_py.adjustq.AdjustQ` combines daily and
+  instantaneous observations with optional simulated discharge. See
+  :doc:`adjust_flow` for source selection and output-grid examples.
+* **Performance Evaluation:** :class:`~nwsrfs_py.performance.Evaluation`
+  aligns observations and simulations and calculates grouped performance
+  statistics using :class:`~nwsrfs_py.performance.Metric`. See
+  :doc:`evaluate_flow` for water-year, seasonal, and flow-quantile evaluation.
 * **Core Models:**
     * **SacSnow:** Combined wrapper for SAC-SMA and SNOW-17.
     * **ORDINATE UNIT-HG:** Ordinated provided Unit Hydrograph routing.
@@ -31,33 +38,19 @@ Installation
 Requires Python 3.11 or newer. CI and wheel builds cover Python 3.11–3.14
 on Linux, macOS, and Windows. Newer Python versions are not yet validated.
 
+Install from `PyPI <https://pypi.org/project/nwsrfspy/>`_:
+
 .. code-block:: bash
 
-   git clone https://github.com/NOAA-NWRFC/nwsrfs-hydro-models.git
-   cd nwsrfs-hydro-models/nwsrfs_py
-   pip install .
-
-Usage Example
--------------
-
-Here is a simple example of initializing a run using the NWRFC AutoCalibration tools:
-
-.. code-block:: python
-
-   from nwsrfs_py import simulation
-
-   # Initialize a run with package example data
-   model_run = simulation.NwsrfsRun.load_example('NRKW1')
-
-   # Access the simulated streamflow
-   sim_flow = model_run.sim
-   print(sim_flow.head())
+   pip install nwsrfspy
 
 Documentation
 -------------
 
 For model background, see the `NWSRFS User Manual <https://www.weather.gov/owp/oh_hrl_nwsrfs_users_manual_htm_xrfsdocpdf>`_.
 
+
+.. _how-to-cite:
 
 How to Cite Us
 --------------
@@ -91,9 +84,26 @@ For the sake of reproducibility, please also consider citing the specific versio
 
 
 .. toctree::
-   :maxdepth: 2
-   :caption: Contents:
+   :maxdepth: 1
+   :caption: Getting started
 
+   tutorial
+
+.. toctree::
+   :maxdepth: 1
+   :caption: How-to guides
+
+   configure_simulation
+   adjust_flow
+   evaluate_flow
+
+.. toctree::
+   :maxdepth: 2
+   :caption: Reference
+
+   example_basins
    modules
+   performance_references
    release_notes
+   authors
    license

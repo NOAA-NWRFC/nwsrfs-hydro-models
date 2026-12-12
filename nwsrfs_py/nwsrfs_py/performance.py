@@ -486,7 +486,7 @@ class Metric:
     denominators, fewer than two values for correlations, and empty samples)
     return NaN. Persistence uses consecutive retained pairs after NaN removal.
     Negative values are accepted, but flow-specific transforms may be undefined.
-    Unlike the R functions, the constructor takes observations first.
+    The constructor takes observations first.
 
     Examples
     --------
@@ -759,7 +759,7 @@ class Metric:
         -----
         Weights ramp from ``1 - weight`` to ``weight`` between the low- and
         high-flow quantiles. The exponent applies to the weighted errors,
-        including the weights. ``weight`` replaces R's ``lambda`` argument.
+        including the weights.
         """
         self._power(j)
         if not 0 <= weight <= 1:
@@ -1091,7 +1091,7 @@ class Metric:
 
     def gof(self, j=1, weight=0.95, norm="sd", s=(1, 1, 1), method="2009",
             low_flow_threshold=0.6, high_flow_threshold=0.1, digits=2):
-        """Return the R-compatible 29-metric summary as a named pandas Series.
+        """Return the 29-metric summary as a named pandas Series.
 
         Parameters
         ----------

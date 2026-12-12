@@ -18,104 +18,11 @@ when passing tci data between the :class:`~nwsrfs_py.nwsrfs.SacSnow` and :class:
 
 class _NwrfcAcPrep:
 
-    '''
-    This function reads in forcing, streamflow, and optimized parameters from the NWRFC autocalibration process.  
+    """Load and validate NWRFC autocalibration inputs for ``NwsrfsRun``.
 
-    Files and folders in ``autocalb_dir`` must follow file conventions of the NOAA-NWRFC/nwsrfs-hydro-autocalibration repository 
-    optimization tools. Local-flow zones require ``forcing_por_*`` CSV files.
-    Routing-only runs use the timestamps in ``upflow_*`` CSV files and do not
-    require forcing files or precipitation typing. Existing forcing files are
-    ignored for routing-only runs. Daily and instantaneous observations are
-    optional. When supplied, each observation type must have exactly one CSV
-    file, prefixed with ``flow_daily`` or ``flow_instantaneous``, respectively.
-
-    If no ``run_dir`` is provided, the first ``'results_*'`` directory found within the ``autocalb_dir`` path will be used.
-
-    Supported model time steps are 1, 2, 3, 4, 6, 8, 12, or 24 hours.
-
-    .. rubric:: Optional SNOW-17
-
-    To disable snow modeling, omit all parameters with ``type == 'snow'``
-    except ``alat``, which remains required for each zone by forcing adjustments
-    and PET calculation. Omit PTPS columns and area-elevation CSV files in this
-    configuration. Precipitation is treated as rain and PTPS adjustments are
-    disabled. The combined SAC-Snow wrapper still runs with dummy snow parameters
-    and zero initial snow storage.
-
-    Local-flow inputs require exactly one ``forcing_por_<zone>.csv`` per
-    SAC-SMA zone, with ``map_mm`` and ``mat_degc`` columns in every file.
-    Filenames must match the parameter zone names; columns are aligned by
-    those identities rather than file position.
-
-    .. rubric:: PTPS input
-
-    The following precipitation typing requirements apply when SNOW-17 is enabled.
-
-    The ``ptps`` column supplies the fraction of precipitation falling as snow
-    and must be present in every ``forcing_por*`` CSV file to use supplied
-    precipitation typing (``ptps_logic = True``). If any forcing file lacks
-    ``ptps``, provide a single CSV file whose name starts with ``area_elev``
-    in ``autocalb_dir``. The area-elevation CSV must contain one column per
-    zone, labeled with the zone name and containing elevations in meters.
-    The first CSV column, regardless of its header, is loaded as the index
-    and named ``quantile``; zone columns are sorted alphabetically. The index
-    represents the nonexceedance fraction: the fraction of the zone's area
-    at or below the corresponding elevation. For example,
-    a fraction of ``1.0`` corresponds to the maximum elevation in each zone.
-    To calculate precipitation typing with ``RSnwElev``, also provide the
-    parameters ``pxtemp`` and ``talr`` with ``type == 'rsnwelev'`` in
-    ``autocalb_dir/run_dir/pars_optimal.csv`` for each zone. The ``taelev``
-    input uses that zone's ``elev`` parameter with ``type == 'snow'``;
-    a separate ``taelev`` parameter is not required.
-
-    Multiple ``area_elev*`` CSV files are ambiguous and raise :exc:`ValueError`.
-    Supplying both an ``area_elev*`` CSV and ``ptps`` in every forcing file
-    also raises :exc:`ValueError`. If only some forcing files contain ``ptps``,
-    supplied PTPS is ignored and the area-elevation input is required.
-    A :exc:`ValueError` is also raised if ``ptps`` is missing from any forcing
-    file and no area-elevation CSV is available.
-
-    .. rubric:: Unit hydrograph selection
-
-    The unit hydrograph method is determined from the ``name`` column of
-    ``pars_optimal.csv``, considering only rows where ``type == 'uh'``:
-
-    * ``unit_shape`` identifies a gamma unit hydrograph
-      (``uh_type = 'gamma'``).
-    * Numbered ordinate parameters named ``uh_0``, ``uh_1``, and so on
-      identify an ordinate unit hydrograph (``uh_type = 'ordinate'``).
-      Numbering must be consecutive from ``uh_0`` within each zone.
-      Values are in cfs/in at the model timestep; shorter zone hydrographs
-      are padded with trailing NaN values.
-
-    Supply either one gamma or ordinate UH parameter set for all SAC-Snow
-    zones, or one UH parameter set per SAC-Snow zone. A gamma set contains
-    ``unit_shape``, ``unit_toc``, and ``unit_toc_adj``; an ordinate set
-    contains the numbered ``uh_0``, ``uh_1``, ... parameters.
-
-    In both cases, provide exactly one ``zone_area`` parameter (in km2)
-    with ``type == 'uh'`` for every SAC-Snow zone, using that zone's name
-    in the ``zone`` column. These individual areas are required by forcing
-    adjustments even when the UH parameters are shared. For a shared UH,
-    the areas are summed before being passed to the UH dataclass, and
-    ``return_sf()`` area-weights TCI across zones before routing it through the UH.
-    Supplied ordinates for a shared UH must represent the combined area.
-
-    ``shared_uh_logic`` is ``True`` only when multiple SAC-Snow zones use
-    one UH parameter set. A single SAC-Snow zone is not considered shared;
-    its UH parameter set must use the same zone name. When multiple UH
-    parameter sets are supplied, their zone names must match the SAC-Snow
-    zone names.
-
-    Providing both ``unit_shape`` and any numbered ``uh_<number>`` entry
-    raises :exc:`ValueError` because the method is ambiguous. If neither
-    ``unit_shape`` nor ``uh_0`` is present, :exc:`ValueError` is raised because
-    the method cannot be determined.
-
-    Arguments:
-        autocalb_dir (str): Path to a NWRFC autocalibration directory
-        run_dir (str | None): Name of optimization run subdirectory within the ``autocal_dir``. If ``'None'`` is provided, defaults to using first ``'results_*'``' directory found within the ``autocalb_dir``.
-    '''
+    See :doc:`configure_simulation` for the shared file-format specification and
+    :class:`NwsrfsRun` for the public constructor contract.
+    """
 
     def __init__(self,
                 autocalb_dir: str, 
@@ -553,153 +460,108 @@ class NwsrfsRun(_NwrfcAcPrep,
     temperature and elevation; supplied PTPS and runs without snow modeling
     do not initialize RSnwElev. Errors from active models still propagate.
 
-    Files and folders in ``autocalb_dir`` must follow file conventions of the 
-    `NOAA-NWRFC/nwsrfs-hydro-autocalibration repository <https://github.com/NOAA-NWRFC/nwsrfs-hydro-autocalibration>`_ optimization tools.
-    Sample calibration data is available on `Zenodo <https://doi.org/10.5281/zenodo.18829935>`_.
+    Inputs follow the NWRFC autocalibration directory format. Local-flow runs
+    require one forcing file per SAC-SMA zone; routing-only runs use upstream
+    flow timestamps. Daily and instantaneous observations are optional and
+    remain None when omitted; multiple files for either source are invalid.
+    Accepted timesteps are 1, 2, 3, 4, 6, 8, 12, and 24 hours, inferred from
+    inputs.
 
-    Daily and instantaneous observation CSVs are optional. Omitted sources
-    are represented by ``daily_flow = None`` and ``inst_flow = None``.
-    Supply at most one ``flow_daily*`` CSV and one ``flow_instantaneous*``
-    CSV; multiple files of either type raise :exc:`ValueError`.
+    See :doc:`configure_simulation` for file requirements, snow and
+    unit-hydrograph setup, and routing-only examples.
 
-    If no ``run_dir`` is provided, the first ``'results_*'`` directory found within the ``autocalb_dir`` path will be used.
+    Parameters
+    ----------
+    autocalb_dir : str
+        Path to a NWRFC autocalibration run directory
+    run_dir : str | None
+        Name of optimization run subdirectory within ``autocalb_dir``. If ``None`` is provided, defaults to using first ``'results_*'`` directory found within the ``autocalb_dir``.
+    forcing_adj : bool | list[str]
+        If ``True`` monthly climatological forcing adjustments will be applied to all forcings.  Alternatively, a list with
+        specific forcings to apply climatological forcing adjustments can be supplied: ``'map'``, ``'mat'``, ``'ptps'``, ``'pet'``. Default: ``True``.
+    shift_sf : bool
+        Shifts streamflow from the selected UH model forward by one timestep.  Requirement for NWRFC calibrations. Default: ``False``.
 
-    Supported model time steps are 1, 2, 3, 4, 6, 8, 12, or 24 hours.
-
-    .. rubric:: Optional SNOW-17
-
-    To disable snow modeling, omit all parameters with ``type == 'snow'``
-    except ``alat``, which remains required for each zone by forcing adjustments
-    and PET calculation. Omit PTPS columns and area-elevation CSV files in this
-    configuration. Precipitation is treated as rain and PTPS adjustments are
-    disabled. The combined SAC-Snow wrapper still runs with dummy snow parameters
-    and zero initial snow storage.
-
-    Local-flow inputs require exactly one ``forcing_por_<zone>.csv`` per
-    SAC-SMA zone, with ``map_mm`` and ``mat_degc`` columns in every file.
-    Filenames must match the parameter zone names; columns are aligned by
-    those identities rather than file position.
-
-    .. rubric:: PTPS input
-
-    The following precipitation typing requirements apply when SNOW-17 is enabled.
-
-    The ``ptps`` column supplies the fraction of precipitation falling as snow
-    and must be present in every ``forcing_por*`` CSV file to use supplied
-    precipitation typing (``ptps_logic = True``). If any forcing file lacks
-    ``ptps``, provide a single CSV file whose name starts with ``area_elev``
-    in ``autocalb_dir``. The area-elevation CSV must contain one column per
-    zone, labeled with the zone name and containing elevations in meters.
-    The first CSV column, regardless of its header, is loaded as the index
-    and named ``quantile``; zone columns are sorted alphabetically. The index
-    represents the nonexceedance fraction: the fraction of the zone's area
-    at or below the corresponding elevation. For example,
-    a fraction of ``1.0`` corresponds to the maximum elevation in each zone.
-    To calculate precipitation typing with ``RSnwElev``, also provide the
-    parameters ``pxtemp`` and ``talr`` with ``type == 'rsnwelev'`` in
-    ``autocalb_dir/run_dir/pars_optimal.csv`` for each zone. The ``taelev``
-    input uses that zone's ``elev`` parameter with ``type == 'snow'``;
-    a separate ``taelev`` parameter is not required.
-
-    Multiple ``area_elev*`` CSV files are ambiguous and raise :exc:`ValueError`.
-    Supplying both an ``area_elev*`` CSV and ``ptps`` in every forcing file
-    also raises :exc:`ValueError`. If only some forcing files contain ``ptps``,
-    supplied PTPS is ignored and the area-elevation input is required.
-    A :exc:`ValueError` is also raised if ``ptps`` is missing from any forcing
-    file and no area-elevation CSV is available.
-
-    .. rubric:: Unit hydrograph selection
-
-    The unit hydrograph method is determined from the ``name`` column of
-    ``pars_optimal.csv``, considering only rows where ``type == 'uh'``:
-
-    * ``unit_shape`` identifies a gamma unit hydrograph
-      (``uh_type = 'gamma'``).
-    * Numbered ordinate parameters named ``uh_0``, ``uh_1``, and so on
-      identify an ordinate unit hydrograph (``uh_type = 'ordinate'``).
-      Numbering must be consecutive from ``uh_0`` within each zone.
-      Values are in cfs/in at the model timestep; shorter zone hydrographs
-      are padded with trailing NaN values.
-
-    Supply either one gamma or ordinate UH parameter set for all SAC-Snow
-    zones, or one UH parameter set per SAC-Snow zone. A gamma set contains
-    ``unit_shape``, ``unit_toc``, and ``unit_toc_adj``; an ordinate set
-    contains the numbered ``uh_0``, ``uh_1``, ... parameters.
-
-    In both cases, provide exactly one ``zone_area`` parameter (in km2)
-    with ``type == 'uh'`` for every SAC-Snow zone, using that zone's name
-    in the ``zone`` column. These individual areas are required by forcing
-    adjustments even when the UH parameters are shared. For a shared UH,
-    the areas are summed before being passed to the UH dataclass, and
-    ``return_sf()`` area-weights TCI across zones before routing it through the UH.
-    Supplied ordinates for a shared UH must represent the combined area.
-
-    ``shared_uh_logic`` is ``True`` only when multiple SAC-Snow zones use
-    one UH parameter set. A single SAC-Snow zone is not considered shared;
-    its UH parameter set must use the same zone name. When multiple UH
-    parameter sets are supplied, their zone names must match the SAC-Snow
-    zone names.
-
-    Providing both ``unit_shape`` and any numbered ``uh_<number>`` entry
-    raises :exc:`ValueError` because the method is ambiguous. If neither
-    ``unit_shape`` nor ``uh_0`` is present, :exc:`ValueError` is raised because
-    the method cannot be determined.
-
-    Arguments:
-        autocalb_dir (str): Path to a NWRFC autocalibration run directory
-        run_dir (str | None): Name of optimization run subdirectory within the ``autocal_dir``. If ``'None'`` is provided, defaults to using first ``'results_*'`` directory found within the ``autocalb_dir``.
-        forcing_adj (bool | list[str]):  If ``True`` monthly climatological forcing adjustments will be applied to all forcings.  Alternatively, a list with
-            with specific forcing to apply climatological forcing adjustments can be supplied: ``'map'``, ``'mat'``, ``'ptps'``, ``'pet'``. Default: ``True``.
-        shift_sf (bool):  Shifts streamflow from the selected UH model forward by one timestep.  Requirement for NWRFC calibrations. Default: ``False``.
-    Attributes:
-        pars (pd.DataFrame):  Contains all parameters used with NWSRFS models
-        forcings_raw (dict[str, pd.DataFrame]):  A dictionary with forcings prior to applying :class:`~nwsrfs_py.nwsrfs.FA` adjustments
+    Attributes
+    ----------
+    pars : pd.DataFrame
+        Contains all parameters used with NWSRFS models
+    forcings_raw : dict[str, pd.DataFrame]
+        A dictionary with forcings prior to applying :class:`~nwsrfs_py.nwsrfs.FA` adjustments
            
-           The dictionary keys are:
+        The dictionary keys are:
            
-            * **map**: Precipitation (units: mm) 
-            * **mat**: Air temperature (units: degc)
-            * **ptps**: Fraction of precipitation as snow (units: fraction 0-1).
-              Included during input preparation only when ``ptps_logic`` is ``True``.
+        * **map**: Precipitation (units: mm)
+        * **mat**: Air temperature (units: degc)
+        * **ptps**: Fraction of precipitation as snow (units: fraction 0-1).
+          Included during input preparation only when ``ptps_logic`` is ``True``.
         
 
-        zone_names (tuple):  Names of zones modeled in basin.
-        cu_names (tuple):  Names of consuse zones modeled in basin.
-        n_zones (integer):  Number of zones in the configuration.
-        daily_flow (pd.DataFrame|None): Daily mean observed flow in cfs, indexed
-            at midnight on the original observation dates without resampling;
-            ``None`` when no daily observation CSV is supplied.
-        inst_flow (pd.DataFrame|None): Instantaneous observed flow in cfs;
-            ``None`` when no instantaneous observation CSV is supplied.
-        upflow (pd.DataFrame|None): Upstream flow derived from the :class:`adjustq.AdjustQ`.
-        fa_pars (dict[str, nwsrfs.FAPars]|None):  If ``localflow_logic`` is ``True``, than dictionary of :class:`~nwsrfs_py.nwsrfs.FAPars` classes representing ``'map'``, ``'mat'``, ``'ptps'``, and ``'pet'``, otherwise ``'None'``.
-        rsnwelev_pars (nwsrfs.RSnwElevPars|None): If ``localflow_logic`` is ``True`` and ``ptps_logic`` is ``False``, a :class:`~nwsrfs_py.nwsrfs.RSnwElevPars` instance containing precipitation typing inputs; otherwise ``None``.
-        sacsnow_pars (nwsrfs.SacSnowPars|None): If ``localflow_logic`` is ``True``, than :class:`~nwsrfs_py.nwsrfs.SacSnowPars` class, otherwise ``'None'``.
-        uh_pars (nwsrfs.GammaUhPars | nwsrfs.OrdinatesUhPars | None): Parameters for
-            the selected :class:`~nwsrfs_py.nwsrfs.GammaUh` or
-            :class:`~nwsrfs_py.nwsrfs.OrdinatesUh` model; ``None`` without local flow.
-        lagk_pars (nwsrfs.LagkPars|None): If ``upflow_logic`` is ``True``, than :class:`~nwsrfs_py.nwsrfs.LagkPars` class, otherwise ``'None'``.
-        chanloss_pars (nwsrfs.ChanlossPars|None): If ``chanloss_logic`` is ``True``, than :class:`~nwsrfs_py.nwsrfs.ChanlossPars` class, otherwise ``'None'``.
-        consuse_pars (dict[str, nwsrfs.ConsusePars]|None): If ``consuse_logic`` is ``True``, than dictionary of :class:`~nwsrfs_py.nwsrfs.ConsusePars` classes representing each ``cu_names``, otherwise ``'None'``.
-        localflow_logic (bool): ``True`` when the configuration includes local runoff from SAC/Snow and a unit hydrograph.
-        upflow_logic (bool): Logic if :class:`~nwsrfs_py.nwsrfs.Lagk` model exist in configuration.
-        chanloss_logic (bool): Logic if :class:`~nwsrfs_py.nwsrfs.Chanloss` model exist in configuration.
-        consuse_logic (bool): Logic if :class:`~nwsrfs_py.nwsrfs.Consuse` model exist in configuration.
-        snow17_logic (bool): ``True`` when SNOW-17 parameters other than ``alat``
-            are present; otherwise ``False`` for local-flow configurations.
-        ptps_logic (bool): ``True`` when every forcing CSV contains a ``ptps``
-            column; otherwise ``False``. Area-elevation data is required only
-            when SNOW-17 is enabled.
-        area_elev_logic (bool): ``True`` when a single ``area_elev*`` CSV is
-            present in the input file inventory, regardless of whether it is loaded.
-        shared_uh_logic (bool | None): ``True`` when multiple SAC-Snow zones
-            share one UH parameter set; their TCI is summed before routing.
-            ``False`` for a single SAC-Snow zone or one UH per zone.
-            ``None`` when there is no local SAC-Snow runoff.
-        uh_type (str): Unit hydrograph method determined from parameter names
-            in rows where ``type == 'uh'``: ``'gamma'`` for ``unit_shape`` or
-            ``'ordinate'`` for numbered ``uh_<number>`` entries including ``uh_0``.
-            Ambiguous or unrecognized parameter sets raise :exc:`ValueError`.
+    zone_names : tuple
+        Names of zones modeled in basin.
+    cu_names : tuple
+        Names of consuse zones modeled in basin.
+    n_zones : integer
+        Number of zones in the configuration.
+    daily_flow : pd.DataFrame|None
+        Daily mean observed flow in cfs, indexed
+        at midnight on the original observation dates without resampling;
+        ``None`` when no daily observation CSV is supplied.
+    inst_flow : pd.DataFrame|None
+        Instantaneous observed flow in cfs;
+        ``None`` when no instantaneous observation CSV is supplied.
+    upflow : pd.DataFrame|None
+        Upstream flow derived from the :class:`adjustq.AdjustQ`.
+    fa_pars : dict[str, nwsrfs.FAPars]|None
+        If ``localflow_logic`` is ``True``, than dictionary of :class:`~nwsrfs_py.nwsrfs.FAPars` classes representing ``'map'``, ``'mat'``, ``'ptps'``, and ``'pet'``, otherwise ``'None'``.
+    rsnwelev_pars : nwsrfs.RSnwElevPars|None
+        If ``localflow_logic`` is ``True`` and ``ptps_logic`` is ``False``, a :class:`~nwsrfs_py.nwsrfs.RSnwElevPars` instance containing precipitation typing inputs; otherwise ``None``.
+    sacsnow_pars : nwsrfs.SacSnowPars|None
+        If ``localflow_logic`` is ``True``, than :class:`~nwsrfs_py.nwsrfs.SacSnowPars` class, otherwise ``'None'``.
+    uh_pars : nwsrfs.GammaUhPars | nwsrfs.OrdinatesUhPars | None
+        Parameters for
+        the selected :class:`~nwsrfs_py.nwsrfs.GammaUh` or
+        :class:`~nwsrfs_py.nwsrfs.OrdinatesUh` model; ``None`` without local flow.
+    lagk_pars : nwsrfs.LagkPars|None
+        If ``upflow_logic`` is ``True``, than :class:`~nwsrfs_py.nwsrfs.LagkPars` class, otherwise ``'None'``.
+    chanloss_pars : nwsrfs.ChanlossPars|None
+        If ``chanloss_logic`` is ``True``, than :class:`~nwsrfs_py.nwsrfs.ChanlossPars` class, otherwise ``'None'``.
+    consuse_pars : dict[str, nwsrfs.ConsusePars]|None
+        If ``consuse_logic`` is ``True``, than dictionary of :class:`~nwsrfs_py.nwsrfs.ConsusePars` classes representing each ``cu_names``, otherwise ``'None'``.
+    localflow_logic : bool
+        ``True`` when the configuration includes local runoff from SAC/Snow and a unit hydrograph.
+    upflow_logic : bool
+        Logic if :class:`~nwsrfs_py.nwsrfs.Lagk` model exist in configuration.
+    chanloss_logic : bool
+        Logic if :class:`~nwsrfs_py.nwsrfs.Chanloss` model exist in configuration.
+    consuse_logic : bool
+        Logic if :class:`~nwsrfs_py.nwsrfs.Consuse` model exist in configuration.
+    snow17_logic : bool
+        ``True`` when SNOW-17 parameters other than ``alat``
+        are present; otherwise ``False`` for local-flow configurations.
+    ptps_logic : bool
+        ``True`` when every forcing CSV contains a ``ptps``
+        column; otherwise ``False``. Area-elevation data is required only
+        when SNOW-17 is enabled.
+    area_elev_logic : bool
+        ``True`` when a single ``area_elev*`` CSV is
+        present in the input file inventory, regardless of whether it is loaded.
+    shared_uh_logic : bool | None
+        ``True`` when multiple SAC-Snow zones
+        share one UH parameter set; their TCI is area-weighted before routing.
+        ``False`` for a single SAC-Snow zone or one UH per zone.
+        ``None`` when there is no local SAC-Snow runoff.
+    uh_type : str
+        Unit hydrograph method determined from parameter names
+        in rows where ``type == 'uh'``: ``'gamma'`` for ``unit_shape`` or
+        ``'ordinate'`` for numbered ``uh_<number>`` entries including ``uh_0``.
+        Ambiguous or unrecognized parameter sets raise :exc:`ValueError`.
+
+    Raises
+    ------
+    ValueError
+        Required inputs are missing or ambiguous, or model parameters and
+        forcing data fail validation. See :doc:`configure_simulation` for constraints.
 
     '''
 
@@ -728,7 +590,7 @@ class NwsrfsRun(_NwrfcAcPrep,
 
         Args:
             forcing_adj (bool | list[str]):  If ``True`` monthly climatological forcing adjustments will be applied to all forcings.  Alternatively, a list with
-                with specific forcing to apply climatological forcing adjustments can be supplied: 'map','mat', 'ptps','pet' 
+                specific forcings to apply climatological forcing adjustments can be supplied: 'map','mat', 'ptps','pet'
         '''
 
         #Validate forcing_adj argument
@@ -1540,7 +1402,7 @@ class NwsrfsRun(_NwrfcAcPrep,
         '''
         Generates a dictionary of DataFrames containing all :class:`~nwsrfs_py.nwsrfs.Consuse` states with a column for each zone.
             
-            The dictionary keys are:
+         The dictionary keys are:
 
             * **qadj**: Streamflow with all consumptive use adjustments applied (units: cfsd)
             * **qdiv**: Flow diverted for consumptive use (units: cfsd)
@@ -1702,8 +1564,8 @@ class NwsrfsRun(_NwrfcAcPrep,
         Returns
         -------
         pandas.Series
-            Adjusted discharge in cfs, named ``AdjustQ_Inst``. The output grid
-            covers all included input periods; unresolved gaps remain NaN and produce
+            Adjusted discharge in cfs, named ``AdjustQ_Inst``. An explicit grid fixes the output timestamps; otherwise the grid
+            covers all included input periods. Unresolved gaps remain NaN and produce
             a UserWarning.
 
         Raises
@@ -1730,9 +1592,8 @@ class NwsrfsRun(_NwrfcAcPrep,
         --------
         >>> run = NwsrfsRun.load_example('NRKW1')
         >>> adjusted_flow = run.adjustq()
-        >>> adjusted_flow = run.adjustq(blend=5, interp_type='difference')
-        >>> observed_flow = run.adjustq(include_sim=False)
-        >>> daily_only = run.adjustq(include_inst_flow=False, include_sim=False)
+
+        See :doc:`adjust_flow` for source selection and observation-only grids.
         """
         # Import on demand to keep flow preprocessing independent of model setup.
         from .adjustq import AdjustQ
@@ -1766,62 +1627,8 @@ class NwsrfsRun(_NwrfcAcPrep,
         """
         Load and run a bundled example using its calibrated parameters.
 
-        Eight examples demonstrate different model configurations. Timesteps
-        are inferred from the forcing data, or from upstream flow timestamps
-        for routing-only runs. Model components are selected from the parameter
-        files.
-
-        * **DSBT2**: Sabana River near De Leon, TX (USGS 08099300).
-          One zone with a 3-hour timestep. Uses
-          :class:`~nwsrfs_py.nwsrfs.SacSnow` and
-          :class:`~nwsrfs_py.nwsrfs.OrdinatesUh`, with snow modeling disabled
-          (``snow17_logic = False``).
-        * **FSSO3**: Nehalem River at Foss, OR (USGS 14301000).
-          One zone with a 6-hour timestep. Uses
-          :class:`~nwsrfs_py.nwsrfs.RSnwElev`,
-          :class:`~nwsrfs_py.nwsrfs.SacSnow`, and
-          :class:`~nwsrfs_py.nwsrfs.GammaUh`. Precipitation typing is derived
-          from temperature and the area-elevation distribution.
-        * **NRKW1**: Nooksack River at North Cedarville, WA (USGS 12210700).
-          Two zones with a 6-hour timestep. Uses
-          :class:`~nwsrfs_py.nwsrfs.SacSnow`,
-          :class:`~nwsrfs_py.nwsrfs.GammaUh`, and
-          :class:`~nwsrfs_py.nwsrfs.Lagk` to include upstream flow.
-        * **SAKW1**: Sauk River near Sauk, WA (USGS 12189500).
-          Two zones with a 6-hour timestep. Uses
-          :class:`~nwsrfs_py.nwsrfs.RSnwElev`,
-          :class:`~nwsrfs_py.nwsrfs.SacSnow`,
-          :class:`~nwsrfs_py.nwsrfs.GammaUh`, and
-          :class:`~nwsrfs_py.nwsrfs.Lagk`. Precipitation typing is derived
-          from temperature and the area-elevation distribution, and upstream
-          flow is supplied from WCHW1.
-        * **SFLN2**: Salmon Falls Creek near San Jacinto, NV (USGS 13105000).
-          Two basin zones and one consumptive-use zone with a 6-hour timestep.
-          Uses :class:`~nwsrfs_py.nwsrfs.SacSnow`,
-          :class:`~nwsrfs_py.nwsrfs.GammaUh`,
-          :class:`~nwsrfs_py.nwsrfs.Chanloss`, and
-          :class:`~nwsrfs_py.nwsrfs.Consuse`.
-        * **SNAI1**: Snake River at Blackfoot, ID (USGS 13062500).
-          A routing-only example with a 6-hour timestep. Uses
-          :class:`~nwsrfs_py.nwsrfs.Lagk` and
-          :class:`~nwsrfs_py.nwsrfs.Chanloss` with upstream flow from SHYI1.
-          No local runoff is modeled (``localflow_logic = False``), and
-          forcing data are not required.
-        * **WCHW1**: Sauk River above White Chuck River, WA (USGS 12186000).
-          Two zones with a 6-hour timestep. Uses
-          :class:`~nwsrfs_py.nwsrfs.SacSnow` and a shared
-          :class:`~nwsrfs_py.nwsrfs.GammaUh` (``shared_uh_logic = True``).
-        * **WGCM8**: Middle Fork Flathead River near West Glacier, MT
-          (USGS 12358500). Two zones with a 6-hour timestep. Uses
-          :class:`~nwsrfs_py.nwsrfs.SacSnow` and a shared
-          :class:`~nwsrfs_py.nwsrfs.OrdinatesUh` (``shared_uh_logic = True``).
-
-        Monthly climatological forcing adjustments are enabled by default for
-        local-runoff examples via :class:`~nwsrfs_py.nwsrfs.FA`; they do not
-        apply to the routing-only **SNAI1** example. For **DSBT2**, the bundled
-        FA parameters leave the forcings unchanged, effectively disabling these
-        adjustments even when ``forcing_adj=True``. Optional arguments to
-        :class:`NwsrfsRun` can be passed as keyword arguments.
+        Timesteps and model components are inferred from the bundled inputs.
+        See :doc:`example_basins` for station locations and configurations.
 
         Args:
             lid (str): Case-insensitive, five-character station identifier.

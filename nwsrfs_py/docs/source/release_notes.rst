@@ -16,6 +16,12 @@ Compatibility and installation
 Simulation workflow
 ~~~~~~~~~~~~~~~~~~~
 
+* Add ``NwsrfsRun.evaluation()`` and ``Evaluation.from_run()`` for comparing
+  simulations with daily observations, nearest instantaneous observations, or
+  observation-only AdjustQ output. Preserve the simulation grid (complete daily
+  means for daily comparisons), retain unmatched observations as NaN, and expose
+  the paired columns through ``evaluation.data``. Simulation is always excluded
+  from AdjustQ observation targets.
 * Simplify FA output names: ``FA.forcings`` uses ``map``, ``mat``, ``ptps``,
   ``pet``, and ``etd`` keys instead of names ending in ``_fa``.
   ``fa_factors`` and ``forcings_climo`` use ``map``, ``mat``, ``pet``, and
@@ -55,10 +61,15 @@ Simulation workflow
   duplicate, or missing parameter names are rejected.
 * Fix routing-only initialization without local forcing files. These runs use
   upstream-flow timestamps and ignore existing forcing files; precipitation
-  typing is not required. Daily observations remain required. The
+  typing is not required. Daily and instantaneous observations are optional. The
   ``fa_factors``, ``forcings_climo``, and ``peadj_table`` diagnostics return
   ``None``. Consumptive use requires local forcings for PET and is rejected
   in routing-only configurations.
+* Make daily observation CSVs optional for all simulation configurations,
+  matching optional instantaneous observations. Omitted observation sources
+  are represented by ``None``. ``adjustq()`` skips daily-mean correction when
+  daily observations are absent and uses simulation alone when both observation
+  sources are absent.
 * Match forcing files to SAC-SMA zones and upstream-flow files to Lag-K
   reaches by name rather than position. Require ``map_mm`` and ``mat_degc``
   in every local forcing file. Upstream timestamps must be unique,
@@ -127,7 +138,7 @@ Model wrappers
   hydrograph duration from the last nonzero ordinate, and expand the scale
   search when needed for longer requested durations while retaining the
   existing search interval when it is sufficient. The correction is in the
-  shared Fortran routines used by both Python and R.
+  underlying Fortran routines.
 * Validate minimum input lengths before model execution: SAC-Snow requires
   at least 365 days of samples at the selected timestep, and CONSUSE requires
   at least 365 daily samples for return-flow storage spin-up. Shorter inputs
@@ -154,17 +165,91 @@ Model wrappers
   normalized flow from 0 to 1, clip results to [0, 1], and scale them to
   each reach's configured lag and K limits.
 
+Performance evaluation
+~~~~~~~~~~~~~~~~~~~~~~
+
+* Add ``nwsrfs_py.performance`` with ``Metric``, ``Groupings``, and ``Evaluation``.
+  ``Metric(observed, simulated)`` provides error, bias, correlation, agreement,
+  NSE, KGE, volumetric, Liu, and Lee–Choi metrics through snake_case methods.
+  ``gof()`` returns a pandas Series with the 29-metric summary.
+  ``npbias()`` computes ``1 - abs(pbias) / 100``; it preserves PBIAS rounding
+  by default, with ``dec=None`` available to disable rounding.
+* Pair metric inputs by position, including pandas Series, and always remove
+  pairs containing NaN. Use sample standard deviations (``ddof=1``), reject
+  infinite inputs, and return NaN for undefined metrics. ``r2()`` uses the NSE
+  formula rather than squared Pearson correlation.
+* Add ``period_of_record``, ``water_year``, ``month``, ``month_day``, ``rolling``,
+  and ``flow_quantile`` groupings. Water years run October–September and use
+  the ending year as their label. Month and calendar-date groups pool records
+  across years and are ordered October–September.
+* Define rolling groups as backward seasonal windows, including the anchor
+  date, pooling raw flow pairs across all years before computing metrics.
+  ``window_days=15`` at October 1 covers September 17–October 1 inclusive.
+  Daily seasonal groups use a 365-day calendar that excludes February 29;
+  other groupings retain leap days. Windows wrap across calendar boundaries.
+* Group flow by observed non-exceedance percentiles, with default bands
+  ``q0-q50``, ``q50-q80``, ``q80-q90``, ``q90-q95``, and ``q95-q100``.
+  Customize percentile boundaries with ``quantiles``. Thresholds use all
+  nonmissing observations; shared boundary values enter the lower band.
+  Ties stay together, and empty bands remain in the output.
+* Make ``Evaluation.evaluate()`` always return a DataFrame, with one row per
+  group, valid-pair count ``n``, and requested metric columns. Non-quantile
+  groups include ``mean_observed`` and ``mean_simulated`` from the valid pairs.
+  Quantile groups instead include ``quantile_min`` and ``quantile_max`` for
+  the observed-flow thresholds defining each band. ``metric_options`` accepts
+  per-metric settings. Persistence (``cp``) is rejected for discontinuous
+  seasonal and flow-quantile groups.
+* Connect runs through ``NwsrfsRun.evaluation()`` or ``Evaluation.from_run()``.
+  Daily comparisons use the endpoint-weighted ``utils._daily_mean()`` convention
+  and complete daily windows. Instantaneous comparisons use direct nearest
+  matching, with a configurable ``tolerance`` defaulting to 15 minutes.
+  AdjustQ targets always exclude simulation values and use the simulation
+  timestamps as an explicit grid, including offsets from midnight.
+* Retain unmatched observations as NaN on the evaluation grid. Expose a copy
+  of just the paired columns through ``evaluation.data``. Evaluators are
+  snapshots; create a new one after changing model parameters or inputs.
+
+.. code-block:: python
+
+   evaluation = run.evaluation(observations="daily_flow")
+   pairs = evaluation.data
+   results = evaluation.evaluate(grouping="water_year", metrics=["nse", "kge"])
+
+   adjusted = run.evaluation(
+       observations="adjustq", adjustq_options={"tolerance": "20min"},
+   )
+   by_flow = adjusted.evaluate(grouping="flow_quantile", metrics=["npbias"])
+
+See :doc:`performance` for usage and :doc:`performance_references` for the
+metric publications.
+
 AdjustQ
 ~~~~~~~
 
-* Accept datetime-indexed DataFrames alongside existing observation CSVs and
-  autocalibration results directories. Any combination of daily observations,
-  instantaneous observations, and simulation can be supplied.
+* Accept datetime-indexed Series and DataFrames for all three flow inputs.
+  Remove observation CSV and autocalibration-directory path inputs; these now
+  raise ``TypeError``. Any combination of daily observations, instantaneous
+  observations, and simulation can be supplied. Inputs are copied; DataFrames
+  use their first column, while Series names are arbitrary.
 * Support timesteps of 1, 2, 3, 4, 6, 8, 12, and 24 hours. Infer the timestep
-  from simulation when available, and preserve its grid alignment.
-* Build a regular output grid covering all supplied source periods, including
-  complete daily-observation dates. Retain missing output values as NaN and
-  warn when gaps remain. Simulation is used only within its supplied coverage.
+  from simulation or an explicit grid. Require ``dt_hours`` when neither is
+  provided; supplying it with ``grid`` or ``nwsrfs_sim`` raises ``ValueError``,
+  even when it matches the inferred spacing.
+* Accept an explicit ``grid`` when simulation is omitted. Use its exact extent
+  and alignment, including offsets from midnight. Require at least two unique,
+  increasing timestamps with regular supported spacing and a timezone matching
+  the observations. Supplying both ``grid`` and ``nwsrfs_sim`` is invalid.
+* Without an explicit grid, build a regular output grid covering all supplied
+  source periods, including complete daily-observation dates. Retain missing
+  output values as NaN and warn when gaps remain. Simulation is used only
+  within its supplied coverage.
+* Share nearest-timestamp sampling with evaluation through
+  ``utils._nearest_flow()``. Expose ``tolerance="15min"`` on ``AdjustQ`` and
+  ``NwsrfsRun.adjustq()``. Tolerance is inclusive, ties favor the earlier
+  observation, and zero tolerance requires exact timestamps. AdjustQ continues
+  to treat matched zero flows as unavailable; direct instantaneous evaluation
+  retains them. Neither path searches for a farther value when the nearest
+  observation is missing.
 * Make gap interpolation and blending timestep-aware. Fall back to difference
   interpolation when endpoint ratios are unsuitable, and preserve observed
   endpoints during gap adjustment. Setting ``blend=0`` disables gap adjustment.
@@ -177,13 +262,15 @@ Updating existing calls
 
 The input arguments are now named ``daily_flow``, ``inst_flow``, and
 ``nwsrfs_sim``. Update calls using the former ``daily_flow_path``,
-``inst_flow_path``, or ``ac_run_path`` keyword names. File-based inputs remain
-supported.
+``inst_flow_path``, or ``ac_run_path`` keyword names. Pass pandas Series or
+DataFrames instead of paths. Use
+``NwsrfsRun.adjustq()`` for a loaded run, or read files into pandas first.
 
 Positional calls retain the same input order. If you used the interim
 ``ac_run`` keyword during development, replace it with ``nwsrfs_sim`` as well.
 
-Supply ``dt_hours`` explicitly when simulation is omitted, for example:
+Supply ``dt_hours`` explicitly only when neither simulation nor a grid is
+supplied, for example:
 
 .. code-block:: python
 
@@ -191,6 +278,17 @@ Supply ``dt_hours`` explicitly when simulation is omitted, for example:
 
    model = AdjustQ(daily_flow=daily_df, inst_flow=inst_df, dt_hours=6)
    flow = model.adjustq
+
+   # Infer the timestep from a simulation Series.
+   flow = AdjustQ(inst_flow=run.inst_flow, nwsrfs_sim=run.sim).adjustq
+
+   # Use the simulation timestamps without its flow values.
+   observed = AdjustQ(
+       daily_flow=run.daily_flow, inst_flow=run.inst_flow, grid=run.sim.index,
+   ).adjustq
+
+``AdjustQ.load_example()`` remains available; it loads the bundled files
+internally before supplying pandas inputs to the constructor.
 
 Inputs and parameters are validated before calculation. Supplied sources need
 at least two rows with valid, unique, increasing timestamps and nonnegative
@@ -203,7 +301,8 @@ for cached output or :meth:`~nwsrfs_py.adjustq.AdjustQ.adjustq_calc` to recalcul
 
 Output coverage and adjusted values may differ from earlier versions,
 particularly near source boundaries and missing observations. Output can now
-extend beyond simulation coverage when observations cover a longer period;
+extend beyond simulation coverage when no explicit grid is supplied and
+observations cover a longer period;
 simulation endpoint values are not carried into those extra timestamps.
 Handle NaN values when downstream processing requires uninterrupted flow.
 See
@@ -213,6 +312,10 @@ and examples.
 Testing
 ~~~~~~~
 
+* Add metric regression fixtures, plus grouping, quantile-boundary,
+  missing-pair, and run-alignment checks.
+  Cover Series/DataFrame combinations, rejected path inputs, explicit output
+  grids, timestep exclusivity, and configurable instantaneous sampling.
 * Expand regression coverage for AdjustQ input validation, source combinations,
   timestep handling, gap filling, daily-volume correction, and output boundaries.
 * Exercise all eight bundled simulation configurations, including multi-zone
