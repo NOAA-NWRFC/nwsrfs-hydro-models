@@ -21,11 +21,37 @@ Metric method names use snake_case, such as ``ub_rmse``, ``r_sd``,
 keyword arguments help avoid reversing the series. Use ``weight`` to configure
 the weighting in ``ws_nse``. The summary uses conventional metric labels.
 
+See :doc:`performance` for individual metric definitions and options.
+
+Metric conventions
+------------------
+
+``pbias()`` uses ``100 * sum(simulated - observed) / sum(observed)``.
+For positive total observed flow, positive PBIAS means net overprediction and
+negative PBIAS means net underprediction. This follows hydroGOF; Moriasi et al.
+(2007) use the opposite sign. Absolute PBIAS magnitudes are the same under
+either convention.
+
+``rsr()`` divides RMSE by the observed **sample** standard deviation
+(``ddof=1``). With ``n`` valid pairs, this equals
+``sqrt((n - 1) / n * (1 - NSE))`` when defined. Moriasi et al. (2007,
+equation 3) instead use ``sqrt(1 - NSE)``. Our hydroGOF-compatible value is
+smaller by ``sqrt((n - 1) / n)``. Account for this normalization difference
+when applying their RSR performance thresholds, particularly to small groups.
+
+``kge_km()`` substitutes knowable-moment dispersion for sample standard
+deviation. The 2009 variant uses dispersion ratios; the 2012 variant uses
+ratios of dispersion divided by the corresponding mean. Both use mean ratios
+for bias. The 2021 variant uses dispersion ratios and divides the mean
+difference by observed dispersion. Pearson correlation is retained throughout.
+
 Grouped evaluation
 ------------------
 
 ``Evaluation`` composes ``Groupings`` with ``Metric``. Supply a DataFrame with a
-unique DatetimeIndex and select metric methods by their snake_case names:
+unique DatetimeIndex and select metric methods by their snake_case names.
+
+The default metrics are ``("pbias", "nse", "r2", "kge")``, in that order.
 
 .. code-block:: python
 
@@ -60,6 +86,51 @@ year (WY2026 runs October 2025–September 2026), including partial years.
 ``period_of_record`` returns one row labeled ``all``. ``month`` pools across
 years in October–September order. ``month_day`` pools each calendar date starting 
 in October through September.
+
+Date-slice evaluation
+~~~~~~~~~~~~~~~~~~~~~
+
+Use ``date_slice=(start, end)`` with ``MM-DD`` strings to select a recurring
+season. Combine it with ``period_of_record`` to calculate metrics from all
+selected pairs across years, or ``water_year`` for a separate result each year:
+
+.. code-block:: python
+
+   # April 1 through September 30, pooled across the entire record.
+   apr_sep = evaluation.evaluate(
+       grouping="period_of_record", metrics=["nse", "kge"],
+       date_slice=("04-01", "09-30"),
+   )
+
+   # The same season, evaluated separately within each water year.
+   apr_sep_by_year = evaluation.evaluate(
+       grouping="water_year", metrics=["nse", "kge"],
+       date_slice=("04-01", "09-30"),
+   )
+
+   # Seasons can wrap across December–January.
+   nov_mar_by_year = evaluation.evaluate(
+       grouping="water_year", date_slice=("11-01", "03-31"),
+   )
+
+Both boundary dates include all times of day in the index's timezone. Equal
+bounds select one calendar day per year; February 29 is supported in leap years.
+These are recurring month/day bounds, not absolute datetimes. To limit the
+overall period as well, construct ``Evaluation`` from a date-filtered DataFrame.
+
+Water years retain their October–September boundaries and ending-year labels.
+A slice crossing September–October is split between the corresponding water
+years. Every water year present in the original data retains a row, even if
+no records match the slice; empty groups have ``n=0`` and NaN means and metrics.
+Partial seasons are retained. The pooled result is calculated from all selected
+raw pairs, not from averages of annual metrics.
+
+The same option is available directly on
+``Groupings(data).groups("water_year", date_slice=("04-01", "09-30"))``.
+It is supported only with ``period_of_record`` and ``water_year``. Persistence
+(``cp``) is unavailable whenever ``date_slice`` is supplied, since selected
+periods may be discontinuous. Omitting ``date_slice`` preserves the full-record
+behavior.
 
 Evaluating a simulation run
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~

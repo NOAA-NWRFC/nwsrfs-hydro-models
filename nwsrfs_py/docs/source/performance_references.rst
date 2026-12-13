@@ -33,6 +33,6 @@ Published sources for the formulas used by :class:`nwsrfs_py.performance.Metric`
 
 * Liu, D. (2020). A rational performance criterion for hydrological model. Journal of Hydrology 590, 125488. `doi:10.1016/j.jhydrol.2020.125488 <https://doi.org/10.1016/j.jhydrol.2020.125488>`_
 
-* Lee, S. and Choi, Y.S. (2022). Comparison of objective functions for calibrating conceptual rainfall-runoff models. Water 14(23), 3792. `doi:10.3390/w14233792 <https://doi.org/10.3390/w14233792>`_
+* Lee, J.S. and Choi, H.I. (2022). A rebalanced performance criterion for hydrological model calibration. Journal of Hydrology 606, 127372. `doi:10.1016/j.jhydrol.2021.127372 <https://doi.org/10.1016/j.jhydrol.2021.127372>`_
 
 * Pizarro, A. and Jorquera, J. (2024). Advancing objective functions in hydrological modelling: Integrating knowable moments for improved simulation accuracy. Journal of Hydrology 634, 131071. `doi:10.1016/j.jhydrol.2024.131071 <https://doi.org/10.1016/j.jhydrol.2024.131071>`_

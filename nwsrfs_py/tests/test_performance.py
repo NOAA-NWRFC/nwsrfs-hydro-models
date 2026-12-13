@@ -2,6 +2,8 @@
 
 Inputs include ties and unpaired missing values. CSVs contain R results rounded
 at 12 decimals; no R installation is needed to run these regression tests.
+R2 and bR2 intentionally differ from the R fixtures' NSE-based definitions
+and are checked separately against squared Pearson correlation.
 """
 from pathlib import Path
 
@@ -20,7 +22,8 @@ def test_r_default_summary():
     expected = pd.read_csv(DATA / "metrics_r_default.csv", index_col="metric")["value"]
     result = Metric(OBS, SIM).gof(digits=None)
     assert result.index.tolist() == expected.index.tolist()
-    np.testing.assert_allclose(result, expected, atol=1e-11, rtol=0)
+    parity_names = expected.index.difference(["R2", "bR2"])
+    np.testing.assert_allclose(result[parity_names], expected[parity_names], atol=1e-11, rtol=0)
 
 
 @pytest.mark.parametrize("method", ["2009", "2012", "2021"])
@@ -31,7 +34,8 @@ def test_r_variant_summary(method):
                                 s=(0.5, 2, 1.5), method=method,
                                 low_flow_threshold=0.8,
                                 high_flow_threshold=0.2, digits=None)
-    np.testing.assert_allclose(result, expected, atol=1e-11, rtol=0)
+    parity_names = expected.index.difference(["R2", "bR2"])
+    np.testing.assert_allclose(result[parity_names], expected[parity_names], atol=1e-11, rtol=0)
 
 
 def test_r_low_flow_variants():
@@ -51,8 +55,46 @@ def test_perfect_fit_and_correlation():
     assert Metric([1, 2, 2, 4], [4, 2, 2, 1]).r_spearman() == pytest.approx(-1)
     biased = Metric([1, 2, 3], [2, 4, 6])
     assert biased.r_pearson() == pytest.approx(1)
-    assert biased.r2() == biased.nse() < 0
+    assert biased.r2() == pytest.approx(1)
+    assert biased.nse() < 0
     assert biased.pbias() == 100
+
+
+@pytest.mark.parametrize("sim,expected", [
+    ([2, 4, 6], 1),  # Multiplicative bias.
+    ([11, 12, 13], 1),  # Additive bias.
+    ([3, 2, 1], 1),  # Negative correlation is squared.
+    ([1, 3, 2], 0.25),
+    ([1, 0, 1], 0),
+])
+def test_squared_pearson_correlation(sim, expected):
+    assert Metric([1, 2, 3], sim).r2() == pytest.approx(expected)
+
+
+@pytest.mark.parametrize("obs,sim", [
+    ([], []), ([1], [2]), ([1, np.nan], [2, 3]),
+    ([2, 2, 2], [1, 2, 3]), ([1, 2, 3], [2, 2, 2]),
+])
+def test_squared_pearson_undefined(obs, sim):
+    assert np.isnan(Metric(obs, sim).r2())
+
+
+@pytest.mark.parametrize("scale", [0.5, 2])
+def test_correlation_summary_and_slope_weighting(scale):
+    # Retain only valid pairs, independently of Metric's implementation.
+    pairs = np.array([OBS, SIM], dtype=float)
+    pairs = pairs[:, ~np.isnan(pairs).any(axis=0)]
+    obs, sim = pairs * np.array([[1], [scale]])
+    expected_r2 = np.corrcoef(obs, sim)[0, 1] ** 2
+    slope = abs(np.dot(obs, sim) / np.dot(obs, obs))
+    expected_br2 = expected_r2 * min(slope, 1 / slope)
+    fit = Metric(OBS, np.asarray(SIM) * scale)
+    assert fit.r2() == pytest.approx(expected_r2)
+    assert fit.br2() == pytest.approx(expected_br2)
+    for method in ("2009", "2012", "2021"):
+        summary = fit.gof(method=method, digits=None)
+        assert summary["R2"] == pytest.approx(expected_r2)
+        assert summary["bR2"] == pytest.approx(expected_br2)
 
 
 @pytest.mark.parametrize("obs,sim", [([], []), ([np.nan], [1]),

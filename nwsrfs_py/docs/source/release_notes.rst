@@ -176,18 +176,28 @@ Performance evaluation
 
 * Add ``nwsrfs_py.performance`` with ``Metric``, ``Groupings``, and ``Evaluation``.
   ``Metric(observed, simulated)`` provides error, bias, correlation, agreement,
-  NSE, KGE, volumetric, Liu, and Lee–Choi metrics through snake_case methods.
+  NSE, KGE, volumetric, Liu mean, and least-squares combined efficiency metrics
+  through snake_case methods.
   ``gof()`` returns a pandas Series with the 29-metric summary.
   ``npbias()`` computes ``1 - abs(pbias) / 100``; it preserves PBIAS rounding
   by default, with ``dec=None`` available to disable rounding.
 * Pair metric inputs by position, including pandas Series, and always remove
   pairs containing NaN. Use sample standard deviations (``ddof=1``), reject
-  infinite inputs, and return NaN for undefined metrics. ``r2()`` uses the NSE
-  formula rather than squared Pearson correlation.
+  infinite inputs, and return NaN for undefined metrics. ``r2()`` uses squared
+  Pearson correlation. This also updates ``br2()`` and the ``R2``/``bR2`` entries
+  in ``gof()`` from their previous NSE-based definitions.
+* Default ``Evaluation.evaluate()`` metrics to ``pbias``, ``nse``, ``r2``, and
+  ``kge``, in that order.
 * Add ``period_of_record``, ``water_year``, ``month``, ``month_day``, ``rolling``,
   and ``flow_quantile`` groupings. Water years run October–September and use
   the ending year as their label. Month and calendar-date groups pool records
   across years and are ordered October–September.
+* Add ``date_slice=("04-01", "09-30")`` to ``Groupings.groups()`` and
+  ``Evaluation.evaluate()`` for recurring seasonal selection. Combine it with
+  ``period_of_record`` to pool selected pairs or ``water_year`` for annual
+  metrics. Bounds are inclusive, support leap days and December–January wraps,
+  and preserve water-year boundaries and empty years. Persistence (``cp``) is
+  unavailable when a date slice is supplied.
 * Define rolling groups as backward seasonal windows, including the anchor
   date, pooling raw flow pairs across all years before computing metrics.
   ``window_days=15`` at October 1 covers September 17–October 1 inclusive.

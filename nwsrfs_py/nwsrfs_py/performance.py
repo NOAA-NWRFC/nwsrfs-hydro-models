@@ -3,6 +3,8 @@
 See :doc:`performance_references` for the publications behind these formulas.
 """
 
+from datetime import date
+
 import numpy as np
 import pandas as pd
 from scipy.stats import rankdata
@@ -212,16 +214,17 @@ class Evaluation:
         paired = pd.DataFrame({"observed": obs, "simulated": sim}, index=sim.index)
         return cls(paired, observed="observed", simulated="simulated")
 
-    # The bare * makes window_days, metric_options and quantiles keyword-only.
-    def evaluate(self, grouping="period_of_record", metrics=("nse", "kge"), *,
-                 window_days=15, metric_options=None, quantiles=_DEFAULT_QUANTILES):
+    # The bare * makes the remaining options keyword-only.
+    def evaluate(self, grouping="period_of_record", metrics=('pbias',"nse", "r2", "kge"), *,
+                 window_days=15, metric_options=None, quantiles=_DEFAULT_QUANTILES,
+                 date_slice=None):
         """Return one row per group, with flow summaries, counts and metrics.
 
         Parameters
         ----------
         grouping : str, default 'period_of_record'
             Grouping name accepted by :meth:`Groupings.groups`.
-        metrics : sequence of str or str, default ('nse', 'kge')
+        metrics : sequence of str or str, default ('pbias', 'nse', 'r2', 'kge')
             Scalar :class:`Metric` method names, in desired column order.
             Names must be unique. ``gof`` is not a scalar metric.
         window_days : int, default 15
@@ -234,6 +237,12 @@ class Evaluation:
             :meth:`Groupings.groups` for boundary and tie handling. Thresholds
             use all nonmissing observed flows, independently of missing simulated
             flows. Metrics then use only valid pairs within each band.
+        date_slice : tuple or list of two str, optional
+            Recurring inclusive ``(start, end)`` dates in ``MM-DD`` format,
+            for example ``("04-01", "09-30")`` for April–September. Supported
+            with ``period_of_record`` (pool all selected records) and
+            ``water_year`` (evaluate selected records within each water year).
+            See :meth:`Groupings.groups` for calendar and empty-group behavior.
 
         Returns
         -------
@@ -252,10 +261,11 @@ class Evaluation:
 
         Notes
         -----
-        ``cp`` is rejected for seasonal and flow-quantile groupings because pooling separate
-        periods creates artificial persistence transitions. For period-of-record
-        and water-year groups it retains Metric's consecutive-retained-pair
-        semantics; gaps in the original data are not filled.
+        ``cp`` is rejected for seasonal and flow-quantile groupings and whenever
+        ``date_slice`` is supplied, because selected periods can create artificial
+        persistence transitions. For unsliced period-of-record and water-year
+        groups it retains Metric's consecutive-retained-pair semantics; gaps in
+        the original data are not filled.
         """
         # inspect is standard-library introspection; signature reads callable parameters.
         from inspect import signature
@@ -266,7 +276,10 @@ class Evaluation:
             raise ValueError(f"metrics must contain names from {self._METRICS}")
         if len(set(names)) != len(names):
             raise ValueError("metric names must be unique")
-        if "cp" in names and grouping in ("month", "month_day", "rolling", "flow_quantile"):
+        if "cp" in names and (
+            date_slice is not None
+            or grouping in ("month", "month_day", "rolling", "flow_quantile")
+        ):
             raise ValueError("cp is not supported for discontinuous groups")
         options = {} if metric_options is None else metric_options
         # Iterating a dict yields its keys; any() flags options for an unrequested metric.
@@ -289,7 +302,7 @@ class Evaluation:
         labels, rows = [], []
         for label, frame in self.groupings.groups(
             grouping, window_days=window_days,
-            flow_column=self.observed, quantiles=quantiles,
+            flow_column=self.observed, quantiles=quantiles, date_slice=date_slice,
         ):
             # frame is this group's DataFrame; the stored column names select its two Series.
             fit = Metric(frame[self.observed], frame[self.simulated])
@@ -323,7 +336,8 @@ class Groupings:
     Notes
     -----
     Seasonal daily groups use a 365-day calendar: February 29 is excluded from
-    ``month_day`` and ``rolling`` only. All other groupings retain leap days.
+    ``month_day`` and ``rolling`` only. All other groupings retain leap days
+    when they fall within the requested ``date_slice``.
     """
 
     _KINDS = (
@@ -345,7 +359,7 @@ class Groupings:
         self._data = data.sort_index().copy(deep=True)
 
     def groups(self, grouping="period_of_record", *, window_days=15,
-               flow_column=None, quantiles=_QUANTILES):
+               flow_column=None, quantiles=_QUANTILES, date_slice=None):
         """Yield ``(label, DataFrame)`` pairs for the selected grouping.
 
         Parameters
@@ -371,13 +385,22 @@ class Groupings:
             Percentile boundaries for ``flow_quantile``, strictly increasing
             from 0 to 100. Thresholds use linear interpolation of all nonmissing
             flows in ``flow_column``.
+        date_slice : tuple or list of two str, optional
+            Recurring inclusive ``(start, end)`` in ``MM-DD`` format. Only
+            supported with ``period_of_record`` and ``water_year``. For example,
+            ``("04-01", "09-30")`` selects April–September in every year;
+            ``("11-01", "03-31")`` wraps across December–January. Both boundary
+            dates include every time of day in the index's timezone. Equal
+            bounds select one calendar day. February 29 is valid and is selected
+            only in leap years. Omit this option to retain all dates.
 
         Yields
         ------
         tuple
             Group label and a copy of its records, retaining timestamp order.
             Month and daily groupings include empty groups. Water years include
-            only years present in the data; partial years are retained.
+            only years present in the original data; partial years are retained,
+            including empty groups when no records match ``date_slice``.
             Flow-quantile groups also include empty bands. Their DataFrame
             ``attrs`` contain ``quantile_min`` and ``quantile_max``, the flow
             thresholds defining the band (NaN if no observations are available).
@@ -388,8 +411,8 @@ class Groupings:
         threshold, except the first includes the minimum. Ties stay together
         in the lowest matching band; duplicate thresholds may leave empty
         bands.
-
-
+        A date slice does not change water-year boundaries: a season crossing
+        September–October is split between its corresponding water years.
         """
         if grouping not in self._KINDS:
             raise ValueError(f"grouping must be one of {self._KINDS}")
@@ -400,14 +423,39 @@ class Groupings:
         ):
             raise ValueError("window_days must be an integer between 1 and 365")
         data = self._data
+        keep = np.ones(len(data), dtype=bool)
+        if date_slice is not None:
+            if grouping not in ("period_of_record", "water_year"):
+                raise ValueError(
+                    "date_slice is only supported with period_of_record or water_year"
+                )
+            if not isinstance(date_slice, (tuple, list)) or len(date_slice) != 2:
+                raise ValueError("date_slice must contain two MM-DD strings")
+            bounds = []
+            for boundary in date_slice:
+                if (not isinstance(boundary, str) or len(boundary) != 5
+                        or boundary[2] != "-"):
+                    raise ValueError("date_slice bounds must be valid MM-DD strings")
+                try:
+                    # A leap-year reference permits February 29 without shifting other dates.
+                    parsed = date.fromisoformat(f"2000-{boundary}")
+                except ValueError as exc:
+                    raise ValueError("date_slice bounds must be valid MM-DD strings") from exc
+                bounds.append(parsed.month * 100 + parsed.day)
+            start, end = bounds
+            month_day = data.index.month * 100 + data.index.day
+            if start <= end:
+                keep = (month_day >= start) & (month_day <= end)
+            else:
+                keep = (month_day >= start) | (month_day <= end)
         # yield makes this a generator: each caller iteration gets one (label, frame),
         # then execution pauses here until the next group is requested.
         if grouping == "period_of_record":
-            yield "all", data.copy()
+            yield "all", data.loc[keep].copy()
         elif grouping == "water_year":
             years = data.index.year + (data.index.month >= 10)
             for year in np.unique(years):
-                yield int(year), data.loc[years == year].copy()
+                yield int(year), data.loc[(years == year) & keep].copy()
         elif grouping == "month":
             for month in (10, 11, 12, 1, 2, 3, 4, 5, 6, 7, 8, 9):
                 yield month, data.loc[data.index.month == month].copy()
@@ -628,6 +676,15 @@ class Metric:
         float
             Percent bias; positive values indicate overprediction.
             Returns NaN when the metric is undefined.
+
+        Notes
+        -----
+        Computed as ``100 * sum(simulated - observed) / sum(observed)``.
+        For positive total observed flow, positive values indicate net
+        overprediction and negative values indicate net underprediction.
+        This follows hydroGOF's sign convention, opposite to Moriasi et al.
+        (2007), whose numerator is observed minus simulated. Absolute PBIAS
+        magnitudes are unchanged by the choice of sign convention.
         """
         value = 100 * self._ratio(np.sum(self.simulated - self.observed),
                                   np.sum(self.observed))
@@ -663,6 +720,18 @@ class Metric:
         float
             Dimensionless ratio of RMSE to observed sample standard deviation.
             Returns NaN when the metric is undefined.
+
+        Notes
+        -----
+        RMSE divides squared-error sum by ``n``, while observed sample variance
+        divides squared deviations by ``n - 1`` (``ddof=1``). Here ``n`` is
+        the number of valid pairs after missing-value removal.
+        Thus, when defined, ``rsr() = sqrt((n - 1) / n * (1 - nse()))``.
+        Moriasi et al. (2007, equation 3) use the ratio of square roots of
+        sums, equivalent to ``sqrt(1 - nse())``. This implementation is smaller
+        by a factor of ``sqrt((n - 1) / n)``; account for this difference when
+        comparing with their RSR performance thresholds, especially for small
+        groups. The returned value retains the hydroGOF sample-SD convention.
         """
         return self._ratio(self.rmse(), self._sd(self.observed))
 
@@ -880,18 +949,22 @@ class Metric:
         return Metric(rankdata(self.observed), rankdata(self.simulated)).r_pearson()
 
     def r2(self):
-        """Coefficient of determination: identical to NSE, not Pearson r squared.
+        """Squared Pearson correlation between observed and simulated flows.
 
         Returns
         -------
         float
-            Coefficient of determination, identical to NSE rather than squared correlation.
-            Returns NaN when the metric is undefined.
+            Squared Pearson correlation, between 0 and 1. Unlike NSE, this
+            measures linear association and does not penalize additive or
+            multiplicative bias; negative correlation is also squared.
+            Returns NaN for constant series or fewer than two valid pairs.
         """
-        return self.nse()
+        return self.r_pearson() ** 2
 
     def br2(self):
-        """R2 weighted by the magnitude of the regression slope through the origin.
+        """Squared Pearson correlation weighted by the regression slope magnitude.
+
+        The regression slope is fitted through the origin.
 
         Returns
         -------
@@ -1047,7 +1120,10 @@ class Metric:
         s : array_like of float, shape (3,), default (1, 1, 1)
             Finite scaling factors for the correlation, variability, and bias terms, in that order.
         method : {"2009", "2012", "2021"}, default "2009"
-            KGE variant: 2009 uses SD ratios, 2012 uses CV ratios, and 2021 standardizes bias.
+            KGE variant: 2009 uses knowable-moment dispersion ratios; 2012
+            uses ratios of dispersion divided by the corresponding mean;
+            2021 uses dispersion ratios and standardizes the mean difference
+            by observed knowable-moment dispersion.
 
         Returns
         -------
@@ -1057,10 +1133,11 @@ class Metric:
 
         Notes
         -----
-        The 2009 variant uses dispersion ratios and mean ratios; the 2012
-        variant uses coefficient-of-variation ratios and mean ratios; the 2021
-        variant uses dispersion ratios and standardized mean differences.
-        Dispersion is estimated from the second knowable moment.
+        All dispersion terms use the square root of twice the second knowable
+        moment, rather than sample standard deviation. The 2009 and 2012
+        variants use simulated-to-observed mean ratios for bias; the 2021
+        variant uses the mean difference divided by observed dispersion.
+        All variants retain Pearson correlation.
         """
         return self._score(self._deviations(method, knowable=True), s)
 
@@ -1077,12 +1154,12 @@ class Metric:
         return float(1 - np.hypot(self.r_pearson() * self.r_sd() - 1, beta - 1))
 
     def lce(self):
-        """Lee and Choi efficiency (2022).
+        """Least-squares combined efficiency (Lee and Choi, 2022).
 
         Returns
         -------
         float
-            Lee and Choi efficiency, with an ideal value of 1.
+            Least-squares combined efficiency, with an ideal value of 1.
             Returns NaN when the metric is undefined.
         """
         r, alpha = self.r_pearson(), self.r_sd()

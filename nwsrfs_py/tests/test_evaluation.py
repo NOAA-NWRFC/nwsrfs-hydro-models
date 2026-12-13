@@ -15,6 +15,18 @@ def frame(dates, obs=None, sim=None):
     )
 
 
+def test_default_metrics_include_squared_pearson():
+    data = frame(["2025-01-01", "2025-01-02", "2025-01-03"],
+                 [1, 2, 3], [2, 4, 6])
+    result = Evaluation(data, "obs", "sim").evaluate()
+    assert result.columns.tolist() == [
+        "n", "mean_observed", "mean_simulated", "pbias", "nse", "r2", "kge",
+    ]
+    assert result.loc["all", "r2"] == pytest.approx(1)
+    assert result.loc["all", "nse"] == pytest.approx(-6)
+    assert result.loc["all", "pbias"] == pytest.approx(100)
+
+
 def test_water_year_evaluation():
     data = frame(["2025-09-29", "2025-09-30", "2025-10-01", "2026-09-30"],
                  [1, 2, 3, 5], [2, 2, 4, 5])
@@ -28,6 +40,137 @@ def test_water_year_evaluation():
         assert result.loc[year, "n"] == 2
         assert result.loc[year, "nse"] == pytest.approx(fit.nse())
         assert result.loc[year, "kge"] == pytest.approx(fit.kge(), nan_ok=True)
+
+
+@pytest.mark.parametrize("grouping,positions", [
+    ("period_of_record", {"all": [1, 2, 4, 5, 6]}),
+    ("water_year", {2024: [1, 2], 2025: [4, 5, 6], 2026: []}),
+])
+def test_date_slice_membership_and_metrics(grouping, positions):
+    data = frame([
+        "2024-03-31 18:00", "2024-04-01 00:00", "2024-09-30 18:00",
+        "2024-10-01 00:00", "2025-04-01 00:00", "2025-07-01 06:00",
+        "2025-09-30 18:00", "2025-10-01 00:00",
+    ], [999, 1, 3, 999, 10, 20, np.nan, 999], [0, 2, 3, 0, 8, 24, 100, 0])
+    date_slice = ("04-01", "09-30")
+    groups = dict(Groupings(data).groups(grouping, date_slice=date_slice))
+    result = Evaluation(data, "obs", "sim").evaluate(
+        grouping, ["rmse", "nse"], date_slice=date_slice)
+    assert list(groups) == result.index.tolist() == list(positions)
+    assert result.index.name == grouping
+    for label, rows in positions.items():
+        expected = data.iloc[rows]
+        pd.testing.assert_frame_equal(groups[label], expected)
+        pairs = expected.dropna()
+        fit = Metric(pairs.obs, pairs.sim)
+        assert result.loc[label, "n"] == len(pairs)
+        for name in ("rmse", "nse"):
+            assert result.loc[label, name] == pytest.approx(getattr(fit, name)(), nan_ok=True)
+        assert result.loc[label, "mean_observed"] == pytest.approx(pairs.obs.mean(), nan_ok=True)
+        assert result.loc[label, "mean_simulated"] == pytest.approx(pairs.sim.mean(), nan_ok=True)
+    if grouping == "period_of_record":
+        # Pool raw pairs: this differs from averaging the two water-year RMSEs.
+        assert result.loc["all", "rmse"] == pytest.approx(np.sqrt(21 / 4))
+
+
+def test_date_slice_calendar_year_wrap():
+    data = frame([
+        "2024-10-31", "2024-11-01", "2024-12-31", "2025-01-01",
+        "2025-03-31", "2025-04-01", "2025-11-01", "2026-03-31",
+    ])
+    grouper = Groupings(data)
+    date_slice = ("11-01", "03-31")
+    pooled = dict(grouper.groups(date_slice=date_slice))
+    pd.testing.assert_frame_equal(pooled["all"], data.iloc[[1, 2, 3, 4, 6, 7]])
+    yearly = dict(grouper.groups("water_year", date_slice=date_slice))
+    pd.testing.assert_frame_equal(yearly[2025], data.iloc[[1, 2, 3, 4]])
+    pd.testing.assert_frame_equal(yearly[2026], data.iloc[[6, 7]])
+
+
+def test_date_slice_preserves_water_year_boundaries():
+    data = frame(["2024-09-14", "2024-09-15", "2024-09-30",
+                  "2024-10-01", "2024-10-15", "2024-10-16"])
+    groups = dict(Groupings(data).groups("water_year", date_slice=("09-15", "10-15")))
+    assert list(groups) == [2024, 2025]
+    pd.testing.assert_frame_equal(groups[2024], data.iloc[[1, 2]])
+    pd.testing.assert_frame_equal(groups[2025], data.iloc[[3, 4]])
+
+
+@pytest.mark.parametrize("date_slice,positions", [
+    (("02-28", "03-01"), [0, 1, 2, 3, 4, 5, 6]),
+    (("02-29", "02-29"), [3]),
+    (("02-29", "03-01"), [1, 3, 4, 6]),
+    (["03-01", "03-01"], [1, 4, 6]),
+])
+def test_date_slice_leap_day_and_single_day(date_slice, positions):
+    data = frame(["2023-02-28", "2023-03-01", "2024-02-28", "2024-02-29",
+                  "2024-03-01", "2025-02-28", "2025-03-01"])
+    groups = dict(Groupings(data).groups(date_slice=date_slice))
+    pd.testing.assert_frame_equal(groups["all"], data.iloc[positions])
+
+
+def test_date_slice_timezone_sorting_and_copies():
+    data = frame(["2025-09-30 23:59:59.999999999", "2025-10-01 00:00:00.000000000",
+                  "2025-03-31 23:59:59.999999999", "2025-04-01 00:00:00.000000000"])
+    data.index = data.index.tz_localize("America/Los_Angeles")
+    expected = data.iloc[[3, 0]].copy()
+    grouper = Groupings(data)
+    data.iloc[:, :] = -1
+    group = dict(grouper.groups(date_slice=("04-01", "09-30")))["all"]
+    pd.testing.assert_frame_equal(group, expected)
+    group.iloc[:, :] = -2
+    repeated = dict(grouper.groups(date_slice=("04-01", "09-30")))["all"]
+    pd.testing.assert_frame_equal(repeated, expected)
+
+
+@pytest.mark.parametrize("grouping", ["period_of_record", "water_year"])
+@pytest.mark.parametrize("date_slice", [None, ("01-01", "12-31"), ("10-01", "09-30")])
+def test_date_slice_full_year_matches_default(grouping, date_slice):
+    data = frame(pd.date_range("2023-09-30", "2025-10-01", freq="6h"))
+    evaluator = Evaluation(data, "obs", "sim")
+    pd.testing.assert_frame_equal(
+        evaluator.evaluate(grouping, date_slice=date_slice), evaluator.evaluate(grouping))
+
+
+@pytest.mark.parametrize("data", [frame([]), frame(["2025-01-01"])])
+def test_date_slice_no_matching_records(data):
+    evaluator = Evaluation(data, "obs", "sim")
+    for grouping in ("period_of_record", "water_year"):
+        result = evaluator.evaluate(grouping, date_slice=("04-01", "09-30"))
+        assert len(result) == (1 if grouping == "period_of_record" else len(data))
+        assert result.n.eq(0).all()
+        assert result.drop(columns="n").isna().all().all()
+        assert result.n.dtype == np.dtype("int64")
+
+
+@pytest.mark.parametrize("date_slice", [
+    "04-01", slice("04-01", "09-30"), (), ("04-01",),
+    ("04-01", "09-30", "10-01"), {"04-01", "09-30"},
+    (4, 9), (None, "09-30"), ("4-01", "09-30"), ("04-1", "09-30"),
+    ("2025-04-01", "2025-09-30"), ("Apr", "Sep"),
+    ("00-01", "09-30"), ("04-31", "09-30"), ("04-01", "09-31"),
+    ("02-30", "09-30"), ("04-01", "13-01"),
+])
+def test_invalid_date_slices_even_on_empty_input(date_slice):
+    data = frame([])
+    for grouping in ("period_of_record", "water_year"):
+        with pytest.raises(ValueError, match="date_slice"):
+            list(Groupings(data).groups(grouping, date_slice=date_slice))
+        with pytest.raises(ValueError, match="date_slice"):
+            Evaluation(data, "obs", "sim").evaluate(grouping, date_slice=date_slice)
+
+
+@pytest.mark.parametrize("grouping", ["month", "month_day", "rolling", "flow_quantile"])
+def test_date_slice_rejects_unsupported_groupings(grouping):
+    with pytest.raises(ValueError, match="date_slice is only supported"):
+        Evaluation(frame([]), "obs", "sim").evaluate(grouping, date_slice=("04-01", "09-30"))
+
+
+@pytest.mark.parametrize("grouping", ["period_of_record", "water_year"])
+def test_date_slice_rejects_persistence(grouping):
+    evaluator = Evaluation(frame(["2025-04-01", "2025-04-02"]), "obs", "sim")
+    with pytest.raises(ValueError, match="cp"):
+        evaluator.evaluate(grouping, "cp", date_slice=("04-01", "09-30"))
 
 
 def test_month_order_and_pooling():
