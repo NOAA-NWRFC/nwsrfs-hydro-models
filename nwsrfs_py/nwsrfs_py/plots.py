@@ -1,6 +1,6 @@
 """Thin plotting accessors; source discovery requires no plotting dependency.
 
-Rendering and time-series preparation are not implemented yet.
+Pure time-series preparation is internal; rendering is not implemented yet.
 """
 
 import pandas as pd

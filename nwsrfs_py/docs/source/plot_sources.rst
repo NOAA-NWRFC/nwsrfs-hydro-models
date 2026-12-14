@@ -2,8 +2,8 @@ Plotting source catalog
 =======================
 
 ``AdjustQ``, ``NwsrfsRun``, and ``Evaluation`` expose a thin ``.plot`` accessor.
-This release implements source discovery and internal adapters only. Time-series
-preparation, drawing methods, and canned recipes are not implemented yet.
+This release implements source discovery, internal adapters, and private
+time-series preparation. Drawing methods and canned recipes are not implemented yet.
 The catalog works without Matplotlib. The optional plotting dependency is declared
 for the forthcoming renderers::
 
@@ -118,15 +118,99 @@ An independently constructed Evaluation has unknown units and temporal meaning;
 column names and magnitudes never imply cfs. ``Evaluation.from_run()`` retains
 private plotting provenance for daily-mean or instantaneous cfs pairs. This does
 not introduce package-wide unit metadata or change evaluation calculations.
-Future preparation must reject conversions or aggregations that require unknown
+Preparation rejects conversions or aggregations that require unknown
 metadata.
 
 An accessor retains its parent but caches no data. Saved run accessors therefore
 resolve updated parameters on every call, including after ``update_pars()``.
 Existing lazy properties keep their own cache behavior. Evaluation remains a
 snapshot; create a new Evaluation after updating a run. Catalog creation and
-source resolution import neither Matplotlib nor Pint. No selection, resampling,
-conversion, or drawing occurs in this step.
+source resolution import neither Matplotlib nor Pint.
+
+Internal preparation conventions
+--------------------------------
+
+Preparation is private infrastructure for forthcoming rendering methods, not a
+public analysis or data-export API. It operates on copies of registered sources
+and selects all real numeric columns by default. Explicit column selection
+preserves column order. Indexes are sorted on a copy; duplicate timestamps,
+NaT, duplicate columns, complex values, booleans and infinities are rejected
+when selected. Missing values remain gaps.
+
+Actual ``time_slice`` and ending ``water_year`` selection are mutually exclusive.
+Date-only string endpoints include the entire last date, while timestamp
+endpoints include that timestamp. WY 2024 spans October 1, 2023 through
+September 30, 2024. Bounds use the source timezone; incompatible aware timezones
+are rejected. Empty selections raise an error.
+
+Chronological summaries support day, month and water year. Daily means for
+instantaneous discharge reuse the existing weighted-midnight-endpoint helper;
+preparation retains adjacent source samples before selecting the daily output
+period. Missing endpoints or interior values invalidate that daily mean even
+with relaxed coverage. Interval-end totals are assigned to the preceding
+interval before calendar aggregation. Precipitation, evaporation and runoff
+depths sum; temperatures, stores, fractions and daily flows average.
+
+The private daily-mean helper accepts ``return_counts=True`` to return matching
+means and nonmissing-sample counts, and ``include_incomplete=True`` to retain
+boundary days with NaN means and their available counts. Both flags default to
+False, preserving existing callers. Plot preparation requests both flags to
+calculate coverage from the same sample windows used for daily means, including
+shared midnight endpoints. Boundary retention never enables partial flow means.
+
+Coverage defaults to 1.0 and is calculated separately per column against the
+complete calendar period and native grid. Missing timestamps are represented by
+NaNs, never zeros. Explicit thresholds from 0 to 1 permit partial arithmetic
+summaries, but all-missing periods remain NaN. Monthly and water-year summaries
+reduce prepared daily values and measure coverage against all calendar days in
+the actual month or water year, including February 29. Selection can therefore
+leave an incomplete edge month/year ineligible at full coverage.
+
+Daily sources use a 24-hour grid; other sources use the model timestep when
+available, otherwise the smallest observed spacing. Gaps must be multiples of
+an integer-hour divisor of 24. This inference cannot detect a finer grid when
+every intermediate sample is absent. Aggregation of a singleton needs known
+daily semantics or an internal timestep. Aggregation assumes fixed 24-hour days
+and rejects indexes spanning daylight-saving offset changes.
+
+Seasonal transformations are separate from reference-period selection. A daily
+cycle averages valid actual daily summaries, a monthly cycle averages valid
+actual monthly summaries, and a timestep cycle averages corresponding
+month/day/time positions. Each valid actual summary contributes equally.
+Coordinates run October–September; daily and timestep coordinates use the
+artificial nonleap year October 2098–September 2099 and omit February 29.
+Monthly cycles retain leap-day contributions in their actual monthly summaries.
+Monthly coordinates are month numbers ordered October–September.
+
+``window_days=None`` is the default. Daily cycles accept integer widths 1–365,
+excluding booleans, using existing backward seasonal ``Groupings`` rolling
+membership on daily summaries. Width 1 equals the ordinary daily cycle. The
+window reduction averages valid daily summaries, including daily precipitation
+totals, and retains empty groups as NaN. Calendar wrapping and leap-day exclusion
+follow ``Groupings``. Supplying ``window_days`` with any cycle other than
+``"day"`` raises an error.
+
+``resample`` is optional when using ``cycle``: daily and monthly cycles already
+prepare daily and monthly summaries, respectively. If both options are supplied,
+they must match: ``resample="day", cycle="day"`` or
+``resample="month", cycle="month"``. Timestep cycles preserve within-day
+positions and require ``resample=None``.
+
+Private results retain values, contributor counts, coverage and display units.
+Daily counts describe native samples (including both endpoints for weighted
+means); larger-period counts describe valid days; cycle counts describe valid
+actual summaries. Cycle coverage describes valid contributors relative to
+selected calendar positions, including missing grid records. Eligibility is
+applied to actual summaries before seasonal averaging.
+
+Display conversion preserves native values when no unit system is requested.
+Verified pairs include cfs/cms, mm/in, m/ft, absolute degC/degF and temperature
+differences delta_degC/delta_degF; differences use no temperature offset.
+Monthly depth and unit-hydrograph conversion preserve their dimensional
+denominators. Hours, fractions and percentages are unchanged. Mixed-unit frames
+use per-column metadata. Unknown units are preserved natively and raise an error
+when conversion is requested; names and magnitudes never imply units. No Pint
+dependency or public rendering method is introduced.
 
 .. autoclass:: nwsrfs_py.plots.PlotAccessor
    :members: available

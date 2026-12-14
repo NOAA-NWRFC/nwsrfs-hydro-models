@@ -61,7 +61,8 @@ def _nearest_flow(grid: pd.DatetimeIndex, observations: pd.Series,
     return result.rename(observations.name)
 
 
-def _daily_mean(data: pd.DataFrame | pd.Series) -> pd.DataFrame | pd.Series:
+def _daily_mean(data: pd.DataFrame | pd.Series, *, return_counts=False,
+                include_incomplete=False):
     """Average a regular time series using the AdjustQ daily-mean convention.
 
     Parameters
@@ -70,17 +71,29 @@ def _daily_mean(data: pd.DataFrame | pd.Series) -> pd.DataFrame | pd.Series:
         Real numeric values on a unique, increasing, regular DatetimeIndex.
         A single row is assumed to represent a 24-hour value. For multiple rows,
         infer the interval from the timestamps: it must be 1, 2, 3, 4, 6, 8, 12,
-        or 24 hours, with at least ``24 // interval_hours`` rows (for example,
-        four rows for a six-hour interval). Empty inputs are rejected.
+        or 24 hours, with at least ``24 // interval_hours`` rows by default
+        (for example, four rows for a six-hour interval). Empty inputs are rejected.
         Missing values are allowed. Select the columns to average before calling.
         The input is not modified.
 
+    return_counts : bool, default False
+        Return (means, counts), with nonmissing sample counts per column and day.
+        Both midnight endpoints count as samples, regardless of their half weights.
+    include_incomplete : bool, default False
+        Retain incomplete boundary days with NaN means and available counts.
+        Allow records shorter than one daily window; never compute partial means.
+        A singleton still follows the existing 24-hour-value assumption.
+
     Returns
     -------
-    pandas.DataFrame or pandas.Series
+    pandas.DataFrame or pandas.Series, or tuple
+        With return_counts=True, return (means, counts) in the input's container
+        type, with matching indexes/names and integer counts. Otherwise return
+        only means. Counts exclude NaNs but retain other values, as does the
+        existing calculation. Incomplete days are omitted unless requested.
         Floating-point daily means in the same type as the input, preserving
         DataFrame columns or the Series name. Midnight date labels preserve the
-        index name and timezone. Only complete days are returned; a missing value
+        index name and timezone. By default only complete days are returned; a missing value
         makes that column's mean NaN for that day. If no days are complete, return
         an empty result of the same type.
 
@@ -113,12 +126,25 @@ def _daily_mean(data: pd.DataFrame | pd.Series) -> pd.DataFrame | pd.Series:
     >>> _daily_mean(frame).iloc[0, 0]
     np.float64(25.0)
     """
+    # Require explicit Boolean flags rather than interpreting arbitrary truthy values.
+    if not isinstance(return_counts, (bool, np.bool_)) or not isinstance(include_incomplete, (bool, np.bool_)):
+        raise TypeError("return_counts and include_incomplete must be booleans")
+    # Perform the calculation once in DataFrame form, then restore Series outputs.
+    # Restore the original name explicitly, including None and non-string names.
     if isinstance(data, pd.Series):
-        result = _daily_mean(data.to_frame()).iloc[:, 0]
-        result.name = data.name
-        return result
+        result = _daily_mean(data.to_frame(), return_counts=return_counts,
+                             include_incomplete=include_incomplete)
+
+        def as_series(frame):
+            """Restore the original Series name for means or counts."""
+            series = frame.iloc[:, 0]
+            series.name = data.name
+            return series
+        return tuple(as_series(frame) for frame in result) if return_counts else as_series(result)
     if not isinstance(data, pd.DataFrame):
         raise TypeError("data must be a pandas DataFrame or Series")
+    # Positional window indexing requires ordered, unique, valid timestamps.
+    # Callers must represent missing timestamps as NaNs on a regular grid first.
     index = data.index
     if not isinstance(index, pd.DatetimeIndex):
         raise TypeError("data must have a DatetimeIndex")
@@ -126,6 +152,7 @@ def _daily_mean(data: pd.DataFrame | pd.Series) -> pd.DataFrame | pd.Series:
         raise ValueError("data index must not contain NaT")
     if index.has_duplicates or not index.is_monotonic_increasing:
         raise ValueError("data timestamps must be unique and sorted in increasing order")
+    # Validate every column before converting to floating-point sample arrays.
     for dtype in data.dtypes:
         if (not pd.api.types.is_numeric_dtype(dtype)
                 or pd.api.types.is_bool_dtype(dtype)
@@ -134,6 +161,8 @@ def _daily_mean(data: pd.DataFrame | pd.Series) -> pd.DataFrame | pd.Series:
 
     if len(index) == 0:
         raise ValueError("data must contain at least one row")
+    # Preserve the established singleton convention: one row is a daily value.
+    # Otherwise infer a fixed timestep and require an integer-hour divisor of 24.
     dt_hours = 24
     if len(index) > 1:
         step = index[1] - index[0]
@@ -142,32 +171,92 @@ def _daily_mean(data: pd.DataFrame | pd.Series) -> pd.DataFrame | pd.Series:
         if step % pd.Timedelta(hours=1):
             raise ValueError("data timestep must be a whole number of hours that divides 24")
         dt_hours = int(_integer_hours(int(step // pd.Timedelta(hours=1)), "data timestep"))
-    k = 24 // dt_hours
-    if len(index) < k:
+    k = 24 // dt_hours  # Number of intervals in a fixed 24-hour day.
+    # Keep the original minimum-length validation unless boundary retention is enabled.
+    # Enough rows alone do not guarantee a complete midnight-to-midnight window.
+    if len(index) < k and not include_incomplete:
         raise ValueError(f"data must contain at least {k} rows for a {dt_hours}-hour timestep")
 
+    # Calendar labels preserve the timezone; numerical work uses rows × columns.
     dates = index.normalize()
     values = data.to_numpy(dtype=float, na_value=np.nan)
     if dt_hours == 24:
-        return pd.DataFrame(values.copy(), index=dates, columns=data.columns)
+        # Daily values need no endpoint averaging, only normalized date labels.
+        # Their optional counts are 1 for present values and 0 for NaNs.
+        means = pd.DataFrame(values.copy(), index=dates, columns=data.columns)
+        return (means, means.notna().astype("int64")) if return_counts else means
 
+    # Locate each calendar day's candidate window independently of flow NaNs.
     is_midnight = index == dates
-    if is_midnight.any():
+    midnight = is_midnight.any()
+    # Midnight grids share endpoints: six-hour data need five samples per day.
+    # Shifted grids have no midnight endpoints and use four samples per day instead.
+    width = k + 1 if midnight else k
+    if midnight:
+        # Each recorded midnight starts a candidate window, including the final
+        # midnight even when no subsequent samples complete its day.
         starts = np.flatnonzero(is_midnight)
-        starts = starts[starts + k < len(index)]
-        positions = starts[:, None] + np.arange(k + 1)
-        samples = values[positions]
-        means = (0.5 * samples[:, 0] + samples[:, 1:-1].sum(axis=1)
-                 + 0.5 * samples[:, -1]) / k
+        # Include a candidate for a leading day whose midnight precedes the record.
+        if index[0] != dates[0]:
+            offset = int((index[0] - dates[0]) // pd.Timedelta(hours=dt_hours))
+            starts = np.r_[-offset, starts]
+        # A negative start represents an unobserved midnight. Use the first
+        # available sample only to recover that window's calendar label.
+        days = dates[np.maximum(starts, 0)]
+        # Completeness depends on timestamps, independently of NaNs in any column.
+        complete = (starts >= 0) & (starts + k < len(index))
     else:
-        # Sorted dates form contiguous groups; count them without per-day loops.
-        groups, _ = dates.factorize(sort=False)
-        counts = np.bincount(groups)
-        starts = np.cumsum(counts) - counts
-        starts = starts[counts == k]
-        positions = starts[:, None] + np.arange(k)
-        means = values[positions].mean(axis=1)
-    return pd.DataFrame(means, index=dates[starts], columns=data.columns)
+        # Factorize consecutive dates to locate calendar-day blocks without a
+        # Python loop. sizes counts timestamps, whereas return_counts counts values.
+        groups, days = dates.factorize(sort=False)
+        days = days.rename(index.name)
+        sizes = np.bincount(groups)
+        starts = np.cumsum(sizes) - sizes
+        # Shifted grids can also have an incomplete leading calendar day.
+        starts[0] -= int((index[0] - dates[0]) // pd.Timedelta(hours=dt_hours))
+        complete = sizes == k
+
+    # Omit incomplete timestamp windows, not complete windows with missing flows.
+    if not include_incomplete:
+        starts, days = starts[complete], days[complete]
+    else:
+        # Retain every date touched by the record, including incomplete edge days.
+        days = pd.date_range(dates[0], dates[-1], freq="D", name=index.name)
+    # Broadcasting constructs a days × window-width matrix of source row positions.
+    # Gathering values below adds a column axis: days × samples × source columns.
+    positions = starts[:, None] + np.arange(width)
+    if not include_incomplete or complete.all():
+        # Complete windows can be gathered directly, avoiding padding overhead.
+        samples = values[positions]
+    else:
+        # Retained boundary windows use NaN padding to prevent partial means.
+        valid = (positions >= 0) & (positions < len(index))
+        # Clip only to make the array lookup safe; the validity mask subsequently
+        # replaces out-of-record positions with NaNs, never repeated edge values.
+        clipped = np.clip(positions, 0, len(index) - 1)
+        if not midnight:
+            # On shifted grids, an in-range row may belong to a neighboring day.
+            # Compare integer timestamps to retain only this window's calendar date.
+            sample_dates = dates.take(clipped.ravel()).asi8.reshape(positions.shape)
+            valid &= sample_dates == days.asi8[:, None]
+        samples = values[clipped]
+        samples[~valid] = np.nan
+
+    # Both boundary policies share exactly the same mean and optional count calculation.
+    # Half-weight the midnight endpoints and divide by k intervals; otherwise use
+    # the arithmetic mean. Ordinary sum/mean deliberately propagate NaNs, so neither
+    # incomplete windows nor windows with missing flow values yield partial means.
+    means = ((0.5 * samples[:, 0] + samples[:, 1:-1].sum(axis=1)
+              + 0.5 * samples[:, -1]) / k if midnight else samples.mean(axis=1))
+    result = pd.DataFrame(means, index=days, columns=data.columns)
+    if return_counts:
+        # Count nonmissing samples independently for each day and source column.
+        # Both half-weight endpoints count as whole samples here; these are counts,
+        # not integration weights. Skip this array reduction when counts are unneeded.
+        counts = pd.DataFrame(np.count_nonzero(~np.isnan(samples), axis=1),
+                              index=result.index, columns=data.columns)
+        return result, counts
+    return result
 
 
 def _validate_nd_array(*args: np.ndarray, ndim: int = 1):

@@ -9,6 +9,39 @@ from typing import Callable
 # interpreted separately below; these descriptors never inspect model outputs.
 @dataclass(frozen=True)
 class _SourceDefinition:
+    """Describe a registered time series without inspecting or calculating data.
+
+    Inventory entries specify availability requirements, temporal meaning,
+    native units and default reduction so adapters can resolve sources safely.
+
+    Parameters
+    ----------
+    identifier : str
+        Registered source name used by the controlled resolver.
+    requirement : str
+        Named model requirement or input-presence check for availability.
+    data_kind : str
+        Expected data container kind, such as series, frame or mapping.
+    temporal : str
+        Meaning of each value, such as instantaneous, daily_mean, interval_total or state.
+    timestamp : str
+        Timestamp convention: sample, interval_start, interval_end or day_start.
+    reducer : str or None
+        Reduction rule: mean, sum or weighted_endpoint_mean; None means unknown.
+    units : str, dict or None
+        Verified native unit label or column-to-unit mapping; None means unknown.
+    attribute : str or None
+        Stored parent attribute supplying this source, when specified.
+    color : str
+        Default Matplotlib color name for the source.
+    recipe : str
+        Additional intended recipe consuming this source.
+
+    Returns
+    -------
+    _SourceDefinition
+        Immutable inventory entry describing a time-series source and its defaults.
+    """
     identifier: str
     requirement: str
     data_kind: str
@@ -23,6 +56,29 @@ class _SourceDefinition:
 
 @dataclass(frozen=True)
 class _FieldDefinition:
+    """Describe one field of a model's dictionary of time-series outputs.
+
+    Shared field definitions keep units, reducers and model requirements
+    consistent when constructing zonal forcing and state adapters.
+
+    Parameters
+    ----------
+    key : str
+        Dictionary field name identifying one model output.
+    units : str, dict or None
+        Verified native unit label or column-to-unit mapping; None means unknown.
+    temporal : str
+        Meaning of each value, such as instantaneous, daily_mean, interval_total or state.
+    reducer : str or None
+        Reduction rule: mean, sum or weighted_endpoint_mean; None means unknown.
+    requirement : str
+        Named model requirement or input-presence check for availability.
+
+    Returns
+    -------
+    _FieldDefinition
+        Immutable description of one forcing or state field and its aggregation semantics.
+    """
     key: str
     units: str
     temporal: str
@@ -32,6 +88,31 @@ class _FieldDefinition:
 
 @dataclass(frozen=True)
 class _LookupDefinition:
+    """Describe a non-time-series table reserved for specific plot recipes.
+
+    Index meaning and supported recipes distinguish parameter curves and
+    lookup tables from sources eligible for generic time-series preparation.
+
+    Parameters
+    ----------
+    identifier : str
+        Registered source name used by the controlled resolver.
+    requirement : str
+        Named model requirement or input-presence check for availability.
+    units : str, dict or None
+        Verified native unit label or column-to-unit mapping; None means unknown.
+    index_kind : str
+        Meaning of the index, such as datetime, month or parameter.
+    recipes : tuple of str
+        Intended plotting consumers for this source.
+    data_kind : str
+        Expected data container kind, such as series, frame or mapping.
+
+    Returns
+    -------
+    _LookupDefinition
+        Immutable inventory entry describing a lookup table and its intended recipes.
+    """
     identifier: str
     requirement: str
     units: object
@@ -41,6 +122,7 @@ class _LookupDefinition:
 
 
 
+# Run flow inputs and outputs, with model requirements and averaging conventions.
 _RUN_FLOW_SOURCES = (
     _SourceDefinition("sim", "always", "series", "instantaneous", "sample", "weighted_endpoint_mean"),
     _SourceDefinition("daily_flow", "input:daily_flow", "frame", "daily_mean", "day_start", "mean"),
@@ -51,6 +133,7 @@ _RUN_FLOW_SOURCES = (
     _SourceDefinition("chanloss_adj", "chanloss", "series", "instantaneous", "sample", "weighted_endpoint_mean"),
     _SourceDefinition("consuse_qadj", "consuse", "series", "daily_mean", "day_start", "mean"),
 )
+# Forcing fields shared by raw and adjusted zonal time-series adapters.
 _FORCING_SOURCES = tuple(
     _FieldDefinition(key, units, temporal, reducer)
     for key, units, temporal, reducer in (
@@ -61,24 +144,28 @@ _FORCING_SOURCES = tuple(
         ("etd", "mm", "interval_total", "sum"),
     )
 )
+# SAC/SNOW interval water-depth totals, summed during temporal aggregation.
 _SAC_TOTALS = tuple(
     _FieldDefinition(key, "mm", "interval_total", "sum",
                      "snow17" if key == "psfall" else "localflow")
     for key in ("map_pxadj", "etd_peadj", "tci", "aet", "roimp", "sdro", "ssur",
                 "sif", "bfs", "bfp", "raim", "psfall", "prain")
 )
+# SAC/SNOW storage depths and snow-covered fraction, averaged over time.
 _SAC_STORES = tuple(
     _FieldDefinition(key, "1" if key == "aesc" else "mm", "state", "mean",
                      "snow17" if key in {"swe", "aesc", "neghs", "liqw"} else "localflow")
     for key in ("uztwc", "uzfwc", "lztwc", "lzfsc", "lzfpc", "adimc",
                 "swe", "aesc", "neghs", "liqw")
 )
+# LAG-K routing diagnostics, distinguishing instantaneous flows from stored states.
 _LAGK_STATES = (
     _FieldDefinition("routed", "cfs", "instantaneous", "weighted_endpoint_mean", "routing"),
     _FieldDefinition("lag_time", "hours", "state", "mean", "routing"),
     _FieldDefinition("k_inflow", "cfs", "instantaneous", "weighted_endpoint_mean", "routing"),
     _FieldDefinition("k_storage", "cfs", "state", "mean", "routing"),
 )
+# CONS_USE daily flow rates, consumptive-use depth totals, and return-flow storage.
 _CONSUSE_STATES = (
     _FieldDefinition("qadj", "cfs", "daily_mean", "mean", "consuse"),
     _FieldDefinition("qdiv", "cfs", "daily_mean", "mean", "consuse"),
@@ -89,6 +176,7 @@ _CONSUSE_STATES = (
     _FieldDefinition("ce", "mm", "interval_total", "sum", "consuse"),
     _FieldDefinition("rfstor", "mm", "state", "mean", "consuse"),
 )
+# Run parameter and lookup tables reserved for specific diagnostic plot recipes.
 _RUN_LOOKUPS = (
     _LookupDefinition("pars", "always", None, "parameter", ()),
     _LookupDefinition("uh", "localflow", "cfs/in", "elapsed_hours", ("uh",)),
@@ -100,12 +188,14 @@ _RUN_LOOKUPS = (
     _LookupDefinition("adj_table", "chanloss", "chanloss_units", "month", ("flow_components",)),
     _LookupDefinition("area_elev_table", "elevation", "m", "area_fraction", ()),
 )
+# AdjustQ observations, optional simulation, and adjusted daily-flow result.
 _ADJUSTQ_SOURCES = (
     _SourceDefinition("obs_daily", "input:obs_daily", "series", "daily_mean", "day_start", "mean", attribute="obs_daily", color="black", recipe="hydrograph"),
     _SourceDefinition("obs_inst", "input:obs_inst", "series", "instantaneous", "sample", "weighted_endpoint_mean", attribute="obs_inst", color="black", recipe="hydrograph"),
     _SourceDefinition("sim", "input:sim", "series", "instantaneous", "sample", "weighted_endpoint_mean", attribute="sim", recipe="hydrograph"),
     _SourceDefinition("adjustq", "always", "series", "daily_mean", "day_start", "mean", attribute="adjustq", color="tab:green", recipe="hydrograph"),
 )
+# Evaluation's paired frame and individual series; provenance supplies known units.
 _EVALUATION_SOURCES = (
     _SourceDefinition("data", "always", "frame", "unknown", "unknown", None, units=None, color="black", recipe="scatter"),
     _SourceDefinition("observed", "always", "series", "unknown", "unknown", None, units=None, color="black", recipe="scatter"),
@@ -116,6 +206,50 @@ _EVALUATION_SOURCES = (
 
 @dataclass(frozen=True)
 class _Source:
+    """Bind a controlled data getter to the metadata needed by plotting code.
+
+    Adapters create these descriptors without evaluating lazy model outputs.
+    Resolution invokes the getter only after validating requested source names
+    and availability; preparation consumes the temporal and unit metadata.
+
+    Parameters
+    ----------
+    identifier : str
+        Registered source name used by the controlled resolver.
+    getter : callable or None
+        Controlled callable accepting the parent and returning source data.
+    description : str
+        Human-readable source description for the catalog.
+    data_kind : str
+        Expected data container kind, such as series, frame or mapping.
+    index_kind : str
+        Meaning of the index, such as datetime, month or parameter.
+    units : str, dict or None
+        Verified native unit label or column-to-unit mapping; None means unknown.
+    temporal : str
+        Meaning of each value, such as instantaneous, daily_mean, interval_total or state.
+    timestamp : str
+        Timestamp convention: sample, interval_start, interval_end or day_start.
+    reducer : str or None
+        Reduction rule: mean, sum or weighted_endpoint_mean; None means unknown.
+    label : str
+        Default display label for the source.
+    style : tuple of pairs
+        Default plotting style options stored as key/value pairs.
+    columns : tuple or None
+        Known source column labels for the catalog; None means not known in advance.
+    available : bool or None
+        Known availability; None defers the check until resolution.
+    reason : str
+        Explanation of an unavailable or deferred source.
+    recipes : tuple of str
+        Intended plotting consumers for this source.
+
+    Returns
+    -------
+    _Source
+        Immutable adapter descriptor holding a controlled getter and plotting metadata; construction does not resolve data.
+    """
     identifier: str
     getter: Callable = field(repr=False, compare=False)
     description: str = ""
@@ -133,6 +267,15 @@ class _Source:
     recipes: tuple = ("timeseries",)
 
     def metadata(self):
+        """Return catalog metadata, omitting the internal callable getter.
+
+        Copy nested metadata so editing the catalog cannot change the adapter.
+
+        Returns
+        -------
+        dict
+            Catalog metadata copied from the descriptor, excluding the getter and expressing style options as a dictionary.
+        """
         result = asdict(self)
         del result["getter"]
         result["style"] = dict(self.style)
@@ -140,6 +283,20 @@ class _Source:
 
 
 def _names(sources):
+    """Normalize registered-name requests to a nonempty tuple of strings.
+
+    Reject raw data and mapping specifications before any source is resolved.
+
+    Parameters
+    ----------
+    sources : str or sequence of str
+        Registered source name or nonempty sequence of registered names.
+
+    Returns
+    -------
+    tuple of str
+        Validated source names in request order.
+    """
     if isinstance(sources, str):
         return (sources,)
     if (not isinstance(sources, Sequence) or isinstance(sources, (bytes, bytearray))
@@ -151,7 +308,22 @@ def _names(sources):
 
 
 def _run_requirement(name, fields):
-    """Resolve named run-source requirements from stored configuration only."""
+    """Check whether stored run configuration enables a source requirement.
+
+    Inspect flags and input presence without triggering lazy model properties.
+
+    Parameters
+    ----------
+    name : str
+        Registered name or named requirement being processed.
+    fields : dict
+        Explicit instance fields from vars(parent), including flags and supplied inputs.
+
+    Returns
+    -------
+    bool
+        Whether the required model configuration or input is present.
+    """
     local = fields["localflow_logic"]
     snow = local and fields["snow17_logic"]
     requirements = {
@@ -169,16 +341,73 @@ def _run_requirement(name, fields):
 
 
 def _adapters(parent, kind):
-    """Build metadata from explicit instance fields only; never call a getter."""
+    """Build the registered source catalog for a supported parent type.
+
+    Use explicit instance fields to determine availability, labels and known
+    semantics without calling data getters or calculating model outputs.
+
+    Parameters
+    ----------
+    parent : AdjustQ, NwsrfsRun or Evaluation
+        Owning object whose registered data and configuration are inspected.
+    kind : str
+        Parent discriminator: adjustq, nwsrfsrun or evaluation.
+
+    Returns
+    -------
+    dict of str to _Source
+        Registered descriptors keyed by source identifier, without calculating their data.
+    """
     entries = {}
     fields = vars(parent)
 
     def add(name, *, attr=None, key=None, getter=None, active=None, **metadata):
+        """Add a descriptor with a controlled getter and default label/style.
+
+        Attribute and dictionary-key routes are developer-owned constants;
+        method-derived sources supply an explicit getter instead.
+
+        Parameters
+        ----------
+        name : str
+            Registered name or named requirement being processed.
+        attr : str or None
+            Developer-owned parent attribute name; defaults to the registered name.
+        key : str
+            Dictionary field name identifying one model output.
+        getter : callable or None
+            Controlled callable accepting the parent and returning source data.
+        active : bool or None
+            Known availability flag; None leaves availability deferred.
+        **metadata : dict
+            Additional source metadata forwarded to the _Source descriptor.
+
+        Returns
+        -------
+        None
+            Adds a descriptor to the enclosing entries dictionary; returns no value.
+        """
         # attr/key are developer-owned constants, never parsed user expressions.
         if getter is None:
             attr = attr or name
 
             def getter(obj, attr=attr, key=key):
+                """Read the registered attribute and optional dictionary field.
+
+                Parameters
+                ----------
+                obj : object
+                    Parent instance from which the registered attribute is read.
+                attr : str or None
+                    Developer-owned parent attribute name; defaults to the registered name.
+                key : str
+                    Dictionary field name identifying one model output.
+
+                Returns
+                -------
+                object or None
+                    Existing parent attribute or selected dictionary value; None indicates unavailable data.
+                """
                 value = getattr(obj, attr)
                 return value if key is None or value is None else value.get(key)
 
@@ -198,6 +427,22 @@ def _adapters(parent, kind):
         entries[name] = _Source(name, getter, **metadata)
 
     def flow(name, *, daily=False, **kwargs):
+        """Add a cfs source with daily-mean or instantaneous flow semantics.
+
+        Parameters
+        ----------
+        name : str
+            Registered name or named requirement being processed.
+        daily : bool
+            Whether the flow contains day-start daily means rather than instantaneous samples.
+        **kwargs : dict
+            Remaining source metadata forwarded to the adapter builder.
+
+        Returns
+        -------
+        None
+            Adds a flow descriptor to the enclosing inventory; returns no value.
+        """
         add(name, units="cfs", temporal="daily_mean" if daily else "instantaneous",
             timestamp="day_start" if daily else "sample", reducer="mean" if daily
             else "weighted_endpoint_mean", **kwargs)
@@ -244,6 +489,18 @@ def _adapters(parent, kind):
     elevation = _run_requirement("elevation", fields)
 
     def labels(field_name):
+        """Copy stored zone/reach names for metadata without resolving outputs.
+
+        Parameters
+        ----------
+        field_name : str
+            Stored configuration field containing zone or reach names.
+
+        Returns
+        -------
+        tuple
+            Stored zone or reach labels, or an empty tuple when the field is absent.
+        """
         value = fields.get(field_name)
         return tuple(value) if value is not None else ()
 
@@ -317,6 +574,25 @@ def _adapters(parent, kind):
 
 
 def _resolve(parent, kind, sources):
+    """Validate registered names, then return their descriptors and live data.
+
+    Validate the whole request before invoking getters so an invalid name or
+    inactive source does not trigger unrelated lazy model calculations.
+
+    Parameters
+    ----------
+    parent : AdjustQ, NwsrfsRun or Evaluation
+        Owning object whose registered data and configuration are inspected.
+    kind : str
+        Parent discriminator: adjustq, nwsrfsrun or evaluation.
+    sources : str or sequence of str
+        Registered source name or nonempty sequence of registered names.
+
+    Returns
+    -------
+    list of tuple
+        Ordered (source descriptor, resolved data) pairs. Data are existing parent outputs and are not copied here.
+    """
     names = _names(sources)
     entries = _adapters(parent, kind)
     # Validate the entire request before triggering any lazy calculation.

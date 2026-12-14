@@ -175,3 +175,74 @@ def test_daily_mean_series_type_name_metadata_and_values(
     if len(result):
         result.iloc[0] = -999.
         pd.testing.assert_series_equal(series, original)
+
+
+@pytest.mark.parametrize('hours', [1, 2, 3, 4, 6, 8, 12, 24])
+@pytest.mark.parametrize('phase', [0, 1])
+@pytest.mark.parametrize('timezone', [None, 'Etc/GMT+8'])
+def test_optional_counts_and_boundary_windows(hours, phase, timezone):
+    index = pd.date_range('2024-01-01', periods=4 * (24 // hours) + 1,
+                          freq=f'{hours}h', tz=timezone) + pd.Timedelta(hours=phase)
+    index.name = 'time'
+    data = pd.DataFrame({'a': np.arange(len(index), dtype=float),
+                         'b': np.arange(len(index), dtype=float)}, index=index)
+    data.iloc[1, 1] = np.nan
+    original = data.copy(deep=True)
+    default = daily_mean(data)
+    means, counts = daily_mean(data, return_counts=True)
+    pd.testing.assert_frame_equal(means, default)
+    expanded, expanded_counts = daily_mean(data, return_counts=True, include_incomplete=True)
+    pd.testing.assert_frame_equal(expanded.loc[default.index], default, check_freq=False)
+    pd.testing.assert_frame_equal(expanded_counts.loc[counts.index], counts, check_freq=False)
+    assert expanded.index.equals(pd.date_range(index[0].normalize(), index[-1].normalize(), freq='D', name='time'))
+    for day in expanded.index:
+        if hours < 24 and (index == index.normalize()).any():
+            block = data.reindex(pd.date_range(day, periods=24 // hours + 1, freq=f'{hours}h'))
+        else:
+            block = data.loc[index.normalize() == day]
+        np.testing.assert_array_equal(expanded_counts.loc[day], block.count())
+        if day not in default.index:
+            assert expanded.loc[day].isna().all()
+    pd.testing.assert_frame_equal(data, original)
+    series = data.a.rename(None)
+    series_means, series_counts = daily_mean(series, return_counts=True, include_incomplete=True)
+    pd.testing.assert_series_equal(series_means, expanded.a.rename(None))
+    pd.testing.assert_series_equal(series_counts, expanded_counts.a.rename(None))
+    pd.testing.assert_frame_equal(daily_mean(data, include_incomplete=True), expanded)
+
+
+def test_counts_hand_calculated_and_short_records():
+    data = pd.DataFrame({'a': [0., 10, 20, 30, 80], 'b': [0., np.nan, 20, 30, 80]},
+                        index=pd.date_range('2024-01-01', periods=5, freq='6h'))
+    means, counts = daily_mean(data, return_counts=True, include_incomplete=True)
+    assert means.iloc[0, 0] == 25
+    assert means.b.isna().all()
+    assert counts.values.tolist() == [[5, 4], [1, 1]]
+    short = data.iloc[:2]
+    with pytest.raises(ValueError, match='at least'):
+        daily_mean(short)
+    means, counts = daily_mean(short, return_counts=True, include_incomplete=True)
+    assert means.isna().all().all()
+    assert counts.values.tolist() == [[2, 1]]
+
+
+@pytest.mark.parametrize('flag', ['return_counts', 'include_incomplete'])
+def test_daily_flags_require_booleans(flag):
+    with pytest.raises(TypeError, match='booleans'):
+        daily_mean(pd.Series([1.], index=pd.date_range('2024-01-01', periods=1)), **{flag: 1})
+
+
+@pytest.mark.parametrize('start,periods,expected_counts', [
+    ('2024-01-01 06:00', 8, [4, 5, 1]),
+    ('2024-01-01 18:00', 2, [2, 1]),
+    ('2024-01-01 19:00', 2, [1, 1]),
+])
+def test_incomplete_leading_and_short_cross_day_windows(start, periods, expected_counts):
+    data = pd.Series(np.arange(periods, dtype=float),
+                     index=pd.date_range(start, periods=periods, freq='6h'))
+    means, counts = daily_mean(data, return_counts=True, include_incomplete=True)
+    assert counts.tolist() == expected_counts
+    assert np.isnan(means.iloc[0])
+    assert np.isnan(means.iloc[-1])
+    if periods == 8:
+        assert means.iloc[1] == 5
