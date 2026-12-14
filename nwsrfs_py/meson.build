@@ -153,6 +153,8 @@ all_package_files = files(
   'nwsrfs_py/adjustq.py',
   'nwsrfs_py/performance.py',
   'nwsrfs_py/utils.py',
+  'nwsrfs_py/plots.py',
+  'nwsrfs_py/_plot_sources.py',
   
   # Wrapper files
   'nwsrfs_py/wrapper/__init__.py',

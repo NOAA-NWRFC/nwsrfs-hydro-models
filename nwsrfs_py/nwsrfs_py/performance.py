@@ -46,6 +46,13 @@ class Evaluation:
         "ve", "kge", "kge_lf", "kge_np", "kge_km", "lme", "lce",
     )
 
+    @property
+    def plot(self):
+        """Plotting source catalog bound to this object; no outputs are cached."""
+        from .plots import PlotAccessor
+
+        return PlotAccessor(self, "evaluation")
+
     def __init__(self, data, observed, simulated):
         # Composition: Evaluation owns a grouper and creates a Metric per group.
         self.groupings = Groupings(data)
@@ -212,7 +219,12 @@ class Evaluation:
             obs = obs.reindex(sim.index)
 
         paired = pd.DataFrame({"observed": obs, "simulated": sim}, index=sim.index)
-        return cls(paired, observed="observed", simulated="simulated")
+        result = cls(paired, observed="observed", simulated="simulated")
+        # Private plotting provenance, retained with this snapshot. Directly
+        # constructed evaluators deliberately have unknown units/semantics.
+        result._plot_flow_semantics = (
+            "daily_mean" if observations == "daily_flow" else "instantaneous")
+        return result
 
     # The bare * makes the remaining options keyword-only.
     def evaluate(self, grouping="period_of_record", metrics=('pbias',"nse", "r2", "kge"), *,

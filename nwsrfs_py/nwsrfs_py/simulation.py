@@ -565,6 +565,13 @@ class NwsrfsRun(_NwrfcAcPrep,
 
     '''
 
+    @property
+    def plot(self):
+        """Plotting source catalog bound to this object; no outputs are cached."""
+        from .plots import PlotAccessor
+
+        return PlotAccessor(self, "nwsrfsrun")
+
     def __init__(self,
                 autocalb_dir: str, 
                 run_dir: str | None = None,

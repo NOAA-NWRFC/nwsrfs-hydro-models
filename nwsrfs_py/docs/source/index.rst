@@ -96,6 +96,7 @@ For the sake of reproducibility, please also consider citing the specific versio
    configure_simulation
    adjust_flow
    evaluate_flow
+   plot_sources
 
 .. toctree::
    :maxdepth: 2

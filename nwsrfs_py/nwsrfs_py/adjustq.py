@@ -201,6 +201,13 @@ class AdjustQ(_AdjustQPrep):
     See :doc:`adjust_flow` for custom inputs and observation-only grids.
     """
 
+    @property
+    def plot(self):
+        """Plotting source catalog bound to this object; no outputs are cached."""
+        from .plots import PlotAccessor
+
+        return PlotAccessor(self, "adjustq")
+
     def __init__(self,
                 daily_flow: pd.Series | pd.DataFrame | None = None,
                 inst_flow: pd.Series | pd.DataFrame | None = None,
