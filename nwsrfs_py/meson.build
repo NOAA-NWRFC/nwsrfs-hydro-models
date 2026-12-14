@@ -152,7 +152,7 @@ all_package_files = files(
   'nwsrfs_py/simulation.py',
   'nwsrfs_py/adjustq.py',
   'nwsrfs_py/performance.py',
-  'nwsrfs_py/utils.py',
+  'nwsrfs_py/_utils.py',
   'nwsrfs_py/plots.py',
   'nwsrfs_py/_plot_sources.py',
   

@@ -6,7 +6,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from nwsrfs_py import nwsrfs, simulation, utils
+from nwsrfs_py import nwsrfs, simulation, _utils
 
 
 # Copy the bundled shared gamma and supplied-ordinate examples for routing and update
@@ -20,7 +20,7 @@ def shared_model(request):
 # while retaining the individual zone areas.
 @pytest.fixture(params=['gamma', 'ordinate'])
 def synthetic_shared_model(request, tmp_path):
-    with utils._get_example_dir('NRKW1') as source:
+    with _utils._get_example_dir('NRKW1') as source:
         shutil.copytree(source, tmp_path / 'basin')
     path = tmp_path / 'basin' / 'results_por_02' / 'pars_optimal.csv'
     pars = pd.read_csv(path)
@@ -72,7 +72,7 @@ def ordinate_parameters(model):
 # both output types like the direct wrapper, and rebuild after a shape update.
 def test_ordinate_simulation_from_csv(nrkw1_model, tmp_path):
     pars, expected = ordinate_parameters(nrkw1_model)
-    with utils._get_example_dir('NRKW1') as source:
+    with _utils._get_example_dir('NRKW1') as source:
         shutil.copytree(source, tmp_path / 'basin')
     pars.to_csv(tmp_path / 'basin' / 'results_por_02' / 'pars_optimal.csv', index=False)
     model = simulation.NwsrfsRun(str(tmp_path / 'basin'), 'results_por_02')

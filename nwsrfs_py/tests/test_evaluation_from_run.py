@@ -9,7 +9,7 @@ import pytest
 from nwsrfs_py.adjustq import AdjustQ
 from nwsrfs_py.performance import Evaluation
 from nwsrfs_py.simulation import NwsrfsRun
-from nwsrfs_py import utils
+from nwsrfs_py import _utils
 
 
 def make_run():
@@ -188,7 +188,7 @@ def test_real_run_convenience_method(nrkw1_model, source):
     result = evaluation.evaluate("water_year", ["nse", "kge"])
     assert result.n.sum() > 0
     sim = nrkw1_model.sim
-    expected = utils._daily_mean(sim) if source == "daily_flow" else sim
+    expected = _utils._daily_mean(sim) if source == "daily_flow" else sim
     np.testing.assert_allclose(evaluation.data.simulated, expected, equal_nan=True)
     if source == "daily_flow":
         obs = nrkw1_model.daily_flow.flow_cfs.reindex(expected.index)

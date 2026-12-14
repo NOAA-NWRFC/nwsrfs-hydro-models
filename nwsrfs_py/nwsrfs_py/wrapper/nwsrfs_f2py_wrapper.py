@@ -4,7 +4,7 @@ from typing import NewType
 import pandas as pd
 import numpy as np
 from . import nwsrfs_src as nwsrfs_source
-from .. import utils
+from .. import _utils
 #Debug: import pdb; pdb.set_trace() | breakpoint()
 
 #create a new type for sacsnow_tci output
@@ -124,33 +124,33 @@ class SacSnowPars:
         #Convert dt_seconds, year, month, day, hour to integer dtype
         
         #check that all inputs contain finite values
-        utils._validate_finite_fields(self, exclude_fields=('zone_names',))
+        _utils._validate_finite_fields(self, exclude_fields=('zone_names',))
 
-        utils._validate_time_arrays(self)
+        _utils._validate_time_arrays(self)
 
-        self.dt_seconds = np.int32(utils._define_timestep_sec(self.year, self.month, self.day, self.hour))
+        self.dt_seconds = np.int32(_utils._define_timestep_sec(self.year, self.month, self.day, self.hour))
         time_list = ['year','month','day','hour'] 
-        utils._dtype_conversion_batch(self, np.int32, time_list)
+        _utils._dtype_conversion_batch(self, np.int32, time_list)
 
         #convert SAC-SMA and Snow17 pars to double dtype
         pars_list = ['alat', 'elev','sac_pars','snow_pars','init_swe','peadj','pxadj']
-        utils._dtype_conversion_batch(self,  np.float64, pars_list)
+        _utils._dtype_conversion_batch(self,  np.float64, pars_list)
 
         #convert forcings to double dtype
         forcing_list = ['forcings_map','forcings_mat','forcings_ptps','forcings_etd']
-        utils._dtype_conversion_batch(self,  np.float64, forcing_list)
+        _utils._dtype_conversion_batch(self,  np.float64, forcing_list)
 
         if self.zone_names is not None:
             self.zone_names = np.asarray(self.zone_names, dtype=str)
 
         #If sac_pars or snow_pars are 1D arrays, convert to 2D arrays
-        utils._add_dimension_batch(self,['snow_pars','sac_pars'])
+        _utils._add_dimension_batch(self,['snow_pars','sac_pars'])
 
         #If forcings are 1D arrays, convert to 2D arrays
-        utils._add_dimension_batch(self,forcing_list)
+        _utils._add_dimension_batch(self,forcing_list)
 
         # Labels stay in Python; preserve their shape for validate().
-        utils._arrayasfortran(self, exclude_fields=('zone_names',))
+        _utils._arrayasfortran(self, exclude_fields=('zone_names',))
 
     def validate(self):
         """Checks that all inputs meet shape, type, and value constraints."""
@@ -164,7 +164,7 @@ class SacSnowPars:
             )
 
         #check to make there are no gaps in the timeseries
-        if not utils._validate_timestep(self.dt_seconds,self.year, self.month, self.day, self.hour):
+        if not _utils._validate_timestep(self.dt_seconds,self.year, self.month, self.day, self.hour):
             raise ValueError("Time arrays (year, month, day, hour) cannot have gaps or duplicates")
 
         #When using spin up a minmum one water year is required
@@ -173,7 +173,7 @@ class SacSnowPars:
             raise ValueError(f"SacSnow requires at least 1 full year of data ({min_required_steps} timesteps) for model spin-up, got {len(self.year)}.")
 
         #check that snow_pars and sac_pars are 2d arrays
-        if not utils._validate_nd_array(self.sac_pars, self.snow_pars, ndim=2):
+        if not _utils._validate_nd_array(self.sac_pars, self.snow_pars, ndim=2):
             raise ValueError("snow_pars and sac_pars must have a 2d shape")
 
         #check that the sac_pars and snow_pars are the correct length
@@ -184,40 +184,40 @@ class SacSnowPars:
        
         #check that sac-sma and snow17 parameters are 1d arrays.  
         #NOTE: "*" in front of self.sac_pars and self.snow_pars to unpack nested list
-        if not utils._validate_nd_array(self.alat,self.elev,self.init_swe,self.peadj,self.pxadj,*self.sac_pars,*self.snow_pars):
+        if not _utils._validate_nd_array(self.alat,self.elev,self.init_swe,self.peadj,self.pxadj,*self.sac_pars,*self.snow_pars):
             raise ValueError("SAC-SMA and Snow17 parameter arrays must have a 1d shape")
 
         #check that sac-sma and snow17 parameters have the same length
-        if not utils._validate_array_length(self.alat,self.elev,self.init_swe,self.peadj,self.pxadj,*self.sac_pars,*self.snow_pars):
+        if not _utils._validate_array_length(self.alat,self.elev,self.init_swe,self.peadj,self.pxadj,*self.sac_pars,*self.snow_pars):
             raise ValueError("SAC-SMA and Snow17 parameter arrays must have the same length")
 
         #check nonnegative SAC-SMA and SNOW-17 parameters
-        if not utils._validate_positive_values(self.init_swe,self.peadj,self.pxadj,*self.sac_pars[:14],*self.sac_pars[15:],*self.snow_pars):
+        if not _utils._validate_positive_values(self.init_swe,self.peadj,self.pxadj,*self.sac_pars[:14],*self.sac_pars[15:],*self.snow_pars):
             raise ValueError("SAC-SMA and Snow17 parameters (excluding elev, alat, and SIDE) must be equal or greater than zero")
 
         #if elev and alat are below zero raise warning
-        if not utils._validate_positive_values(self.elev,self.alat):
+        if not _utils._validate_positive_values(self.elev,self.alat):
             warnings.warn("elev and/or alat values are below zero, verify this is correct", category=UserWarning, stacklevel=3)
 
         #check that forcing inputs are 2d arrays
-        if not utils._validate_nd_array(self.forcings_map,self.forcings_mat,self.forcings_ptps,self.forcings_etd, ndim=2):
+        if not _utils._validate_nd_array(self.forcings_map,self.forcings_mat,self.forcings_ptps,self.forcings_etd, ndim=2):
             raise ValueError("Forcings must have a 2d shape")
 
         #check that forcing inputs have same lengths as year, month, day, hour arrays
-        if not utils._validate_array_length(self.year,self.forcings_map,self.forcings_mat,self.forcings_ptps,self.forcings_etd):
+        if not _utils._validate_array_length(self.year,self.forcings_map,self.forcings_mat,self.forcings_ptps,self.forcings_etd):
             raise ValueError("Forcings must have the same length as time arrays (year, month, day, hour)")
 
         #check that forcing inputs have the same number of zones as the parameters values
         #Note:  Checking first index only is adequate as nested numpy arrays cannont have a "ragged" shape
-        if not utils._validate_array_length(self.alat, self.forcings_map[0],self.forcings_mat[0],self.forcings_ptps[0],self.forcings_etd[0]):
+        if not _utils._validate_array_length(self.alat, self.forcings_map[0],self.forcings_mat[0],self.forcings_ptps[0],self.forcings_etd[0]):
             raise ValueError("Each nested forcing list length must correspond to number of zones which is specified by the length of parameter arrays")
 
         #check that map forcing values are valid:
-        if not utils._validate_positive_values(self.forcings_map):
+        if not _utils._validate_positive_values(self.forcings_map):
             raise ValueError("MAP forcings values must be >= 0")
 
         #check that etd forcing values are valid:
-        if not utils._validate_positive_values(self.forcings_etd):
+        if not _utils._validate_positive_values(self.forcings_etd):
             raise ValueError("ETD forcings values must be >= 0")
 
         #check that the ptps forcing values are valid:
@@ -226,9 +226,9 @@ class SacSnowPars:
 
         # Zone labels must match the zone axis of the model inputs.
         if self.zone_names is not None:
-            if not utils._validate_nd_array(self.zone_names):
+            if not _utils._validate_nd_array(self.zone_names):
                 raise ValueError("zone_names must be a one-dimensional array")
-            if not utils._validate_array_length(self.alat, self.zone_names):
+            if not _utils._validate_array_length(self.alat, self.zone_names):
                 raise ValueError(f"zone_names must have the same length as parameter inputs ({len(self.alat)})")
 
 class SacSnow():
@@ -254,7 +254,7 @@ class SacSnow():
         if validate:
             self.sacsnow_pars.validate()
 
-        self.__datetime = utils._datetime_conversion(self.sacsnow_pars.year, self.sacsnow_pars.month,
+        self.__datetime = _utils._datetime_conversion(self.sacsnow_pars.year, self.sacsnow_pars.month,
                                                 self.sacsnow_pars.day, self.sacsnow_pars.hour).rename('datetime')
 
         #Set raw_output to None until run function is executed
@@ -464,7 +464,7 @@ class OrdinatesUhPars:
 
     def __post_init__(self):
 
-        self.dt_hours = utils._integer_hours(self.dt_hours, 'dt_hours')
+        self.dt_hours = _utils._integer_hours(self.dt_hours, 'dt_hours')
         try:
             finite = np.isfinite(self.area)
         except TypeError as exc:
@@ -474,13 +474,13 @@ class OrdinatesUhPars:
 
         #Convert area and ordinates to double dtype
         pars_list = ['area','ordinates']
-        utils._dtype_conversion_batch(self,  np.float64, pars_list)
+        _utils._dtype_conversion_batch(self,  np.float64, pars_list)
 
         if self.zone_names is not None:
             self.zone_names = np.asarray(self.zone_names, dtype=str)
 
         #Convert all arrays to a fortran friendly format
-        utils._arrayasfortran(self, exclude_fields=('zone_names',))
+        _utils._arrayasfortran(self, exclude_fields=('zone_names',))
 
     def validate(self):
         """Checks that all inputs meet shape, type, and value constraints."""
@@ -498,15 +498,15 @@ class OrdinatesUhPars:
             raise ValueError('At least one zone must be provided')
 
         #check that the area parameter is 1d array
-        if not utils._validate_nd_array(self.area):
+        if not _utils._validate_nd_array(self.area):
             raise ValueError(f"area must be 1D arrays")
 
         #check that the area parameter has positive values
-        if not utils._validate_positive_values(self.area, allow_zero=False):
+        if not _utils._validate_positive_values(self.area, allow_zero=False):
             raise ValueError(f"area values must be positive")
 
         #check that the ordinates parameters is a 2d array
-        if not utils._validate_nd_array(self.ordinates, ndim=2):
+        if not _utils._validate_nd_array(self.ordinates, ndim=2):
             raise ValueError("Ordinate array must have a 2d shape")
 
         #check ordinate length   
@@ -514,13 +514,13 @@ class OrdinatesUhPars:
             raise ValueError('At least one ordinate must be provided')
 
         #check that there a ordinate set for each zone
-        if not utils._validate_array_length(self.area,self.ordinates[0]):
+        if not _utils._validate_array_length(self.area,self.ordinates[0]):
             raise ValueError("Each nested ordinate list length must correspond to number of zones which is specified by the length of the area array")
 
         if self.zone_names is not None:
-            if not utils._validate_nd_array(self.zone_names):
+            if not _utils._validate_nd_array(self.zone_names):
                 raise ValueError("zone_names must be a one-dimensional array")
-            if not utils._validate_array_length(self.area, self.zone_names):
+            if not _utils._validate_array_length(self.area, self.zone_names):
                 raise ValueError(f"zone_names must have the same length as parameter inputs ({len(self.area)})")
 
         #check each ordinate column is valid 
@@ -591,7 +591,7 @@ class OrdinatesUh():
         #Create a copy of the parameters
         pars = self.ordinatesuh_pars
 
-        tstep = utils._integer_hours(tstep, 'tstep')
+        tstep = _utils._integer_hours(tstep, 'tstep')
 
         #Get original ordinates tstep and ordinates
         tstep_old = pars.dt_hours
@@ -684,7 +684,7 @@ class OrdinatesUh():
             raise ValueError(
                 f"tci must have exactly {self.__n_zones} zone columns"
             )
-        if len(tci) > 1 and not utils._validate_timestep(
+        if len(tci) > 1 and not _utils._validate_timestep(
             pars.dt_hours * 3600, tci.index.year, tci.index.month,
             tci.index.day, tci.index.hour
         ):
@@ -693,7 +693,7 @@ class OrdinatesUh():
 
         #Format tci into a FORTRAN friendly datatype
         tci_array = np.asfortranarray(
-            utils._dtype_conversion(tci.to_numpy(), np.float64)
+            _utils._dtype_conversion(tci.to_numpy(), np.float64)
         )
 
         sf = pd.DataFrame(index=tci.index)
@@ -782,25 +782,25 @@ class GammaUhPars:
 
     def __post_init__(self):
 
-        self.dt_hours = utils._integer_hours(self.dt_hours, 'dt_hours')
+        self.dt_hours = _utils._integer_hours(self.dt_hours, 'dt_hours')
 
         #check that all inputs contain finite values
-        utils._validate_finite_fields(self, exclude_fields=('zone_names',))
+        _utils._validate_finite_fields(self, exclude_fields=('zone_names',))
 
         #Convert area and shape to double dtype
         pars_list = ['area','shape']
-        utils._dtype_conversion_batch(self,  np.float64, pars_list)
+        _utils._dtype_conversion_batch(self,  np.float64, pars_list)
 
         #if scale exists, then convert to double
         if self.scale is not None:
-            self.scale = utils._dtype_conversion(self.scale, np.float64)
+            self.scale = _utils._dtype_conversion(self.scale, np.float64)
 
         #if toc exists, then convert to double
         if self.toc is not None:
-            self.toc = utils._dtype_conversion(self.toc, np.float64)
+            self.toc = _utils._dtype_conversion(self.toc, np.float64)
 
         # Labels stay in Python; preserve their shape for validate().
-        utils._arrayasfortran(self, exclude_fields=('zone_names',))
+        _utils._arrayasfortran(self, exclude_fields=('zone_names',))
 
         if self.zone_names is not None:
             self.zone_names = np.asarray(self.zone_names, dtype=str)
@@ -829,10 +829,10 @@ class GammaUhPars:
         arrays = tuple(getattr(self, name) for name in names)
 
         #check that all uh parameters are 1d array
-        if not utils._validate_nd_array(*arrays):
+        if not _utils._validate_nd_array(*arrays):
             raise ValueError(f"area, shape, and {opt_var} must be 1D arrays")
         #check that all uh parameters has the same length
-        if not utils._validate_array_length(*arrays):
+        if not _utils._validate_array_length(*arrays):
             raise ValueError(f"area, shape, and {opt_var} must have equal lengths")
 
         if len(self.area) == 0:
@@ -844,9 +844,9 @@ class GammaUhPars:
                 raise ValueError(f"{name} must contain values greater than zero")
         # Zone labels must match the zone axis of the model inputs.
         if self.zone_names is not None:
-            if not utils._validate_nd_array(self.zone_names):
+            if not _utils._validate_nd_array(self.zone_names):
                 raise ValueError("zone_names must be a one-dimensional array")
-            if not utils._validate_array_length(self.area, self.zone_names):
+            if not _utils._validate_array_length(self.area, self.zone_names):
                 raise ValueError(f"zone_names must have the same length as parameter inputs ({len(self.area)})")
 
 class GammaUh():
@@ -914,7 +914,7 @@ class GammaUh():
         #Create a copy of the parameters
         pars = copy.deepcopy(self.gammauh_pars)
 
-        tstep = utils._integer_hours(tstep, 'tstep')
+        tstep = _utils._integer_hours(tstep, 'tstep')
 
         #Calculate the uh for each zone
         uh_dic = {}
@@ -1002,14 +1002,14 @@ class GammaUh():
             )
 
         if len(tci) > 1:
-            if not utils._validate_timestep(pars.dt_hours * 3600,tci.index.year,tci.index.month,tci.index.day,tci.index.hour):
+            if not _utils._validate_timestep(pars.dt_hours * 3600,tci.index.year,tci.index.month,tci.index.day,tci.index.hour):
                 raise ValueError(
                     "tci timestep must match GammaUhPars.dt_hours"
                 )
         #tci validation end
 
         #Format tci into a FORTRAN friendly datatype
-        tci_array = utils._dtype_conversion(tci.to_numpy(),np.float64)
+        tci_array = _utils._dtype_conversion(tci.to_numpy(),np.float64)
         tci_array = np.asfortranarray(tci_array)
 
         m_uh = np.int32(1000)  # max UH length
@@ -1154,13 +1154,13 @@ class LagkPars:
         #Convert time steps to integers
         
         #check that all inputs contain finite values
-        utils._validate_finite_fields(self, exclude_fields=('reach_names',))
+        _utils._validate_finite_fields(self, exclude_fields=('reach_names',))
 
-        utils._validate_time_arrays(self)
+        _utils._validate_time_arrays(self)
 
-        self.dt_hours = np.int32(utils._define_timestep_sec(self.year, self.month, self.day, self.hour)/3600)
+        self.dt_hours = np.int32(_utils._define_timestep_sec(self.year, self.month, self.day, self.hour)/3600)
         time_list = ['year', 'month', 'day', 'hour']
-        utils._dtype_conversion_batch(self, np.int32, time_list)
+        _utils._dtype_conversion_batch(self, np.int32, time_list)
 
         #Convert all table parameters to double
         tbl_list = ['tbl_lageq_a','tbl_lageq_b','tbl_lageq_c','tbl_lageq_d',
@@ -1168,20 +1168,20 @@ class LagkPars:
                     'tbl_lagmax','tbl_lagmin',
                     'tbl_kmax','tbl_kmin',
                     'tbl_qmax','tbl_qmin'] 
-        utils._dtype_conversion_batch(self,  np.float64, tbl_list)
+        _utils._dtype_conversion_batch(self,  np.float64, tbl_list)
 
         #Convert all init paramaters to double
         init_list = ['init_co', 'init_qin', 'init_qout', 'init_stor']
-        utils._dtype_conversion_batch(self,  np.float64, init_list)
+        _utils._dtype_conversion_batch(self,  np.float64, init_list)
 
         #Convert input streamflow to double
-        self.qin = utils._dtype_conversion(self.qin, np.float64)
+        self.qin = _utils._dtype_conversion(self.qin, np.float64)
 
         #If qin is a 1D array, convert to 2D array
-        utils._add_dimension_batch(self,['qin'])
+        _utils._add_dimension_batch(self,['qin'])
 
         #Convert all arrays to a fortran friendly format
-        utils._arrayasfortran(self, exclude_fields=('reach_names',))
+        _utils._arrayasfortran(self, exclude_fields=('reach_names',))
 
         # Convert reach names to a numpy array
         if self.reach_names is not None:
@@ -1200,19 +1200,19 @@ class LagkPars:
 
         #check to make there are no gaps in the timeseries
         dt_seconds = self.dt_hours*3600
-        if not utils._validate_timestep(dt_seconds,self.year, self.month, self.day, self.hour):
+        if not _utils._validate_timestep(dt_seconds,self.year, self.month, self.day, self.hour):
             raise ValueError("Time arrays (year, month, day, hour) cannot have gaps or duplicates")
 
         #check that the table limits are 1d arrays
-        if not utils._validate_nd_array(self.tbl_lagmax, self.tbl_lagmin, self.tbl_kmax, self.tbl_kmin, self.tbl_qmax, self.tbl_qmin):
+        if not _utils._validate_nd_array(self.tbl_lagmax, self.tbl_lagmin, self.tbl_kmax, self.tbl_kmin, self.tbl_qmax, self.tbl_qmin):
             raise ValueError("Table min/max limits for lag, k, and q must have a 1d shape")
 
         #check that table limits have the same length
-        if not utils._validate_array_length(self.tbl_lagmax, self.tbl_lagmin, self.tbl_kmax, self.tbl_kmin, self.tbl_qmax, self.tbl_qmin):
+        if not _utils._validate_array_length(self.tbl_lagmax, self.tbl_lagmin, self.tbl_kmax, self.tbl_kmin, self.tbl_qmax, self.tbl_qmin):
             raise ValueError("Table min/max limits for lag, k, and q must have the same length")
 
         #check that the table limits are positive
-        if not utils._validate_positive_values(self.tbl_lagmax, self.tbl_lagmin, self.tbl_kmax, self.tbl_kmin, self.tbl_qmax, self.tbl_qmin):
+        if not _utils._validate_positive_values(self.tbl_lagmax, self.tbl_lagmin, self.tbl_kmax, self.tbl_kmin, self.tbl_qmax, self.tbl_qmin):
             raise ValueError("Table min/max limits for lag, k, and q must be >= 0")
 
         #check that the table max is greater than min 
@@ -1224,36 +1224,36 @@ class LagkPars:
             raise ValueError("tbl_qmax must be strictly greater than tbl_qmin.")
 
         #check that the initial states are 1d arrays
-        if not utils._validate_nd_array(self.init_co, self.init_qin, self.init_qout, self.init_stor):
+        if not _utils._validate_nd_array(self.init_co, self.init_qin, self.init_qout, self.init_stor):
             raise ValueError("Lagk initial states must have a 1d shape")
 
         #check that the initial states have the same length
-        if not utils._validate_array_length(self.init_co, self.init_qin, self.init_qout, self.init_stor):
+        if not _utils._validate_array_length(self.init_co, self.init_qin, self.init_qout, self.init_stor):
             raise ValueError("Lagk initial states must have the same length")
 
         #check that the initial states are positive
-        if not utils._validate_positive_values(self.init_co, self.init_qin, self.init_qout, self.init_stor):
+        if not _utils._validate_positive_values(self.init_co, self.init_qin, self.init_qout, self.init_stor):
             raise ValueError("Lagk initial states must be >= 0")
 
         #check that the lag/k table equation parameter values are 1d arrays
-        if not utils._validate_nd_array(self.tbl_lageq_a,self.tbl_lageq_b,self.tbl_lageq_c,self.tbl_lageq_d,self.tbl_keq_a ,self.tbl_keq_b,self.tbl_keq_c,self.tbl_keq_d):
+        if not _utils._validate_nd_array(self.tbl_lageq_a,self.tbl_lageq_b,self.tbl_lageq_c,self.tbl_lageq_d,self.tbl_keq_a ,self.tbl_keq_b,self.tbl_keq_c,self.tbl_keq_d):
             raise ValueError("Lag/k table equation parameter values must have a 1d shape")
 
         #check that the lag/k table equation parameter values are the same length
-        if not utils._validate_array_length(self.tbl_lageq_a,self.tbl_lageq_b,self.tbl_lageq_c,self.tbl_lageq_d,self.tbl_keq_a ,self.tbl_keq_b,self.tbl_keq_c,self.tbl_keq_d):
+        if not _utils._validate_array_length(self.tbl_lageq_a,self.tbl_lageq_b,self.tbl_lageq_c,self.tbl_lageq_d,self.tbl_keq_a ,self.tbl_keq_b,self.tbl_keq_c,self.tbl_keq_d):
             raise ValueError("Lag/k table equation parameter values must have the same length")
 
         #check that limit, initial states, and equation coefficients have the same length
-        if not utils._validate_array_length(self.tbl_lageq_a, self.tbl_lagmax, self.init_co):
+        if not _utils._validate_array_length(self.tbl_lageq_a, self.tbl_lagmax, self.init_co):
             raise ValueError("Table equation parameters, limits, and initial states must all have the same length (number of upstream reaches).")
 
         #check that qin is a 2d arrays
-        if not utils._validate_nd_array(self.qin, ndim=2):
+        if not _utils._validate_nd_array(self.qin, ndim=2):
             raise ValueError("qin must have a 2d shape") 
 
         #check that upstream flow inputs have the same number of upstream reaches as the parameters values
         #Note:  Checking first index only is adequate as nested numpy arrays cannot have a "ragged" shape
-        if not utils._validate_array_length(self.init_co, self.qin[0]):
+        if not _utils._validate_array_length(self.init_co, self.qin[0]):
             raise ValueError("Each nested upstream flow length must correspond to number of zones which is specified by the length of parameter arrays")
 
         #check that upstream flow inputs are valid:
@@ -1262,9 +1262,9 @@ class LagkPars:
 
         # Upstream reach labels must match the reach axis of the model inputs.
         if self.reach_names is not None:
-            if not utils._validate_nd_array(self.reach_names):
+            if not _utils._validate_nd_array(self.reach_names):
                 raise ValueError("reach_names must be a one-dimensional array")
-            if not utils._validate_array_length(self.tbl_lagmax, self.reach_names):
+            if not _utils._validate_array_length(self.tbl_lagmax, self.reach_names):
                 raise ValueError(f"reach_names must have the same length as parameter inputs ({len(self.tbl_lagmax)})")
 
 class Lagk():
@@ -1294,18 +1294,18 @@ class Lagk():
             self.lagk_pars.validate()
 
         
-        self.__datetime = utils._datetime_conversion(self.lagk_pars.year, self.lagk_pars.month, self.lagk_pars.day, self.lagk_pars.hour).rename('datetime')
+        self.__datetime = _utils._datetime_conversion(self.lagk_pars.year, self.lagk_pars.month, self.lagk_pars.day, self.lagk_pars.hour).rename('datetime')
         self._ita = self._itb = self.lagk_pars.dt_hours
         
         #!!LAGK CAN HAVE DIFFERENT INPUT/OUTPUT TIMESTEP BUT LAGK F90 WRAPPER IS CURRENTLY NOT SET UP TO ACCOMODATE!!
         # if output_timestep is None:
         #     self._ita = self._ita  = pars.dt_hours
-        #     self.__datetime  = utils._datetime_conversion(pars.year, pars.month, pars.day, pars.hour)
+        #     self.__datetime  = _utils._datetime_conversion(pars.year, pars.month, pars.day, pars.hour)
         # elif isinstance(output_timestep, numbers.Number):
         #     self._ita  = pars.dt_hours
         #     self._itb = np.int32(output_timestep)
         #     #here, need to resample
-        #     dt_in = utils._datetime_conversion(pars.year, pars.month, pars.day, pars.hour)
+        #     dt_in = _utils._datetime_conversion(pars.year, pars.month, pars.day, pars.hour)
         #     self.__datetime = pd.date_range(start=dt_in.iloc[0],end=dt_in.iloc[-1],freq=f'{str(itb)}H')
 
         #Set raw_output to None until run function is executed
@@ -1504,38 +1504,38 @@ class ConsusePars:
     def __post_init__(self):
 
         #check that all inputs contain finite values
-        utils._validate_finite_fields(self)
+        _utils._validate_finite_fields(self)
 
-        utils._validate_time_arrays(self, ("year", "month", "day"))
+        _utils._validate_time_arrays(self, ("year", "month", "day"))
 
         #Convert dt_seconds, year, month, and day to integer dtype
         time_list = ['year','month','day'] 
-        utils._dtype_conversion_batch(self,  np.int32, time_list)
+        _utils._dtype_conversion_batch(self,  np.int32, time_list)
 
         #Convert all CONS_USE parameters to double
         param_list = ['area','irr_eff','min_flow','rf_accum_rate',
                     'rf_decay_rate','pet_adj','peadj_m']
-        utils._dtype_conversion_batch(self,  np.float64, param_list)
+        _utils._dtype_conversion_batch(self,  np.float64, param_list)
 
         #Convert all input timeseries to double
         ts_list = ['pet', 'qin']
-        utils._dtype_conversion_batch(self,  np.float64, ts_list)
+        _utils._dtype_conversion_batch(self,  np.float64, ts_list)
 
         #Convert all arrays to a fortran friendly format
-        utils._arrayasfortran(self)
+        _utils._arrayasfortran(self)
 
     def validate(self):
         """Checks that all inputs meet shape, type, and value constraints."""
    
         # Every consecutive timestamp must be exactly one day apart.
-        if not utils._validate_timestep(86400, self.year, self.month, self.day):
+        if not _utils._validate_timestep(86400, self.year, self.month, self.day):
             raise ValueError(
                 "ConsusePars requires a daily timestep of exactly 86400 seconds "
                 "(24 hours), with no gaps, duplicates, or reversed timestamps."
             )
 
         #check that peadj_m is a 1d array.  
-        if not utils._validate_nd_array(self.peadj_m):
+        if not _utils._validate_nd_array(self.peadj_m):
             raise ValueError("peadj_m array must have a 1d shape")
 
         #check that peadj_m has a lengh of 12.  
@@ -1543,7 +1543,7 @@ class ConsusePars:
             raise ValueError("peadj_m array must have a length of 12")
 
         #check that peadj_m has all positive values.
-        if not utils._validate_positive_values(self.peadj_m):
+        if not _utils._validate_positive_values(self.peadj_m):
             raise ValueError("peadj_m must contain value >=0")
 
         #check that CONS_USE  parameters are a single value
@@ -1551,11 +1551,11 @@ class ConsusePars:
             raise ValueError("All CONS_USE  parameters (area,irr_eff,min_flow,rf_accum_rate,rf_decay_rate,pet_adj) must be a single value")
 
         #check that CONS_USE parameters are greater than zero
-        if not utils._validate_positive_values(np.array((self.area,self.irr_eff, self.rf_accum_rate, self.rf_decay_rate, self.pet_adj)), allow_zero=False):
+        if not _utils._validate_positive_values(np.array((self.area,self.irr_eff, self.rf_accum_rate, self.rf_decay_rate, self.pet_adj)), allow_zero=False):
             raise ValueError("CONS_USE parameters (area,irr_eff,rf_accum_rate,rf_decay_rate,pet_adj) must be greater than zero")    
 
         #check that min are equal or greater than zero
-        if not utils._validate_positive_values(np.array((self.min_flow))):
+        if not _utils._validate_positive_values(np.array((self.min_flow))):
             raise ValueError("min_flow must be greater or equal to zero")
         
         #check that efficiency, accumulation, and decay parameters are less than or equal to one
@@ -1563,11 +1563,11 @@ class ConsusePars:
             raise ValueError("irr_eff, rf_accum_rate, and rf_decay_rate must be less than 1")
 
         #check that streamflow and PET inputs are 1d arrays
-        if not utils._validate_nd_array(self.pet,self.qin):
+        if not _utils._validate_nd_array(self.pet,self.qin):
             raise ValueError("Streamflow and PET array inputs must have a 1d shape")
 
         #check that streamflow and PET inputs have same lengths as year, month, day arrays
-        if not utils._validate_array_length(self.year,self.pet,self.qin):
+        if not _utils._validate_array_length(self.year,self.pet,self.qin):
             raise ValueError("Streamflow and PET array inputs must have the same length as time arrays (year, month, day)")
 
         #The Fortran spin-up always reads the first 365 daily input values.
@@ -1575,7 +1575,7 @@ class ConsusePars:
             raise ValueError("ConsusePars requires at least 365 daily timesteps for spin-up.")
 
         #check that streamflow and PET array input are valid:
-        if not utils._validate_positive_values(self.pet) or not utils._validate_positive_values(self.qin):
+        if not _utils._validate_positive_values(self.pet) or not _utils._validate_positive_values(self.qin):
             raise ValueError("QIN and PET array inputs values must be >= 0")
 
 class Consuse():
@@ -1601,7 +1601,7 @@ class Consuse():
             if validate:
                 self.consuse_pars.validate()
 
-            self.__datetime = utils._datetime_conversion(self.consuse_pars.year, self.consuse_pars.month, self.consuse_pars.day).rename('date')
+            self.__datetime = _utils._datetime_conversion(self.consuse_pars.year, self.consuse_pars.month, self.consuse_pars.day).rename('date')
 
             #Set raw_output to None until run function is executed
             self.__raw_output = None
@@ -1721,24 +1721,24 @@ class ChanlossPars:
     def __post_init__(self):
 
         #check that all inputs contain finite values
-        utils._validate_finite_fields(self)
+        _utils._validate_finite_fields(self)
 
-        utils._validate_time_arrays(self)
+        _utils._validate_time_arrays(self)
 
-        self.dt_seconds = np.int32(utils._define_timestep_sec(self.year, self.month, self.day, self.hour))
+        self.dt_seconds = np.int32(_utils._define_timestep_sec(self.year, self.month, self.day, self.hour))
         time_list = ['year','month','day','hour'] 
-        utils._dtype_conversion_batch(self,  np.int32, time_list)
+        _utils._dtype_conversion_batch(self,  np.int32, time_list)
 
         #Convert factors, min_flow, and qin to double dtypes
         dbl_list = ['factors','min_flow','qin']
-        utils._dtype_conversion_batch(self,  np.float64, dbl_list)
+        _utils._dtype_conversion_batch(self,  np.float64, dbl_list)
 
         #Convert periods to integer
         int_list = ['periods','cl_type']
-        utils._dtype_conversion_batch(self,  np.int32, int_list)
+        _utils._dtype_conversion_batch(self,  np.int32, int_list)
 
         #Convert all arrays to a fortran friendly format
-        utils._arrayasfortran(self)
+        _utils._arrayasfortran(self)
 
     def validate(self):
         """Checks that all inputs meet shape, type, and value constraints."""
@@ -1752,15 +1752,15 @@ class ChanlossPars:
             )
 
         # Every consecutive timestamp must match the supported timestep.
-        if not utils._validate_timestep(self.dt_seconds, self.year, self.month, self.day, self.hour):
+        if not _utils._validate_timestep(self.dt_seconds, self.year, self.month, self.day, self.hour):
             raise ValueError("Time arrays (year, month, day, hour) cannot have gaps or duplicates")
 
         #check that factors are 1d arrays
-        if not utils._validate_nd_array(self.factors):
+        if not _utils._validate_nd_array(self.factors):
             raise ValueError("factors must have a 1d shape")
 
         #check that periods is a 2d arrays
-        if not utils._validate_nd_array(self.periods, ndim=2):
+        if not _utils._validate_nd_array(self.periods, ndim=2):
             raise ValueError("periods must have a 2d shape")
 
         #check that period values are valid months
@@ -1772,7 +1772,7 @@ class ChanlossPars:
             raise ValueError("periods parameter shape must be n x 2")
 
         #check that periods and factors have the same length
-        if not utils._validate_array_length(self.periods, self.factors):
+        if not _utils._validate_array_length(self.periods, self.factors):
             raise ValueError("periods and factors must have the same length")
 
         #check that cl_type parameter is 1 or 2
@@ -1780,15 +1780,15 @@ class ChanlossPars:
             raise ValueError("cl_type must have a integer value of 1 or 2")
 
         #check that streamflow input and factor parameters are 1d arrays
-        if not utils._validate_nd_array(self.qin,self.factors):
+        if not _utils._validate_nd_array(self.qin,self.factors):
             raise ValueError("Streamflow and factors array inputs must have a 1d shape")
 
         #check that streamflow input has same lengths as year, month, day arrays
-        if not utils._validate_array_length(self.year, self.qin):
+        if not _utils._validate_array_length(self.year, self.qin):
             raise ValueError("Streamflow input must have the same length as time arrays (year, month, day)")
 
         #check that qin input are valid:
-        if not utils._validate_positive_values(self.qin):
+        if not _utils._validate_positive_values(self.qin):
             raise ValueError("Streamflow inputs values must be >= 0")
 
 
@@ -1814,7 +1814,7 @@ class Chanloss:
         if validate:
             self.chanloss_pars.validate()
 
-        self.__datetime = utils._datetime_conversion(self.chanloss_pars.year, self.chanloss_pars.month, self.chanloss_pars.day, self.chanloss_pars.hour).rename('datetime')
+        self.__datetime = _utils._datetime_conversion(self.chanloss_pars.year, self.chanloss_pars.month, self.chanloss_pars.day, self.chanloss_pars.hour).rename('datetime')
 
         #Set raw_output to None until run function is executed
         self.__raw_output = None
@@ -1992,38 +1992,38 @@ class FAPars:
     def __post_init__(self):
 
         #check that all inputs contain finite values
-        utils._validate_finite_fields(self, exclude_fields=('zone_names',))
+        _utils._validate_finite_fields(self, exclude_fields=('zone_names',))
 
-        utils._validate_time_arrays(self)
+        _utils._validate_time_arrays(self)
 
         #Convert time steps to integers
-        self.dt_seconds = np.int32(utils._define_timestep_sec(self.year, self.month, self.day,self.hour))
+        self.dt_seconds = np.int32(_utils._define_timestep_sec(self.year, self.month, self.day,self.hour))
         time_list = ['year','month','day','hour'] 
-        utils._dtype_conversion_batch(self,  np.int32, time_list)
+        _utils._dtype_conversion_batch(self,  np.int32, time_list)
 
         #Convert pars,area, alat, limits, forcings to double
         fa_inputs = ['pars', 'area', 'alat', 'limits']
-        utils._dtype_conversion_batch(self,  np.float64, fa_inputs)
+        _utils._dtype_conversion_batch(self,  np.float64, fa_inputs)
 
         #if forcings exists, then convert to double and convert to a 2d array (if needed)
         if self.forcings is not None:
-            self.forcings = utils._dtype_conversion(self.forcings, np.float64)
-            utils._add_dimension_batch(self,['forcings'])
+            self.forcings = _utils._dtype_conversion(self.forcings, np.float64)
+            _utils._add_dimension_batch(self,['forcings'])
 
         #if climo exists, then convert to double
         if self.climo is not None:
-            self.climo = utils._dtype_conversion(self.climo, np.float64)
+            self.climo = _utils._dtype_conversion(self.climo, np.float64)
 
         #if peadj_m exists, then convert to double
         if self.peadj_m is not None:
-            self.peadj_m = utils._dtype_conversion(self.peadj_m, np.float64)
+            self.peadj_m = _utils._dtype_conversion(self.peadj_m, np.float64)
 
         #if zone_names exist, then convert to a numpy string array
         if self.zone_names is not None:
             self.zone_names = np.asarray(self.zone_names, dtype=str)
 
         #Convert all arrays to a fortran friendly format
-        utils._arrayasfortran(self, exclude_fields=('zone_names',))
+        _utils._arrayasfortran(self, exclude_fields=('zone_names',))
 
     def validate(self):
         """Checks that all inputs meet shape, type, and value constraints."""
@@ -2037,7 +2037,7 @@ class FAPars:
             )
 
         # Every consecutive timestamp must match the supported timestep.
-        if not utils._validate_timestep(self.dt_seconds, self.year, self.month, self.day, self.hour):
+        if not _utils._validate_timestep(self.dt_seconds, self.year, self.month, self.day, self.hour):
             raise ValueError("Time arrays (year, month, day, hour) cannot have gaps or duplicates")
 
         #Check that the run is longer than one year when climo is none
@@ -2045,14 +2045,14 @@ class FAPars:
             raise ValueError("When climo is not supplied, Time arrays (year, month, day, hour) must at least be one year long")
 
         #check that pars, area, alat are a 1d array
-        if not utils._validate_nd_array(self.pars, self.area, self.alat):
+        if not _utils._validate_nd_array(self.pars, self.area, self.alat):
             raise ValueError("pars, area, and alat arrays must have a 1d shape")
 
         #check that the pars attribute has a length of 4
         if len(self.pars) != 4:
            raise ValueError("pars parameter must have a length of 4 (scale,p_redist,std,shift)")
 
-        if not utils._validate_array_length(self.area,self.alat):
+        if not _utils._validate_array_length(self.area,self.alat):
             raise ValueError("area and alat must have the same length to represent each zone")
 
         #check that area array values are valid
@@ -2073,21 +2073,21 @@ class FAPars:
         #validation check for forcings if exists
         if self.forcings is not None:
             #check that forcings are 2d arrays
-            if not utils._validate_nd_array(self.forcings, ndim=2):
+            if not _utils._validate_nd_array(self.forcings, ndim=2):
                 raise ValueError("forcings must have a 2d shape")
             #check that forcings inputs have the same number of zones as the zone and alat arrays
             #Note:  Checking first index only is adequate as nested numpy arrays cannont have a "jangled" shape
-            if not utils._validate_array_length(self.area, self.forcings[0]):
+            if not _utils._validate_array_length(self.area, self.forcings[0]):
                 raise ValueError("forcings input must have same number of zones as the area attribute (forcings[0]==area)")
             #check that forcings input has same lengths as year, month, day arrays
-            if not utils._validate_array_length(self.year, self.forcings):
+            if not _utils._validate_array_length(self.year, self.forcings):
                 raise ValueError("forcings input must have the same length as time arrays (year, month, day, hour)")
 
         # Zone labels must match the zone axis of the model inputs.
         if self.zone_names is not None:
-            if not utils._validate_nd_array(self.zone_names):
+            if not _utils._validate_nd_array(self.zone_names):
                 raise ValueError("zone_names must be a one-dimensional array")
-            if not utils._validate_array_length(self.alat, self.zone_names):
+            if not _utils._validate_array_length(self.alat, self.zone_names):
                 raise ValueError(f"zone_names must have the same length as parameter inputs ({len(self.alat)})")
 
         #check par values
@@ -2109,7 +2109,7 @@ class FAPars:
         #validation check for climo if exists
         if self.climo is not None:
             #check that climo is a 1d array
-            if not utils._validate_nd_array(self.climo):
+            if not _utils._validate_nd_array(self.climo):
                 raise ValueError("climo parameter must have a 1d shape")
             #check that climo has a length of 12
             if len(self.climo) != 12:
@@ -2118,10 +2118,10 @@ class FAPars:
         #validation check for peadj_m if exists
         if self.peadj_m is not None:
             #check that peadj_m is a 2d arrays
-            if not utils._validate_nd_array(self.peadj_m, ndim=2):
+            if not _utils._validate_nd_array(self.peadj_m, ndim=2):
                 raise ValueError("peadj_m must have a 2d shape")
             #check that peadj_m has the same number of zones as forcings
-            if not utils._validate_array_length(self.area, self.peadj_m[0]):
+            if not _utils._validate_array_length(self.area, self.peadj_m[0]):
                 raise ValueError("peadj_m parameter must have same number of zones as area attribute (peadj_m[0]==area)")
             #check that peadj_m has a length of 12
             if len(self.peadj_m) != 12:
@@ -2216,7 +2216,7 @@ class FA():
                     raise ValueError("ptps climatology must be between 0 and 1")
 
         #check that map forcings values are valid:
-        if not utils._validate_positive_values(self.fa_pars['map'].forcings):
+        if not _utils._validate_positive_values(self.fa_pars['map'].forcings):
             raise ValueError("map forcings values must be >= 0")
 
         #check that the ptps forcing values are valid:
@@ -2290,7 +2290,7 @@ class FA():
             self.__run_wrapper()
 
         #Calculate datetime
-        datetime = utils._datetime_conversion(self.fa_pars['map'].year, self.fa_pars['map'].month, self.fa_pars['map'].day, self.fa_pars['map'].hour).rename('datetime')
+        datetime = _utils._datetime_conversion(self.fa_pars['map'].year, self.fa_pars['map'].month, self.fa_pars['map'].day, self.fa_pars['map'].hour).rename('datetime')
 
         #Create a dictionary of DataFrames for output purposes
         fa_param=['map','mat','ptps','pet','etd']
@@ -2421,23 +2421,23 @@ class RSnwElevPars:
     def __post_init__(self):
 
         #check that all inputs contain finite values
-        utils._validate_finite_fields(self, exclude_fields=('zone_names',))
+        _utils._validate_finite_fields(self, exclude_fields=('zone_names',))
 
-        utils._validate_time_arrays(self)
+        _utils._validate_time_arrays(self)
 
         #Convert time inputs to integer dtypes
         time_list = ['year','month','day','hour'] 
-        utils._dtype_conversion_batch(self,  np.int32, time_list)
+        _utils._dtype_conversion_batch(self,  np.int32, time_list)
 
         #Convert parameter and forcing inputs to double dtypes
         dbl_list = ['taelev','talr','pxtemp','aetbl_index','aetbl_values','forcings_mat']
-        utils._dtype_conversion_batch(self,  np.float64, dbl_list)
+        _utils._dtype_conversion_batch(self,  np.float64, dbl_list)
 
         #If forcings_mat and aetble_values are 1D arrays, convert to 2D arrays
-        utils._add_dimension_batch(self,['forcings_mat','aetbl_values'])
+        _utils._add_dimension_batch(self,['forcings_mat','aetbl_values'])
 
         #Convert all arrays to a fortran friendly format
-        utils._arrayasfortran(self, exclude_fields=('zone_names',))
+        _utils._arrayasfortran(self, exclude_fields=('zone_names',))
 
         # Convert zone names to a numpy array
         if self.zone_names is not None:
@@ -2446,7 +2446,7 @@ class RSnwElevPars:
     def validate(self):
         """Checks that all inputs meet shape, type, and value constraints."""
 
-        dt_sec = utils._define_timestep_sec(self.year, self.month, self.day, self.hour)
+        dt_sec = _utils._define_timestep_sec(self.year, self.month, self.day, self.hour)
         # Supported timesteps are whole-hour divisors of one day.
         supported_seconds = (3600, 7200, 10800, 14400, 21600, 28800, 43200, 86400)
         if dt_sec not in supported_seconds:
@@ -2456,39 +2456,39 @@ class RSnwElevPars:
             )
 
         # Every consecutive timestamp must match the supported timestep.
-        if not utils._validate_timestep(dt_sec, self.year, self.month, self.day, self.hour):
+        if not _utils._validate_timestep(dt_sec, self.year, self.month, self.day, self.hour):
             raise ValueError("Time arrays (year, month, day, hour) cannot have gaps or duplicates")
 
         #check that taelev, talr, pxtemp, aetbl_index are 1d arrays
-        if not utils._validate_nd_array(self.taelev, self.talr, self.pxtemp, self.aetbl_index):
+        if not _utils._validate_nd_array(self.taelev, self.talr, self.pxtemp, self.aetbl_index):
             raise ValueError("taelev, talr, pxtemp, and aetbl_index must have a 1d shape")
 
         #check that taelev, talr, pxtemp have the same length
-        if not utils._validate_array_length(self.taelev, self.talr, self.pxtemp):
+        if not _utils._validate_array_length(self.taelev, self.talr, self.pxtemp):
             raise ValueError("taelev, talr, and pxtemp must have the same length")
 
         #check that aetble_values is a 2d array
-        if not utils._validate_nd_array(self.aetbl_values, ndim=2):
+        if not _utils._validate_nd_array(self.aetbl_values, ndim=2):
             raise ValueError("aetble_values must have a 2d shape")
 
         #check that aetbl_index and aetble_values have the same length
-        if not utils._validate_array_length(self.aetbl_index, self.aetbl_values):
+        if not _utils._validate_array_length(self.aetbl_index, self.aetbl_values):
             raise ValueError("aetbl_index and aetbl_values must have the same length")
 
         #check that aetbl_values has the correct number of columns
-        if not utils._validate_array_length(self.aetbl_values[0],self.taelev):
+        if not _utils._validate_array_length(self.aetbl_values[0],self.taelev):
             raise ValueError(f"the aetbl_values must have a column for each zone: E x {len(self.taelev)}")
 
         #check that forcings_mat is a 2d array
-        if not utils._validate_nd_array(self.forcings_mat, ndim=2):
+        if not _utils._validate_nd_array(self.forcings_mat, ndim=2):
             raise ValueError("forcings_mat must have a 2d shape")
 
         #check that temperature input has same lengths as year, month, day arrays
-        if not utils._validate_array_length(self.year, self.forcings_mat):
+        if not _utils._validate_array_length(self.year, self.forcings_mat):
             raise ValueError("temperature input must have the same length as time arrays (year, month, day, hour)")
 
         #check that temperature forcing shape contains the correct shape
-        if not utils._validate_array_length(self.forcings_mat[0],self.taelev):
+        if not _utils._validate_array_length(self.forcings_mat[0],self.taelev):
             raise ValueError(f"the forcings_mat must have a column for each zone: T x {len(self.taelev)}")
 
         #check that aetbl_index is a fraction
@@ -2499,26 +2499,26 @@ class RSnwElevPars:
             raise ValueError("aetbl_index must contain at least 2 points")
 
         #check that aetbl_index is ascending
-        if not utils._validate_positive_values(np.diff(self.aetbl_index), allow_zero=False):
+        if not _utils._validate_positive_values(np.diff(self.aetbl_index), allow_zero=False):
             raise ValueError("aetbl_index values must be strictly ascending")
 
         #check that aetbl_values is ascending
-        if not utils._validate_positive_values(np.diff(self.aetbl_values,axis=0), allow_zero=False):
+        if not _utils._validate_positive_values(np.diff(self.aetbl_values,axis=0), allow_zero=False):
             raise ValueError("aetbl_values values must be strictly ascending")
 
         #check that talr has only positive values
-        if not utils._validate_positive_values(self.talr, allow_zero=False):
+        if not _utils._validate_positive_values(self.talr, allow_zero=False):
             raise ValueError("talr lapse rate must be positive (> 0)")
 
         #if taelev is below zero, raise warning
-        if not utils._validate_positive_values(self.taelev):
+        if not _utils._validate_positive_values(self.taelev):
             warnings.warn("taelev has below zero values, verify this is correct", category=UserWarning, stacklevel=3)
 
         # Zone labels must match the zone axis of the model inputs.
         if self.zone_names is not None:
-            if not utils._validate_nd_array(self.zone_names):
+            if not _utils._validate_nd_array(self.zone_names):
                 raise ValueError("zone_names must be a one-dimensional array")
-            if not utils._validate_array_length(self.pxtemp, self.zone_names):
+            if not _utils._validate_array_length(self.pxtemp, self.zone_names):
                 raise ValueError(f"zone_names must have the same length as parameter inputs ({len(self.pxtemp)})")
 
 class RSnwElev:
@@ -2543,7 +2543,7 @@ class RSnwElev:
         if validate:
             self.rsnwelev_pars.validate()
 
-        self.__datetime = utils._datetime_conversion(self.rsnwelev_pars.year, self.rsnwelev_pars.month, self.rsnwelev_pars.day, self.rsnwelev_pars.hour).rename('datetime')
+        self.__datetime = _utils._datetime_conversion(self.rsnwelev_pars.year, self.rsnwelev_pars.month, self.rsnwelev_pars.day, self.rsnwelev_pars.hour).rename('datetime')
 
         #Set raw_output to None until run function is executed
         self.__raw_output = None

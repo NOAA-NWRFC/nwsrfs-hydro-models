@@ -7,7 +7,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from nwsrfs_py import nwsrfs, utils
+from nwsrfs_py import nwsrfs, _utils
 from nwsrfs_py.simulation import NwsrfsRun
 
 
@@ -149,7 +149,7 @@ def test_snai1_zero_loss_update_returns_routed_flow(snai1_model):
 # Check that adding consumptive-use parameters to the SNAI1 input files is rejected
 # during construction because routing-only runs have no local forcings for PET.
 def test_snai1_rejects_consuse_without_local_forcings(tmp_path, sfln2_model):
-    with utils._get_example_dir('SNAI1') as source:
+    with _utils._get_example_dir('SNAI1') as source:
         shutil.copytree(source, tmp_path / 'basin')
     path = tmp_path / 'basin' / 'results_por_01' / 'pars_optimal.csv'
     consuse = sfln2_model.pars.loc[sfln2_model.pars.type == 'consuse'].copy()

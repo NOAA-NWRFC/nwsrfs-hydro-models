@@ -2,7 +2,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from nwsrfs_py.utils import _daily_mean as daily_mean
+from nwsrfs_py._utils import _daily_mean as daily_mean
 
 
 # _daily_mean integrates ramps across supported timesteps and preserves frame metadata.

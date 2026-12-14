@@ -5,7 +5,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from nwsrfs_py import nwsrfs, simulation, utils
+from nwsrfs_py import nwsrfs, simulation, _utils
 
 
 EXAMPLE_CONFIGURATIONS = [
@@ -29,7 +29,7 @@ def nrkw1_nofa_model():
 @pytest.fixture(scope="session")
 def nrkw1_sim_baseline():
     """Provides a NWSRFS R wrapper return for NRKW1 simulation to test as baseline."""
-    with utils._get_example_dir('NRKW1') as example_dir:
+    with _utils._get_example_dir('NRKW1') as example_dir:
         ts = pd.read_csv(os.path.join(example_dir,'results_por_02','optimal_6hr_inst.csv'))
     ts.index = pd.to_datetime(ts[['year','month','day','hour']])
     ts.drop(['year','month','day','hour'],axis=1,inplace=True)
@@ -58,7 +58,7 @@ def nrkw1_shifted_model():
 @pytest.fixture(scope="session")
 def sfln2_sim_baseline():
     """Provides a NWSRFS R wrapper return for SFLN2 simulation to test as baseline."""
-    with utils._get_example_dir('SFLN2') as example_dir:
+    with _utils._get_example_dir('SFLN2') as example_dir:
         ts = pd.read_csv(os.path.join(example_dir,'results_por_01','optimal_6hr_inst.csv'))
     ts.index = pd.to_datetime(ts[['year','month','day','hour']])
     ts.drop(['year','month','day','hour'],axis=1,inplace=True)
@@ -69,7 +69,7 @@ def sfln2_sim_baseline():
 @pytest.fixture(scope="session")
 def sfln2_uh6_baseline():
     """Provides a NWSRFS R wrapper return for SFLN2 UH 6hr to test as baseline."""
-    with utils._get_example_dir('SFLN2') as example_dir:
+    with _utils._get_example_dir('SFLN2') as example_dir:
         uh_files = glob.glob(os.path.join(example_dir,'results_por_01','uh_6hr*.csv'))
         uh_files.sort()
         uh_list = []
@@ -85,7 +85,7 @@ def sfln2_uh6_baseline():
 @pytest.fixture(scope="session")
 def sfln2_uh1_baseline():
     """Provides a NWSRFS R wrapper return for SFLN2 UH 1hr to test as baseline."""
-    with utils._get_example_dir('SFLN2') as example_dir:
+    with _utils._get_example_dir('SFLN2') as example_dir:
         uh_files = glob.glob(os.path.join(example_dir,'results_por_01','uh_1hr*.csv'))
         uh_files.sort()
         uh_list = []
@@ -101,7 +101,7 @@ def sfln2_uh1_baseline():
 @pytest.fixture(scope="session")
 def sfln2_fa_baseline():
     """Provides a NWSRFS R wrapper return for SFLN2 FA adjustments to test as baseline."""
-    with utils._get_example_dir('SFLN2') as example_dir:
+    with _utils._get_example_dir('SFLN2') as example_dir:
         fac = pd.read_csv(os.path.join(example_dir, 'results_por_01','fa_factors.csv'),index_col='month')
     return fac.rename(columns=lambda name: name.removesuffix('_fac'))
 

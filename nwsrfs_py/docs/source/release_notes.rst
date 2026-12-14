@@ -216,9 +216,12 @@ Performance evaluation
   per-metric settings. Persistence (``cp``) is rejected for discontinuous
   seasonal and flow-quantile groups.
 * Connect runs through ``NwsrfsRun.evaluation()`` or ``Evaluation.from_run()``.
-  Daily comparisons use the endpoint-weighted ``utils._daily_mean()`` convention
-  and complete daily windows. Instantaneous comparisons use direct nearest
-  matching, with a configurable ``tolerance`` defaulting to 15 minutes.
+  Daily comparisons use daily means from complete simulation windows, with half
+  weight at midnight endpoints and full weight at interior samples for subdaily
+  grids containing midnight samples. Grids without midnight samples use calendar-day
+  arithmetic means; 24-hour values are used directly. Instantaneous comparisons
+  use direct nearest matching, with a configurable ``tolerance`` defaulting to
+  15 minutes.
   AdjustQ targets always exclude simulation values and use the simulation
   timestamps as an explicit grid, including offsets from midnight.
 * Retain unmatched observations as NaN on the evaluation grid. Expose a copy
@@ -260,7 +263,7 @@ AdjustQ
   output values as NaN and warn when gaps remain. Simulation is used only
   within its supplied coverage.
 * Share nearest-timestamp sampling with evaluation through
-  ``utils._nearest_flow()``. Expose ``tolerance="15min"`` on ``AdjustQ`` and
+  ``_utils._nearest_flow()``. Expose ``tolerance="15min"`` on ``AdjustQ`` and
   ``NwsrfsRun.adjustq()``. Tolerance is inclusive, ties favor the earlier
   observation, and zero tolerance requires exact timestamps. AdjustQ continues
   to treat matched zero flows as unavailable; direct instantaneous evaluation

@@ -22,7 +22,7 @@ from __future__ import annotations
 import os
 import sys
 
-from nwsrfs_py import utils
+from nwsrfs_py import _utils
 from nwsrfs_py.adjustq import AdjustQ
 
 OUTPUT_FILES = {
@@ -47,7 +47,7 @@ def regenerate(sim: bool, example_dir: str) -> str:
 
 
 def main() -> int:
-    with utils._get_example_dir("Adjustq_check") as example_dir:
+    with _utils._get_example_dir("Adjustq_check") as example_dir:
         for sim in (True, False):
             regenerate(sim, example_dir)
     return 0

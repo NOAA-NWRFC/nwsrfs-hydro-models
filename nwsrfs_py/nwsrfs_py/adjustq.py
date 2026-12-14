@@ -10,7 +10,7 @@ result through :attr:`AdjustQ.adjustq`.
 import warnings
 import numbers
 import pandas as pd, numpy as np
-from . import utils
+from . import _utils
 #import pdb; pdb.set_trace()
 
 class _AdjustQPrep:
@@ -80,7 +80,7 @@ class _AdjustQPrep:
         if not np.all(np.isfinite(checked)):
             raise ValueError(f"{name} must contain only finite flow values"
                              + (" or missing observations." if allow_missing else "."))
-        if not utils._validate_positive_values(checked, allow_zero=True):
+        if not _utils._validate_positive_values(checked, allow_zero=True):
             raise ValueError(f"{name} flow values must be non-negative (zero is allowed).")
 
     @staticmethod
@@ -248,7 +248,7 @@ class AdjustQ(_AdjustQPrep):
                     raise ValueError("grid and observations must use the same timezone")
             self._grid = grid.as_unit("ns").copy()
         self.dt_hours = self._resolve_dt_hours(dt_hours)
-        self.tolerance = utils._sampling_tolerance(tolerance)
+        self.tolerance = _utils._sampling_tolerance(tolerance)
 
         #Set raw_output to None until run function is executed
         self.__raw_output = None
@@ -274,7 +274,7 @@ class AdjustQ(_AdjustQPrep):
         if index is None:
             if dt_hours is None:
                 raise ValueError("dt_hours is required when neither simulation nor grid is supplied.")
-            return int(utils._integer_hours(
+            return int(_utils._integer_hours(
                 self._nonnegative_integer(dt_hours, "dt_hours"), "dt_hours"
             ))
 
@@ -284,7 +284,7 @@ class AdjustQ(_AdjustQPrep):
 
         intervals = index[1:] - index[:-1]
         inferred = intervals[0] / pd.Timedelta(hours=1)
-        dt_hours = int(utils._integer_hours(
+        dt_hours = int(_utils._integer_hours(
             self._nonnegative_integer(inferred, "dt_hours"), "dt_hours"
         ))
         # One interval determines the candidate step; every interval must agree.
@@ -372,7 +372,7 @@ class AdjustQ(_AdjustQPrep):
         """
         if self.obs_inst is None:
             return pd.Series(np.nan, index=grid, name='observed')
-        formatted = utils._nearest_flow(
+        formatted = _utils._nearest_flow(
             grid, self.obs_inst.rename('observed'), tolerance=self.tolerance,
         )
         # Reject unavailable values after matching; do not seek a farther observation.
@@ -595,7 +595,7 @@ class AdjustQ(_AdjustQPrep):
         is_midnight = index == dates  # One boolean per timestamp.
         q = obs_sim_working.AdjustQ_Inst.to_numpy(dtype=float, na_value=np.nan).copy()
         for _ in range(self.max_iterations):
-            means = utils._daily_mean(pd.Series(q, index=index, name='AdjustQ_Inst'))
+            means = _utils._daily_mean(pd.Series(q, index=index, name='AdjustQ_Inst'))
             correction_dates = means.index
             daily_mean = means.to_numpy()
             # Align targets to complete days; absent observations become NaN.
@@ -755,7 +755,7 @@ class AdjustQ(_AdjustQPrep):
         from pathlib import Path
         from .simulation import NwsrfsRun
 
-        with utils._get_example_dir('NRKW1') as example_dir:
+        with _utils._get_example_dir('NRKW1') as example_dir:
             inputs = []
             for kind in ('daily', 'instantaneous'):
                 frame = pd.read_csv(Path(example_dir) / f'flow_{kind}_NRKW1.csv')

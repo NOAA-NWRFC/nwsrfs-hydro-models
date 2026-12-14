@@ -5,7 +5,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from nwsrfs_py import simulation, utils
+from nwsrfs_py import simulation, _utils
 from nwsrfs_py.adjustq import AdjustQ
 
 
@@ -20,7 +20,7 @@ def adjustq_w_sim():
 @pytest.fixture(scope="session")
 def adjustq_w_sim_baseline():
     """Provides a pre-loaded adjustq with simulation file."""
-    with utils._get_example_dir('Adjustq_check') as example_dir:
+    with _utils._get_example_dir('Adjustq_check') as example_dir:
         adjq_df = pd.read_csv(os.path.join(example_dir,'NRKW1_w_sim.csv'),index_col='datetime_local_tz',parse_dates=True)
     return adjq_df
 
@@ -36,7 +36,7 @@ def adjustq_wout_sim():
 @pytest.fixture(scope="session")
 def adjustq_wout_sim_baseline():
     """Provides a pre-loaded adjustq with simulation file."""
-    with utils._get_example_dir('Adjustq_check') as example_dir:
+    with _utils._get_example_dir('Adjustq_check') as example_dir:
         adjq_df= pd.read_csv(os.path.join(example_dir,'NRKW1_wout_sim.csv'),index_col='datetime_local_tz',parse_dates=True)
     return adjq_df
 

@@ -19,12 +19,12 @@ import sys
 
 import pandas as pd
 
-from nwsrfs_py import simulation, utils
+from nwsrfs_py import simulation, _utils
 
 
 def _copy_subset_autocalb(lid: str, run_subdir: str, dst: str, n_steps: int, step_stride: int = 1):
     os.makedirs(os.path.join(dst, run_subdir), exist_ok=True)
-    with utils._get_example_dir(lid) as src_dir:
+    with _utils._get_example_dir(lid) as src_dir:
         pars = pd.read_csv(os.path.join(src_dir, run_subdir, "pars_optimal.csv"))
         pars.to_csv(os.path.join(dst, run_subdir, "pars_optimal.csv"), index=False)
 

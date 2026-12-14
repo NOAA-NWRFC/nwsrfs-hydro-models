@@ -123,7 +123,11 @@ class Evaluation:
         run : nwsrfs_py.simulation.NwsrfsRun
             Run whose current simulated flow is copied for evaluation.
         observations : {'daily_flow', 'inst_flow', 'adjustq'}, default 'daily_flow'
-            Daily observations are paired with ``utils._daily_mean(run.sim)``.
+            Daily observations are paired by date with simulated daily means
+            from complete windows. Subdaily grids with midnight samples give
+            half weight to both midnight endpoints and full weight to interior
+            samples. Other subdaily grids use calendar-day arithmetic means;
+            24-hour values are used directly.
             Instantaneous observations are matched directly to simulation
             timestamps. AdjustQ combines the selected observation sources with
             simulation always excluded from the adjustment calculation.
@@ -162,7 +166,7 @@ class Evaluation:
         offsets from midnight, without receiving any simulated flow values.
         Create a new evaluator after updating the run's parameters or inputs.
         """
-        from . import utils
+        from . import _utils
 
         if observations not in ("daily_flow", "inst_flow", "adjustq"):
             raise ValueError("observations must be 'daily_flow', 'inst_flow', or 'adjustq'")
@@ -191,11 +195,11 @@ class Evaluation:
             obs = read_source("daily_flow")
             if not obs.index.equals(obs.index.normalize()):
                 raise ValueError("daily_flow timestamps must be at midnight")
-            sim = utils._daily_mean(sim)
+            sim = _utils._daily_mean(sim)
             obs = obs.reindex(sim.index)
         elif observations == "inst_flow":
             obs = read_source("inst_flow")
-            obs = utils._nearest_flow(sim.index, obs, tolerance=tolerance)
+            obs = _utils._nearest_flow(sim.index, obs, tolerance=tolerance)
         else:
             available = False
             for name in ("daily_flow", "inst_flow"):

@@ -156,9 +156,12 @@ Create an evaluator directly from a ``NwsrfsRun``:
        adjustq_options={"interp_type": "difference", "tolerance": "20min"},
    )
 
-``daily_flow`` uses ``utils._daily_mean(run.sim)`` and matches daily observations
-by date. This preserves the existing endpoint-weighted convention and returns
-only complete daily simulation windows. ``inst_flow`` matches the nearest raw
+``daily_flow`` converts simulated flow to daily means and matches daily observations
+by date, using only complete daily simulation windows. For subdaily simulations
+with midnight samples, both midnight endpoints receive half weight and interior
+samples receive full weight. For grids without midnight samples, complete calendar
+days use arithmetic means. At a 24-hour timestep, each value is used directly.
+``inst_flow`` matches the nearest raw
 observation within the tolerance of each simulation timestamp; exact tolerance
 boundaries are included, ties favor the earlier observation, and zero flows are
 retained. A nearest observation that is missing remains NaN rather than being

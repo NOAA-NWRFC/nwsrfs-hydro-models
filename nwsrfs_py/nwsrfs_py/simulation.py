@@ -3,7 +3,7 @@ from typing import NewType
 import pandas as pd
 import numpy as np
 from . import nwsrfs
-from . import utils
+from . import _utils
 #import pdb; pdb.set_trace() | breakpoint()
 
 #create a new type for sacsnow_tci output
@@ -373,7 +373,7 @@ class _NwrfcAcPrep:
             raise ValueError('Forcing and upstream flow timestamps must match.')
 
         #Model timestep in hours
-        self.dt_hours = int(utils._define_timestep_sec(self.year, self.month, self.day, self.hour)/3600)
+        self.dt_hours = int(_utils._define_timestep_sec(self.year, self.month, self.day, self.hour)/3600)
 
 
     def _cl_parfile_edits(self, pars:pd.DataFrame):
@@ -1354,7 +1354,7 @@ class NwsrfsRun(_NwrfcAcPrep,
             'sac', ['peadj'], self.consuse_names, 'Consuse')['peadj']
 
         #Get natural flow
-        qnat_daily = utils._daily_mean(self._sacsnow_lagk_chanloss_sim)
+        qnat_daily = _utils._daily_mean(self._sacsnow_lagk_chanloss_sim)
 
         #Get Daily PET
         #NOTE:  To match CHPS results have to be shifted back 1 hr so 00:00 timestep
@@ -1695,7 +1695,7 @@ class NwsrfsRun(_NwrfcAcPrep,
             raise ValueError(msg)
 
         #Return :class:`nwsrfs_py.simulation.Nwsrfs` for the lid specified.
-        with utils._get_example_dir(lid) as example_dir:
+        with _utils._get_example_dir(lid) as example_dir:
             # Note: Ensure __init__ loads all data BEFORE the context manager closes
             return cls(example_dir, config[lid], **kwargs)
 
