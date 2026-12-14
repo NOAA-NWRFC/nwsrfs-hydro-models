@@ -1,208 +1,273 @@
 """Private, controlled plotting adapters. No rendering or model-output caches."""
 
 from collections.abc import Sequence
-from dataclasses import asdict, dataclass, field, replace
+from dataclasses import asdict, dataclass, field
 from typing import Callable
 
 
-# Static source inventory. Availability requirements and column selectors are
-# interpreted separately below; these descriptors never inspect model outputs.
+# Static records describe sources; runtime adapters supply availability and data.
 @dataclass(frozen=True)
 class _SourceDefinition:
-    """Describe a registered time series without inspecting or calculating data.
-
-    Inventory entries specify availability requirements, temporal meaning,
-    native units and default reduction so adapters can resolve sources safely.
+    """Describe any registered source using a common static inventory schema.
 
     Parameters
     ----------
     identifier : str
-        Registered source name used by the controlled resolver.
+        Full registered name, including dictionary-field prefixes.
     requirement : str
-        Named model requirement or input-presence check for availability.
-    data_kind : str
-        Expected data container kind, such as series, frame or mapping.
-    temporal : str
-        Meaning of each value, such as instantaneous, daily_mean, interval_total or state.
-    timestamp : str
-        Timestamp convention: sample, interval_start, interval_end or day_start.
-    reducer : str or None
-        Reduction rule: mean, sum or weighted_endpoint_mean; None means unknown.
+        Model/input requirement checked without calculating outputs.
     units : str, dict or None
-        Verified native unit label or column-to-unit mapping; None means unknown.
-    attribute : str or None
-        Stored parent attribute supplying this source, when specified.
-    color : str
-        Default Matplotlib color name for the source.
-    recipe : str
-        Additional intended recipe consuming this source.
+        Native units; chanloss_units is resolved from stored configuration.
+    temporal, timestamp : str
+        Value meaning and timestamp convention used by preparation.
+    reducer : str or None
+        Default actual-period aggregation rule; None for lookup/unknown data.
+    data_kind, index_kind : str
+        Container kind and index meaning.
+    attribute, key : str or None
+        Controlled attribute route and optional dictionary field. A missing
+        attribute uses identifier; fixed method sources override the getter.
+    columns_field : str or None
+        Stored parent field supplying known zone/reach labels.
+    color, linestyle : str
+        Default style; unspecified colors/line styles use blue and solid lines.
+    recipes : tuple of str
+        Intended consumers, including timeseries where applicable.
 
     Returns
     -------
     _SourceDefinition
-        Immutable inventory entry describing a time-series source and its defaults.
+        Static descriptor shared by time-series and lookup inventories.
     """
     identifier: str
-    requirement: str
-    data_kind: str
-    temporal: str
-    timestamp: str
-    reducer: str | None
-    units: object = "cfs"
-    attribute: str | None = None
-    color: str = "tab:blue"
-    recipe: str = "timeseries"
-
-
-@dataclass(frozen=True)
-class _FieldDefinition:
-    """Describe one field of a model's dictionary of time-series outputs.
-
-    Shared field definitions keep units, reducers and model requirements
-    consistent when constructing zonal forcing and state adapters.
-
-    Parameters
-    ----------
-    key : str
-        Dictionary field name identifying one model output.
-    units : str, dict or None
-        Verified native unit label or column-to-unit mapping; None means unknown.
-    temporal : str
-        Meaning of each value, such as instantaneous, daily_mean, interval_total or state.
-    reducer : str or None
-        Reduction rule: mean, sum or weighted_endpoint_mean; None means unknown.
-    requirement : str
-        Named model requirement or input-presence check for availability.
-
-    Returns
-    -------
-    _FieldDefinition
-        Immutable description of one forcing or state field and its aggregation semantics.
-    """
-    key: str
-    units: str
-    temporal: str
-    reducer: str
-    requirement: str = "localflow"
-
-
-@dataclass(frozen=True)
-class _LookupDefinition:
-    """Describe a non-time-series table reserved for specific plot recipes.
-
-    Index meaning and supported recipes distinguish parameter curves and
-    lookup tables from sources eligible for generic time-series preparation.
-
-    Parameters
-    ----------
-    identifier : str
-        Registered source name used by the controlled resolver.
-    requirement : str
-        Named model requirement or input-presence check for availability.
-    units : str, dict or None
-        Verified native unit label or column-to-unit mapping; None means unknown.
-    index_kind : str
-        Meaning of the index, such as datetime, month or parameter.
-    recipes : tuple of str
-        Intended plotting consumers for this source.
-    data_kind : str
-        Expected data container kind, such as series, frame or mapping.
-
-    Returns
-    -------
-    _LookupDefinition
-        Immutable inventory entry describing a lookup table and its intended recipes.
-    """
-    identifier: str
-    requirement: str
-    units: object
-    index_kind: str
-    recipes: tuple[str, ...]
+    requirement: str = "always"
+    units: object = None
+    temporal: str = "unknown"
+    timestamp: str = "unknown"
+    reducer: str | None = None
     data_kind: str = "frame"
+    index_kind: str = "datetime"
+    attribute: str | None = None
+    key: str | None = None
+    columns_field: str | None = None
+    color: str = "tab:blue"
+    linestyle: str = "-"
+    recipes: tuple = ("timeseries",)
 
 
+# Run inputs, model outputs and lookup tables with full controlled access routes.
+_RUN_SOURCES = (
+    _SourceDefinition("sim", units="cfs", temporal="instantaneous", timestamp="sample",
+        reducer="weighted_endpoint_mean", data_kind="series"),
+    _SourceDefinition("daily_flow", requirement="input:daily_flow", units="cfs",
+        temporal="daily_mean", timestamp="day_start", reducer="mean", color="black", linestyle="--"),
+    _SourceDefinition("inst_flow", requirement="input:inst_flow", units="cfs",
+        temporal="instantaneous", timestamp="sample", reducer="weighted_endpoint_mean",
+        color="black"),
+    _SourceDefinition("upflow", requirement="input:upflow", units="cfs", temporal="instantaneous",
+        timestamp="sample", reducer="weighted_endpoint_mean", columns_field="upflow_names"),
+    _SourceDefinition("lagk_route", requirement="routing", units="cfs", temporal="instantaneous",
+        timestamp="sample", reducer="weighted_endpoint_mean", columns_field="upflow_names"),
+    _SourceDefinition("chanloss_qadj", requirement="chanloss", units="cfs",
+        temporal="instantaneous", timestamp="sample", reducer="weighted_endpoint_mean",
+        data_kind="series"),
+    _SourceDefinition("chanloss_adj", requirement="chanloss", units="cfs", temporal="instantaneous",
+        timestamp="sample", reducer="weighted_endpoint_mean", data_kind="series"),
+    _SourceDefinition("consuse_qadj", requirement="consuse", units="cfs", temporal="daily_mean",
+        timestamp="day_start", reducer="mean", data_kind="series"),
+    # Raw and adjusted zonal forcing fields.
+    _SourceDefinition("forcings_raw.map", requirement="raw:map", units="mm",
+        temporal="interval_total", timestamp="interval_end", reducer="sum",
+        attribute="forcings_raw", key="map", columns_field="zone_names"),
+    _SourceDefinition("forcings_raw.mat", requirement="raw:mat", units="degC",
+        temporal="interval_mean", timestamp="interval_end", reducer="mean",
+        attribute="forcings_raw", key="mat", columns_field="zone_names", color="tab:red"),
+    _SourceDefinition("forcings_raw.ptps", requirement="raw:ptps", units="1",
+        temporal="interval_mean", timestamp="interval_end", reducer="mean",
+        attribute="forcings_raw", key="ptps", columns_field="zone_names"),
+    _SourceDefinition("forcings.map", requirement="localflow", units="mm",
+        temporal="interval_total", timestamp="interval_end", reducer="sum", attribute="forcings",
+        key="map", columns_field="zone_names"),
+    _SourceDefinition("forcings.mat", requirement="localflow", units="degC",
+        temporal="interval_mean", timestamp="interval_end", reducer="mean", attribute="forcings",
+        key="mat", columns_field="zone_names", color="tab:red"),
+    _SourceDefinition("forcings.ptps", requirement="localflow", units="1", temporal="interval_mean",
+        timestamp="interval_end", reducer="mean", attribute="forcings", key="ptps",
+        columns_field="zone_names"),
+    _SourceDefinition("forcings.pet", requirement="localflow", units="mm",
+        temporal="interval_total", timestamp="interval_end", reducer="sum", attribute="forcings",
+        key="pet", columns_field="zone_names", color="tab:orange"),
+    _SourceDefinition("forcings.etd", requirement="localflow", units="mm",
+        temporal="interval_total", timestamp="interval_end", reducer="sum", attribute="forcings",
+        key="etd", columns_field="zone_names", color="tab:orange"),
+    # Additional forcing and local-runoff outputs.
+    _SourceDefinition("forcing_ptps", requirement="elevation", units="1", temporal="interval_mean",
+        timestamp="interval_end", reducer="mean", columns_field="zone_names"),
+    _SourceDefinition("sacsnow_tci", requirement="localflow", units="mm", temporal="interval_total",
+        timestamp="interval_end", reducer="sum", columns_field="zone_names"),
+    # SAC/SNOW interval totals, storage depths and snow-covered fraction.
+    _SourceDefinition("sacsnow_states.map_pxadj", requirement="localflow", units="mm",
+        temporal="interval_total", timestamp="interval_end", reducer="sum",
+        attribute="sacsnow_states", key="map_pxadj", columns_field="zone_names"),
+    _SourceDefinition("sacsnow_states.etd_peadj", requirement="localflow", units="mm",
+        temporal="interval_total", timestamp="interval_end", reducer="sum",
+        attribute="sacsnow_states", key="etd_peadj", columns_field="zone_names"),
+    _SourceDefinition("sacsnow_states.tci", requirement="localflow", units="mm",
+        temporal="interval_total", timestamp="interval_end", reducer="sum",
+        attribute="sacsnow_states", key="tci", columns_field="zone_names"),
+    _SourceDefinition("sacsnow_states.aet", requirement="localflow", units="mm",
+        temporal="interval_total", timestamp="interval_end", reducer="sum",
+        attribute="sacsnow_states", key="aet", columns_field="zone_names", color="tab:green"),
+    _SourceDefinition("sacsnow_states.roimp", requirement="localflow", units="mm",
+        temporal="interval_total", timestamp="interval_end", reducer="sum",
+        attribute="sacsnow_states", key="roimp", columns_field="zone_names"),
+    _SourceDefinition("sacsnow_states.sdro", requirement="localflow", units="mm",
+        temporal="interval_total", timestamp="interval_end", reducer="sum",
+        attribute="sacsnow_states", key="sdro", columns_field="zone_names"),
+    _SourceDefinition("sacsnow_states.ssur", requirement="localflow", units="mm",
+        temporal="interval_total", timestamp="interval_end", reducer="sum",
+        attribute="sacsnow_states", key="ssur", columns_field="zone_names"),
+    _SourceDefinition("sacsnow_states.sif", requirement="localflow", units="mm",
+        temporal="interval_total", timestamp="interval_end", reducer="sum",
+        attribute="sacsnow_states", key="sif", columns_field="zone_names"),
+    _SourceDefinition("sacsnow_states.bfs", requirement="localflow", units="mm",
+        temporal="interval_total", timestamp="interval_end", reducer="sum",
+        attribute="sacsnow_states", key="bfs", columns_field="zone_names"),
+    _SourceDefinition("sacsnow_states.bfp", requirement="localflow", units="mm",
+        temporal="interval_total", timestamp="interval_end", reducer="sum",
+        attribute="sacsnow_states", key="bfp", columns_field="zone_names"),
+    _SourceDefinition("sacsnow_states.raim", requirement="localflow", units="mm",
+        temporal="interval_total", timestamp="interval_end", reducer="sum",
+        attribute="sacsnow_states", key="raim", columns_field="zone_names"),
+    _SourceDefinition("sacsnow_states.psfall", requirement="snow17", units="mm",
+        temporal="interval_total", timestamp="interval_end", reducer="sum",
+        attribute="sacsnow_states", key="psfall", columns_field="zone_names"),
+    _SourceDefinition("sacsnow_states.prain", requirement="localflow", units="mm",
+        temporal="interval_total", timestamp="interval_end", reducer="sum",
+        attribute="sacsnow_states", key="prain", columns_field="zone_names"),
+    _SourceDefinition("sacsnow_states.uztwc", requirement="localflow", units="mm", temporal="state",
+        timestamp="interval_end", reducer="mean", attribute="sacsnow_states", key="uztwc",
+        columns_field="zone_names"),
+    _SourceDefinition("sacsnow_states.uzfwc", requirement="localflow", units="mm", temporal="state",
+        timestamp="interval_end", reducer="mean", attribute="sacsnow_states", key="uzfwc",
+        columns_field="zone_names"),
+    _SourceDefinition("sacsnow_states.lztwc", requirement="localflow", units="mm", temporal="state",
+        timestamp="interval_end", reducer="mean", attribute="sacsnow_states", key="lztwc",
+        columns_field="zone_names"),
+    _SourceDefinition("sacsnow_states.lzfsc", requirement="localflow", units="mm", temporal="state",
+        timestamp="interval_end", reducer="mean", attribute="sacsnow_states", key="lzfsc",
+        columns_field="zone_names"),
+    _SourceDefinition("sacsnow_states.lzfpc", requirement="localflow", units="mm", temporal="state",
+        timestamp="interval_end", reducer="mean", attribute="sacsnow_states", key="lzfpc",
+        columns_field="zone_names"),
+    _SourceDefinition("sacsnow_states.adimc", requirement="localflow", units="mm", temporal="state",
+        timestamp="interval_end", reducer="mean", attribute="sacsnow_states", key="adimc",
+        columns_field="zone_names"),
+    _SourceDefinition("sacsnow_states.swe", requirement="snow17", units="mm", temporal="state",
+        timestamp="interval_end", reducer="mean", attribute="sacsnow_states", key="swe",
+        columns_field="zone_names", color="tab:cyan"),
+    _SourceDefinition("sacsnow_states.aesc", requirement="snow17", units="1", temporal="state",
+        timestamp="interval_end", reducer="mean", attribute="sacsnow_states", key="aesc",
+        columns_field="zone_names", color="tab:purple"),
+    _SourceDefinition("sacsnow_states.neghs", requirement="snow17", units="mm", temporal="state",
+        timestamp="interval_end", reducer="mean", attribute="sacsnow_states", key="neghs",
+        columns_field="zone_names"),
+    _SourceDefinition("sacsnow_states.liqw", requirement="snow17", units="mm", temporal="state",
+        timestamp="interval_end", reducer="mean", attribute="sacsnow_states", key="liqw",
+        columns_field="zone_names"),
+    # Local flow with fixed instantaneous/interval-mean method options.
+    _SourceDefinition("sacsnow_sf", requirement="localflow", units="cfs", temporal="instantaneous",
+        timestamp="sample", reducer="weighted_endpoint_mean", columns_field="uh_zone_names"),
+    _SourceDefinition("sacsnow_sf.mean", requirement="localflow", units="cfs",
+        temporal="interval_mean", timestamp="interval_start", reducer="mean",
+        columns_field="uh_zone_names"),
+    # LAG-K flow and routing-state diagnostics.
+    _SourceDefinition("lagk_states.routed", requirement="routing", units="cfs",
+        temporal="instantaneous", timestamp="sample", reducer="weighted_endpoint_mean",
+        attribute="lagk_states", key="routed", columns_field="upflow_names"),
+    _SourceDefinition("lagk_states.lag_time", requirement="routing", units="hours",
+        temporal="state", timestamp="sample", reducer="mean", attribute="lagk_states",
+        key="lag_time", columns_field="upflow_names"),
+    _SourceDefinition("lagk_states.k_inflow", requirement="routing", units="cfs",
+        temporal="instantaneous", timestamp="sample", reducer="weighted_endpoint_mean",
+        attribute="lagk_states", key="k_inflow", columns_field="upflow_names"),
+    _SourceDefinition("lagk_states.k_storage", requirement="routing", units="cfs", temporal="state",
+        timestamp="sample", reducer="mean", attribute="lagk_states", key="k_storage",
+        columns_field="upflow_names"),
+    # CONS_USE daily rates, depth totals and return-flow storage.
+    _SourceDefinition("consuse_states.qadj", requirement="consuse", units="cfs",
+        temporal="daily_mean", timestamp="day_start", reducer="mean", data_kind="series",
+        attribute="consuse_states", key="qadj"),
+    _SourceDefinition("consuse_states.qdiv", requirement="consuse", units="cfs",
+        temporal="daily_mean", timestamp="day_start", reducer="mean", attribute="consuse_states",
+        key="qdiv", columns_field="consuse_names"),
+    _SourceDefinition("consuse_states.qrf_in", requirement="consuse", units="cfs",
+        temporal="daily_mean", timestamp="day_start", reducer="mean", attribute="consuse_states",
+        key="qrf_in", columns_field="consuse_names"),
+    _SourceDefinition("consuse_states.qrf_out", requirement="consuse", units="cfs",
+        temporal="daily_mean", timestamp="day_start", reducer="mean", attribute="consuse_states",
+        key="qrf_out", columns_field="consuse_names"),
+    _SourceDefinition("consuse_states.qol", requirement="consuse", units="cfs",
+        temporal="daily_mean", timestamp="day_start", reducer="mean", attribute="consuse_states",
+        key="qol", columns_field="consuse_names"),
+    _SourceDefinition("consuse_states.qcd", requirement="consuse", units="cfs",
+        temporal="daily_mean", timestamp="day_start", reducer="mean", attribute="consuse_states",
+        key="qcd", columns_field="consuse_names"),
+    _SourceDefinition("consuse_states.ce", requirement="consuse", units="mm",
+        temporal="interval_total", timestamp="day_start", reducer="sum", attribute="consuse_states",
+        key="ce", columns_field="consuse_names"),
+    _SourceDefinition("consuse_states.rfstor", requirement="consuse", units="mm", temporal="state",
+        timestamp="day_start", reducer="mean", attribute="consuse_states", key="rfstor",
+        columns_field="consuse_names"),
+    # Parameter and lookup tables reserved for diagnostic recipes.
+    _SourceDefinition("pars", temporal="lookup", timestamp="not_applicable", index_kind="parameter",
+        recipes=()),
+    _SourceDefinition("uh", requirement="localflow", units="cfs/in", temporal="lookup",
+        timestamp="not_applicable", index_kind="elapsed_hours", recipes=("uh",)),
+    _SourceDefinition("adc_table", requirement="snow17", units="1", temporal="lookup",
+        timestamp="not_applicable", index_kind="swe/ai", recipes=("adc",)),
+    _SourceDefinition("lagk_table", requirement="routing", units="hours", temporal="lookup",
+        timestamp="not_applicable", data_kind="mapping", index_kind="streamflow_cfs",
+        recipes=("lagk",)),
+    _SourceDefinition("fa_factors", requirement="localflow",
+        units={"map": "1", "mat": "delta_degC", "pet": "1", "ptps": "1"}, temporal="lookup",
+        timestamp="not_applicable", index_kind="month", recipes=("forcing_adjust",)),
+    _SourceDefinition("forcings_climo", requirement="localflow",
+        units={"map": "mm/month", "mat": "degC", "pet": "mm/month", "ptps": "1"}, temporal="lookup",
+        timestamp="not_applicable", index_kind="month", recipes=("forcing_adjust",)),
+    _SourceDefinition("peadj_table", requirement="localflow", units="1", temporal="lookup",
+        timestamp="not_applicable", index_kind="month", recipes=("forcing_adjust",)),
+    _SourceDefinition("adj_table", requirement="chanloss", units="chanloss_units",
+        temporal="lookup", timestamp="not_applicable", index_kind="month",
+        recipes=("flow_components",)),
+    _SourceDefinition("area_elev_table", requirement="elevation", units="m", temporal="lookup",
+        timestamp="not_applicable", index_kind="area_fraction", recipes=()),
+)
 
-# Run flow inputs and outputs, with model requirements and averaging conventions.
-_RUN_FLOW_SOURCES = (
-    _SourceDefinition("sim", "always", "series", "instantaneous", "sample", "weighted_endpoint_mean"),
-    _SourceDefinition("daily_flow", "input:daily_flow", "frame", "daily_mean", "day_start", "mean"),
-    _SourceDefinition("inst_flow", "input:inst_flow", "frame", "instantaneous", "sample", "weighted_endpoint_mean"),
-    _SourceDefinition("upflow", "input:upflow", "frame", "instantaneous", "sample", "weighted_endpoint_mean"),
-    _SourceDefinition("lagk_route", "routing", "frame", "instantaneous", "sample", "weighted_endpoint_mean"),
-    _SourceDefinition("chanloss_qadj", "chanloss", "series", "instantaneous", "sample", "weighted_endpoint_mean"),
-    _SourceDefinition("chanloss_adj", "chanloss", "series", "instantaneous", "sample", "weighted_endpoint_mean"),
-    _SourceDefinition("consuse_qadj", "consuse", "series", "daily_mean", "day_start", "mean"),
-)
-# Forcing fields shared by raw and adjusted zonal time-series adapters.
-_FORCING_SOURCES = tuple(
-    _FieldDefinition(key, units, temporal, reducer)
-    for key, units, temporal, reducer in (
-        ("map", "mm", "interval_total", "sum"),
-        ("mat", "degC", "interval_mean", "mean"),
-        ("ptps", "1", "interval_mean", "mean"),
-        ("pet", "mm", "interval_total", "sum"),
-        ("etd", "mm", "interval_total", "sum"),
-    )
-)
-# SAC/SNOW interval water-depth totals, summed during temporal aggregation.
-_SAC_TOTALS = tuple(
-    _FieldDefinition(key, "mm", "interval_total", "sum",
-                     "snow17" if key == "psfall" else "localflow")
-    for key in ("map_pxadj", "etd_peadj", "tci", "aet", "roimp", "sdro", "ssur",
-                "sif", "bfs", "bfp", "raim", "psfall", "prain")
-)
-# SAC/SNOW storage depths and snow-covered fraction, averaged over time.
-_SAC_STORES = tuple(
-    _FieldDefinition(key, "1" if key == "aesc" else "mm", "state", "mean",
-                     "snow17" if key in {"swe", "aesc", "neghs", "liqw"} else "localflow")
-    for key in ("uztwc", "uzfwc", "lztwc", "lzfsc", "lzfpc", "adimc",
-                "swe", "aesc", "neghs", "liqw")
-)
-# LAG-K routing diagnostics, distinguishing instantaneous flows from stored states.
-_LAGK_STATES = (
-    _FieldDefinition("routed", "cfs", "instantaneous", "weighted_endpoint_mean", "routing"),
-    _FieldDefinition("lag_time", "hours", "state", "mean", "routing"),
-    _FieldDefinition("k_inflow", "cfs", "instantaneous", "weighted_endpoint_mean", "routing"),
-    _FieldDefinition("k_storage", "cfs", "state", "mean", "routing"),
-)
-# CONS_USE daily flow rates, consumptive-use depth totals, and return-flow storage.
-_CONSUSE_STATES = (
-    _FieldDefinition("qadj", "cfs", "daily_mean", "mean", "consuse"),
-    _FieldDefinition("qdiv", "cfs", "daily_mean", "mean", "consuse"),
-    _FieldDefinition("qrf_in", "cfs", "daily_mean", "mean", "consuse"),
-    _FieldDefinition("qrf_out", "cfs", "daily_mean", "mean", "consuse"),
-    _FieldDefinition("qol", "cfs", "daily_mean", "mean", "consuse"),
-    _FieldDefinition("qcd", "cfs", "daily_mean", "mean", "consuse"),
-    _FieldDefinition("ce", "mm", "interval_total", "sum", "consuse"),
-    _FieldDefinition("rfstor", "mm", "state", "mean", "consuse"),
-)
-# Run parameter and lookup tables reserved for specific diagnostic plot recipes.
-_RUN_LOOKUPS = (
-    _LookupDefinition("pars", "always", None, "parameter", ()),
-    _LookupDefinition("uh", "localflow", "cfs/in", "elapsed_hours", ("uh",)),
-    _LookupDefinition("adc_table", "snow17", "1", "swe/ai", ("adc",)),
-    _LookupDefinition("lagk_table", "routing", "hours", "streamflow_cfs", ("lagk",), "mapping"),
-    _LookupDefinition("fa_factors", "localflow", {"map": "1", "mat": "delta_degC", "pet": "1", "ptps": "1"}, "month", ("forcing_adjust",)),
-    _LookupDefinition("forcings_climo", "localflow", {"map": "mm/month", "mat": "degC", "pet": "mm/month", "ptps": "1"}, "month", ("forcing_adjust",)),
-    _LookupDefinition("peadj_table", "localflow", "1", "month", ("forcing_adjust",)),
-    _LookupDefinition("adj_table", "chanloss", "chanloss_units", "month", ("flow_components",)),
-    _LookupDefinition("area_elev_table", "elevation", "m", "area_fraction", ()),
-)
-# AdjustQ observations, optional simulation, and adjusted daily-flow result.
+# AdjustQ observations, optional simulation and adjusted daily flow.
 _ADJUSTQ_SOURCES = (
-    _SourceDefinition("obs_daily", "input:obs_daily", "series", "daily_mean", "day_start", "mean", attribute="obs_daily", color="black", recipe="hydrograph"),
-    _SourceDefinition("obs_inst", "input:obs_inst", "series", "instantaneous", "sample", "weighted_endpoint_mean", attribute="obs_inst", color="black", recipe="hydrograph"),
-    _SourceDefinition("sim", "input:sim", "series", "instantaneous", "sample", "weighted_endpoint_mean", attribute="sim", recipe="hydrograph"),
-    _SourceDefinition("adjustq", "always", "series", "daily_mean", "day_start", "mean", attribute="adjustq", color="tab:green", recipe="hydrograph"),
+    _SourceDefinition("obs_daily", requirement="input:obs_daily", units="cfs",
+        temporal="daily_mean", timestamp="day_start", reducer="mean", data_kind="series",
+        attribute="obs_daily", color="black", recipes=("timeseries", "hydrograph")),
+    _SourceDefinition("obs_inst", requirement="input:obs_inst", units="cfs",
+        temporal="instantaneous", timestamp="sample", reducer="weighted_endpoint_mean",
+        data_kind="series", attribute="obs_inst", color="black",
+        recipes=("timeseries", "hydrograph")),
+    _SourceDefinition("sim", requirement="input:sim", units="cfs", temporal="instantaneous",
+        timestamp="sample", reducer="weighted_endpoint_mean", data_kind="series", attribute="sim",
+        recipes=("timeseries", "hydrograph")),
+    _SourceDefinition("adjustq", units="cfs", temporal="daily_mean", timestamp="day_start",
+        reducer="mean", data_kind="series", attribute="adjustq", color="tab:green",
+        recipes=("timeseries", "hydrograph")),
 )
-# Evaluation's paired frame and individual series; provenance supplies known units.
+
+# Evaluation pairs and individual series; runtime provenance supplies known units.
 _EVALUATION_SOURCES = (
-    _SourceDefinition("data", "always", "frame", "unknown", "unknown", None, units=None, color="black", recipe="scatter"),
-    _SourceDefinition("observed", "always", "series", "unknown", "unknown", None, units=None, color="black", recipe="scatter"),
-    _SourceDefinition("simulated", "always", "series", "unknown", "unknown", None, units=None, recipe="scatter"),
+    _SourceDefinition("data", color="black", recipes=("timeseries", "scatter")),
+    _SourceDefinition("observed", data_kind="series", color="black",
+        recipes=("timeseries", "scatter")),
+    _SourceDefinition("simulated", data_kind="series", recipes=("timeseries", "scatter")),
 )
-
-
 
 @dataclass(frozen=True)
 class _Source:
@@ -325,6 +390,9 @@ def _run_requirement(name, fields):
         Whether the required model configuration or input is present.
     """
     local = fields["localflow_logic"]
+    if name.startswith("raw:"):
+        raw = fields.get("forcings_raw")
+        return local and raw is not None and raw.get(name.partition(":")[2]) is not None
     snow = local and fields["snow17_logic"]
     requirements = {
         "always": True,
@@ -358,219 +426,88 @@ def _adapters(parent, kind):
     dict of str to _Source
         Registered descriptors keyed by source identifier, without calculating their data.
     """
-    entries = {}
-    fields = vars(parent)
-
-    def add(name, *, attr=None, key=None, getter=None, active=None, **metadata):
-        """Add a descriptor with a controlled getter and default label/style.
-
-        Attribute and dictionary-key routes are developer-owned constants;
-        method-derived sources supply an explicit getter instead.
-
-        Parameters
-        ----------
-        name : str
-            Registered name or named requirement being processed.
-        attr : str or None
-            Developer-owned parent attribute name; defaults to the registered name.
-        key : str
-            Dictionary field name identifying one model output.
-        getter : callable or None
-            Controlled callable accepting the parent and returning source data.
-        active : bool or None
-            Known availability flag; None leaves availability deferred.
-        **metadata : dict
-            Additional source metadata forwarded to the _Source descriptor.
-
-        Returns
-        -------
-        None
-            Adds a descriptor to the enclosing entries dictionary; returns no value.
-        """
-        # attr/key are developer-owned constants, never parsed user expressions.
-        if getter is None:
-            attr = attr or name
-
-            def getter(obj, attr=attr, key=key):
-                """Read the registered attribute and optional dictionary field.
-
-                Parameters
-                ----------
-                obj : object
-                    Parent instance from which the registered attribute is read.
-                attr : str or None
-                    Developer-owned parent attribute name; defaults to the registered name.
-                key : str
-                    Dictionary field name identifying one model output.
-
-                Returns
-                -------
-                object or None
-                    Existing parent attribute or selected dictionary value; None indicates unavailable data.
-                """
-                value = getattr(obj, attr)
-                return value if key is None or value is None else value.get(key)
-
-        if active is not None:
-            metadata.update(available=bool(active),
-                            reason="" if active else "Required model or input is inactive")
-        metadata.setdefault("description", name.replace("_", " "))
-        leaf = name.rsplit(".", 1)[-1]
-        metadata.setdefault("label", leaf)
-        color = {
-            "daily_flow": "black", "inst_flow": "black", "mat": "tab:red",
-            "swe": "tab:cyan", "pet": "tab:orange", "etd": "tab:orange",
-            "aet": "tab:green", "aesc": "tab:purple",
-        }.get(leaf, "tab:blue")
-        metadata.setdefault("style", (("color", color), ("linewidth", 1.5),
-                                      ("linestyle", "--" if leaf == "daily_flow" else "-")))
-        entries[name] = _Source(name, getter, **metadata)
-
-    def flow(name, *, daily=False, **kwargs):
-        """Add a cfs source with daily-mean or instantaneous flow semantics.
-
-        Parameters
-        ----------
-        name : str
-            Registered name or named requirement being processed.
-        daily : bool
-            Whether the flow contains day-start daily means rather than instantaneous samples.
-        **kwargs : dict
-            Remaining source metadata forwarded to the adapter builder.
-
-        Returns
-        -------
-        None
-            Adds a flow descriptor to the enclosing inventory; returns no value.
-        """
-        add(name, units="cfs", temporal="daily_mean" if daily else "instantaneous",
-            timestamp="day_start" if daily else "sample", reducer="mean" if daily
-            else "weighted_endpoint_mean", **kwargs)
-
-    if kind == "adjustq":
-        for definition in _ADJUSTQ_SOURCES:
-            present = (True if definition.requirement == "always" else
-                       fields.get(definition.requirement.partition(":")[2]) is not None)
-            getter = lambda obj, attr=definition.attribute: getattr(obj, attr)
-            add(definition.identifier, getter=getter, active=present,
-                data_kind=definition.data_kind, units=definition.units,
-                temporal=definition.temporal, timestamp=definition.timestamp,
-                reducer=definition.reducer,
-                style=(("color", definition.color), ("linewidth", 1.5), ("linestyle", "-")),
-                recipes=("timeseries", definition.recipe))
-        return entries
-
-    if kind == "evaluation":
-        semantics = fields.get("_plot_flow_semantics")
-        for definition in _EVALUATION_SOURCES:
-            name = definition.identifier
-            getter = ((lambda obj: obj.data) if name == "data" else
-                      lambda obj, name=name: obj.data[getattr(obj, name)])
-            add(name, getter=getter, active=True, data_kind=definition.data_kind,
-                columns=((parent.observed, parent.simulated) if name == "data" else None),
-                units="cfs" if semantics else definition.units,
-                temporal=semantics or definition.temporal,
-                timestamp=("day_start" if semantics == "daily_mean" else
-                           "sample" if semantics else definition.timestamp),
-                reducer=("mean" if semantics == "daily_mean" else
-                         "weighted_endpoint_mean" if semantics else definition.reducer),
-                recipes=("timeseries", definition.recipe),
-                style=(("color", definition.color), ("linewidth", 1.5), ("linestyle", "-")))
-        return entries
-
-    if kind != "nwsrfsrun":
+    inventories = {"nwsrfsrun": _RUN_SOURCES, "adjustq": _ADJUSTQ_SOURCES,
+                   "evaluation": _EVALUATION_SOURCES}
+    if kind not in inventories:
         raise ValueError(f"Unknown plot parent kind: {kind!r}")
-
-    local = _run_requirement("localflow", fields)
-    snow = _run_requirement("snow17", fields)
-    routing = _run_requirement("routing", fields)
-    cu = _run_requirement("consuse", fields)
-    cl = _run_requirement("chanloss", fields)
-    elevation = _run_requirement("elevation", fields)
-
-    def labels(field_name):
-        """Copy stored zone/reach names for metadata without resolving outputs.
-
-        Parameters
-        ----------
-        field_name : str
-            Stored configuration field containing zone or reach names.
-
-        Returns
-        -------
-        tuple
-            Stored zone or reach labels, or an empty tuple when the field is absent.
-        """
-        value = fields.get(field_name)
-        return tuple(value) if value is not None else ()
-
-    columns_for = {"upflow": labels("upflow_names"),
-                   "lagk_route": labels("upflow_names")}
-    for definition in _RUN_FLOW_SOURCES:
-        available = _run_requirement(definition.requirement, fields)
-        add(definition.identifier, active=available, units=definition.units,
-            data_kind=definition.data_kind, columns=columns_for.get(definition.identifier),
-            temporal=definition.temporal, timestamp=definition.timestamp,
-            reducer=definition.reducer)
-
-    for group in ("forcings_raw", "forcings"):
-        for definition in _FORCING_SOURCES:
-            key = definition.key
-            if group == "forcings_raw" and key in ("pet", "etd"):
-                continue
-            raw_forcings = fields.get("forcings_raw")
-            present = (raw_forcings is not None and raw_forcings.get(key) is not None
-                       if group == "forcings_raw" else local)
-            add(f"{group}.{key}", attr=group, key=key, active=local and present,
-                columns=labels("zone_names"), units=definition.units,
-                temporal=definition.temporal, timestamp="interval_end",
-                reducer=definition.reducer)
-
-    add("forcing_ptps", active=elevation, columns=labels("zone_names"), units="1",
-        temporal="interval_mean", timestamp="interval_end", reducer="mean")
-    add("sacsnow_tci", active=local, columns=labels("zone_names"), units="mm",
-        temporal="interval_total", timestamp="interval_end", reducer="sum")
-    for definition in _SAC_TOTALS + _SAC_STORES:
-        add(f"sacsnow_states.{definition.key}", attr="sacsnow_states",
-            key=definition.key,
-            active=_run_requirement(definition.requirement, fields),
-            columns=labels("zone_names"), units=definition.units,
-            temporal=definition.temporal, timestamp="interval_end",
-            reducer=definition.reducer)
-
-    for instantaneous, name in ((True, "sacsnow_sf"), (False, "sacsnow_sf.mean")):
-        flow(name, active=local,
-             getter=lambda obj, value=instantaneous: obj.sacsnow_sf(return_inst=value),
-             columns=labels("uh_zone_names"))
-        if not instantaneous:
-            entries[name] = replace(entries[name], temporal="interval_mean",
-                                    timestamp="interval_start", reducer="mean")
-
-    for definition in _LAGK_STATES:
-        add(f"lagk_states.{definition.key}", attr="lagk_states", key=definition.key,
-            active=_run_requirement(definition.requirement, fields),
-            columns=labels("upflow_names"), units=definition.units,
-            temporal=definition.temporal, timestamp="sample", reducer=definition.reducer)
-    for definition in _CONSUSE_STATES:
-        add(f"consuse_states.{definition.key}", attr="consuse_states",
-            key=definition.key,
-            active=_run_requirement(definition.requirement, fields),
-            data_kind="series" if definition.key == "qadj" else "frame",
-            columns=None if definition.key == "qadj" else labels("consuse_names"),
-            units=definition.units, temporal=definition.temporal,
-            timestamp="day_start", reducer=definition.reducer)
-
-    for definition in _RUN_LOOKUPS:
-        available = _run_requirement(definition.requirement, fields)
+    fields = vars(parent)
+    entries = {}
+    for definition in inventories[kind]:
+        name = definition.identifier
+        # Availability depends on stored flags/inputs, never on resolving data.
+        if kind == "nwsrfsrun":
+            active = _run_requirement(definition.requirement, fields)
+        else:
+            active = (definition.requirement == "always" or
+                      fields.get(definition.requirement.partition(":")[2]) is not None)
+        getter = _getter(definition)
+        columns = None
+        # Zone/reach names belong to the current parent, not the static inventory.
+        if definition.columns_field is not None:
+            labels = fields.get(definition.columns_field)
+            columns = tuple(labels) if labels is not None else ()
         units = definition.units
+        # CHANLOSS adjustment units depend on the configured loss formulation.
         if units == "chanloss_units":
             pars = fields.get("chanloss_pars")
             units = ("1" if pars.cl_type == 1 else "cfs") if pars is not None else None
-        add(definition.identifier, active=available, units=units,
-            index_kind=definition.index_kind, data_kind=definition.data_kind,
-            temporal="lookup", timestamp="not_applicable",
-            recipes=definition.recipes)
+        temporal, timestamp, reducer = definition.temporal, definition.timestamp, definition.reducer
+        if kind == "evaluation":
+            # Evaluation column names and flow provenance are instance-specific.
+            getter = ((lambda obj: obj.data) if name == "data" else
+                      lambda obj, name=name: obj.data[getattr(obj, name)])
+            columns = (parent.observed, parent.simulated) if name == "data" else None
+            semantics = fields.get("_plot_flow_semantics")
+            if semantics:
+                units, temporal = "cfs", semantics
+                timestamp = "day_start" if semantics == "daily_mean" else "sample"
+                reducer = "mean" if semantics == "daily_mean" else "weighted_endpoint_mean"
+        entries[name] = _Source(
+            name, getter, description=name.replace("_", " "),
+            data_kind=definition.data_kind, index_kind=definition.index_kind,
+            units=units, temporal=temporal, timestamp=timestamp, reducer=reducer,
+            label=name.rsplit(".", 1)[-1], columns=columns,
+            available=bool(active), reason="" if active else "Required model or input is inactive",
+            style=(("color", definition.color), ("linewidth", 1.5),
+                   ("linestyle", definition.linestyle)), recipes=definition.recipes,
+        )
     return entries
+
+
+def _getter(definition):
+    """Build a controlled getter without evaluating the registered source.
+
+    Parameters
+    ----------
+    definition : _SourceDefinition
+        Static attribute/dictionary route or explicitly supported method name.
+
+    Returns
+    -------
+    callable
+        Parent-to-data getter; method options are fixed by the registered name.
+    """
+    if definition.identifier in ("sacsnow_sf", "sacsnow_sf.mean"):
+        instantaneous = definition.identifier == "sacsnow_sf"
+        return lambda obj: obj.sacsnow_sf(return_inst=instantaneous)
+
+    def getter(obj):
+        """Read the descriptor's controlled route from the owning parent.
+
+        Parameters
+        ----------
+        obj : object
+            Parent holding the registered attribute and optional dictionary.
+
+        Returns
+        -------
+        object or None
+            Existing data, or None if the attribute/dictionary entry is absent.
+        """
+        value = getattr(obj, definition.attribute or definition.identifier)
+        return value if definition.key is None or value is None else value.get(definition.key)
+
+    return getter
 
 
 def _resolve(parent, kind, sources):
