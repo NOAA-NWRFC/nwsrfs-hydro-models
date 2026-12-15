@@ -188,12 +188,57 @@ it returns only the two selected columns under their original names.
 Rolling seasonal evaluation
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
+.. code-block:: python
+
+   seasonal = evaluation.evaluate(
+       grouping="rolling", rolling_mode="seasonal", window_days=15,
+       metrics=["nse", "kge"],
+   )
+   # Rows: 10-01, 10-02, ..., 09-30 (365 seasonal anchors)
+   print(seasonal.loc["10-01"])  # September 17–October 1, pooled across years
+
 ``rolling`` pools raw records from the anchor date and preceding days across
 all years; it does not average flows before calculating metrics. A 15-day window
 ending October 1 covers September 17–October 1 inclusive. Daily seasonal
 groups use a 365-day calendar that skips February 29, with windows wrapping
 across year boundaries. Monthly, water-year and period-of-record groups retain
 February 29. Empty seasonal groups have zero pairs and NaN scores.
+
+Chronological rolling evaluation
+--------------------------------
+
+``grouping="rolling"`` defaults to ``rolling_mode="seasonal"`` and preserves
+its pooled backward calendar-position windows. Use chronological mode to compute
+metrics within actual trailing windows instead::
+
+    results = evaluation.evaluate(
+        grouping="rolling", rolling_mode="chronological", window_days=15,
+        metrics=["nse", "pbias"],
+    )
+    selected = results.loc["2000-10-01":"2001-09-30"]
+
+Select output rows afterward, as above, to retain earlier context for the first
+selected window. Constructing a new Evaluation from sliced inputs would discard
+that context. No new Evaluation period-selection argument is introduced.
+
+For each local calendar-day anchor, the window contains original records from
+midnight N-1 days before the anchor up to, but excluding, the following midnight.
+Labels are a DatetimeIndex spanning every date from the first through last
+source date, including missing days. Leap days and chronological boundaries are
+retained. Initial windows may contain fewer than N days; empty groups have zero
+valid pairs and NaN metrics. Calendar-day boundaries follow the source timezone,
+including DST changes. ``window_days`` remains an integer 1–365.
+
+``Groupings(data).groups("rolling", rolling_mode="chronological", window_days=15)``
+yields those same original-record windows. Groupings does not resample, enforce
+coverage or calculate metrics. Evaluation removes invalid pairs within each
+window and calculates metrics on the original values, not averages of daily
+scores or plotting summaries. ``cp`` is supported with its existing consecutive
+retained-pair semantics; gaps are not filled. Recurring ``date_slice`` remains
+unavailable for either rolling mode.
+
+Plotting trailing curves differ deliberately: they prepare source-specific daily
+summaries and then average those summaries. See :doc:`plot_sources`.
 
 Flow-quantile evaluation
 ~~~~~~~~~~~~~~~~~~~~~~~~

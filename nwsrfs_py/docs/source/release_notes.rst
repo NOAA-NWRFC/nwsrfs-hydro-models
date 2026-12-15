@@ -13,6 +13,22 @@ Compatibility and installation
   toolchain to match their deployment target. Add checks that the compiled
   extension targets macOS 11 and does not depend on Fortran runtime dylibs.
 
+Time-series plotting
+~~~~~~~~~~~~~~~~~~~~
+
+* Add ``.plot.timeseries()`` for registered sources on AdjustQ, NwsrfsRun and
+  Evaluation, with line, point and bar rendering into new or supplied axes.
+  Reuse source-specific preparation, display units and seasonal windows;
+  support call-wide style overrides and repeated overlays. Legends include
+  known display units, while y-axis labels remain caller-controlled.
+* Allow ``window_days`` without a cycle, implicitly preparing daily summaries
+  and averaging chronological trailing windows. Display-period selection retains
+  earlier window context; precipitation windows average daily totals.
+  Use compiled rolling reductions with shared Groupings membership bounds to
+  avoid per-day DataFrame reduction overhead on long simulation records.
+* Add explicit log-scale masking/error handling for lines and points. Bar plots
+  require a non-logarithmic axis. Plotting imports Matplotlib lazily through the ``plot`` extra.
+
 Simulation workflow
 ~~~~~~~~~~~~~~~~~~~
 
@@ -173,6 +189,10 @@ Model wrappers
 
 Performance evaluation
 ~~~~~~~~~~~~~~~~~~~~~~
+
+* Add ``rolling_mode="chronological"`` for ``Groupings.groups("rolling")`` and
+  ``Evaluation.evaluate("rolling")``, selecting original records in actual
+  trailing calendar-day windows. Seasonal rolling remains the default.
 
 * Add ``nwsrfs_py.performance`` with ``Metric``, ``Groupings``, and ``Evaluation``.
   ``Metric(observed, simulated)`` provides error, bias, correlation, agreement,

@@ -5,6 +5,7 @@ from numbers import Integral
 
 import numpy as np
 import pandas as pd
+from pandas.api.indexers import BaseIndexer
 
 from ._utils import _daily_mean
 from .performance import Groupings
@@ -309,6 +310,75 @@ def _cycle(data, cycle, window_days):
     return values, counts, counts.div(sizes, axis=0)
 
 
+class _TrailingIndexer(BaseIndexer):
+    """Adapt shared chronological row bounds to pandas' compiled rolling engine.
+
+    Parameters
+    ----------
+    left, right : numpy.ndarray of int
+        Inclusive start and exclusive end row positions, one per prepared day.
+
+    Returns
+    -------
+    _TrailingIndexer
+        Internal pandas indexer retaining those same membership bounds.
+    """
+
+    def __init__(self, left, right):
+        """Store validated row bounds supplied by the chronological helper."""
+        super().__init__()
+        self.left, self.right = left, right
+
+    def get_window_bounds(self, num_values=0, min_periods=None, center=None,
+                          closed=None, step=None):
+        """Return precomputed bounds; pandas supplies its rolling options.
+
+        Parameters
+        ----------
+        num_values : int
+            Number of daily input rows supplied by pandas.
+        min_periods : int or None
+            Required valid count; applied by the reduction, not membership.
+        center, closed, step : object, optional
+            pandas rolling protocol options. The internal caller leaves these
+            at their defaults; membership always follows the shared bounds.
+
+        Returns
+        -------
+        tuple of numpy.ndarray
+            Shared inclusive-start/exclusive-end row positions.
+        """
+        return self.left, self.right
+
+
+def _trailing(data, window_days):
+    """Average prepared daily values over shared chronological Groupings windows.
+
+    Parameters
+    ----------
+    data : pandas.DataFrame
+        Regular daily summaries, with gaps represented by NaNs.
+    window_days : int
+        Trailing calendar-day width, including the anchor day.
+
+    Returns
+    -------
+    tuple of pandas.DataFrame
+        Window means, valid-day counts and coverage against available calendar
+        days. Initial windows are clipped to the actual prepared record start.
+        Empty/all-missing windows retain NaN means and zero counts.
+    """
+    # Daily preparation supplies a regular grid with NaNs for gaps. Reuse the
+    # exact Groupings membership without allocating a frame per anchor. pandas
+    # handles missing values and stable rolling sums in its compiled engine.
+    _, left, right = Groupings._chronological_bounds(data.index, window_days)
+    rolling = data.rolling(_TrailingIndexer(left, right), min_periods=1)
+    values = rolling.mean()
+    counts = rolling.count().astype("int64")
+    sizes = pd.Series(right - left, index=data.index)
+    return values, counts, counts.div(sizes.replace(0, np.nan), axis=0)
+
+
 def _prepare(source, data, *, columns=None, time_slice=None, water_year=None,
              resample=None, cycle=None, window_days=None, aggregation=None,
              min_coverage=1.0, unit_system=None, timestep_hours=None):
@@ -335,7 +405,9 @@ def _prepare(source, data, *, columns=None, time_slice=None, water_year=None,
     cycle : {None, "day", "month", "timestep"}
         Seasonal coordinate mode; None retains chronological coordinates.
     window_days : int or None
-        Backward seasonal width 1–365 for daily cycles only; None uses an ordinary daily cycle.
+        Backward width 1–365. With cycle="day", pool seasonal daily positions;
+        with cycle=None, implicitly prepare daily summaries and form actual
+        trailing windows. None leaves the requested preparation unsmoothed.
     aggregation : {None, "mean", "sum"}
         Actual-period reducer override; None uses the registered source default.
     min_coverage : float
@@ -352,9 +424,11 @@ def _prepare(source, data, *, columns=None, time_slice=None, water_year=None,
     """
     if cycle not in (None, "day", "month", "timestep"):
         raise ValueError("unsupported cycle")
-    if window_days is not None and (cycle != "day" or isinstance(window_days, (bool, np.bool_))
+    if window_days is not None and (cycle not in (None, "day")
+            or (cycle is None and resample not in (None, "day"))
+            or isinstance(window_days, (bool, np.bool_))
             or not isinstance(window_days, Integral) or not 1 <= window_days <= 365):
-        raise ValueError("window_days requires cycle='day' and an integer width 1–365")
+        raise ValueError("window_days requires an integer width 1–365 and daily or chronological output")
     if resample not in (None, "day", "month", "water_year"):
         raise ValueError("unsupported resample")
     if cycle is not None and resample is not None and resample != cycle:
@@ -385,15 +459,20 @@ def _prepare(source, data, *, columns=None, time_slice=None, water_year=None,
     if np.isinf(frame.to_numpy()).any():
         raise ValueError("source values must be finite or missing")
     reducer = aggregation or source.reducer
-    transforming = resample is not None or cycle is not None
+    trailing = window_days is not None and cycle is None
+    transforming = resample is not None or cycle is not None or trailing
     if transforming:
         if reducer is None:
             raise ValueError("unknown temporal semantics require explicit aggregation")
         frame, hours = _grid(frame, source, timestep_hours)
     elif source.temporal != "unknown" and len(frame) > 1:
         frame, _ = _grid(frame, source, timestep_hours)
-    if resample is not None or cycle in ("day", "month"):
+    if resample is not None or cycle in ("day", "month") or trailing:
         frame, counts, coverage = _daily(frame, source, reducer, hours, min_coverage)
+        # Chronological windows need earlier days outside the displayed selection.
+        # Seasonal windows instead use the selected reference period as before.
+        if trailing:
+            frame, counts, coverage = _trailing(frame, window_days)
         frame = _select(frame, time_slice, water_year)
         counts, coverage = counts.loc[frame.index], coverage.loc[frame.index]
         if resample in ("month", "water_year") or cycle == "month":

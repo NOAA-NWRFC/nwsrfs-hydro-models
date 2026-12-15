@@ -110,7 +110,7 @@ def test_timestep_cycle_and_date_only_end():
     assert len(_prepare(source, data, time_slice=slice('2024-02-28', '2024-02-28')).values) == 4
 
 
-@pytest.mark.parametrize('cycle', [None, 'month', 'timestep'])
+@pytest.mark.parametrize('cycle', ['month', 'timestep'])
 def test_invalid_window_cycle(cycle):
     with pytest.raises(ValueError, match='window_days'):
         _prepare(DAILY, frame(), cycle=cycle, window_days=2)
@@ -206,3 +206,70 @@ def test_mixed_units_and_unknown_aggregation_override():
     assert units == {'x': 'in', 'temp': 'degF'}
     unknown = replace(DAILY, temporal='unknown', timestamp='unknown', reducer=None, units=None)
     assert _prepare(unknown, frame(), resample='day', aggregation='mean').values.x.tolist() == [0, 1, 2]
+
+
+@pytest.mark.parametrize('resample', [None, 'day'])
+def test_chronological_windows_reach_before_selection(resample):
+    data = frame('2023-09-28', 6, values=[1, 3, 5, 7, 9, 11])
+    original = data.copy()
+    result = _prepare(DAILY, data, window_days=3, resample=resample,
+                      time_slice=slice('2023-10-01', '2023-10-02'))
+    assert result.values.x.tolist() == [5, 7]
+    assert result.counts.x.tolist() == [3, 3]
+    assert result.coverage.x.tolist() == [1, 1]
+    yearly = _prepare(DAILY, data, window_days=3, resample=resample, water_year=2024)
+    assert yearly.values.x.tolist() == [5, 7, 9]
+    pd.testing.assert_frame_equal(data, original)
+
+
+def test_chronological_partial_start_and_missing_days():
+    data = frame('2024-02-28', 5, values=[2, np.nan, 6, np.nan, np.nan])
+    data = data.drop(data.index[1])  # Recreate the absent leap day as a gap.
+    result = _prepare(DAILY, data, window_days=2)
+    assert result.values.index.tolist() == pd.date_range('2024-02-28', periods=5).tolist()
+    np.testing.assert_allclose(result.values.x, [2, 2, 6, 6, np.nan], equal_nan=True)
+    assert result.counts.x.tolist() == [1, 1, 1, 1, 0]
+    assert result.coverage.x.tolist() == [1, .5, .5, .5, 0]
+    one = _prepare(DAILY, data, window_days=1)
+    daily = _prepare(DAILY, data, resample='day')
+    pd.testing.assert_frame_equal(one.values, daily.values, check_freq=False)
+
+
+def test_chronological_precip_daily_totals_and_flow_boundary_context():
+    source = replace(DAILY, temporal='interval_total', timestamp='interval_end', reducer='sum')
+    data = frame('2024-01-01 06:00', 8, '6h', [1, 2, 3, 4, 5, 6, 7, 8])
+    rain = _prepare(source, data, window_days=2, time_slice=slice('2024-01-02', '2024-01-02'))
+    assert rain.values.x.tolist() == [18]  # (10 + 26) / 2, not 36.
+    flow = replace(source, temporal='instantaneous', timestamp='sample', reducer='weighted_endpoint_mean')
+    samples = frame('2024-01-01', 9, '6h', [0, 10, 20, 30, 80, 40, 50, 60, 100])
+    mean = _prepare(flow, samples, window_days=2, time_slice=slice('2024-01-02', '2024-01-02'))
+    assert mean.values.x.tolist() == [42.5]  # Daily means 25 and 60.
+    assert mean.counts.x.tolist() == [2]
+
+
+@pytest.mark.parametrize('resample', ['month', 'water_year'])
+def test_chronological_window_rejects_nondaily_resampling(resample):
+    with pytest.raises(ValueError, match='window_days'):
+        _prepare(DAILY, frame(), resample=resample, window_days=2)
+
+
+@pytest.mark.parametrize('width', [1, 2, 30, 365])
+@pytest.mark.parametrize('timezone', [None, 'Etc/GMT+8'])
+def test_compiled_trailing_matches_grouped_reductions(width, timezone):
+    from nwsrfs_py._plot_prepare import _trailing
+    rng = np.random.default_rng(428)
+    values = rng.normal(size=(90, 3))
+    values[rng.random(values.shape) < .2] = np.nan
+    values[:35, 1] = np.nan
+    values[:, 2] = np.nan
+    data = pd.DataFrame(values, columns=['mixed', 'gap', 'missing'],
+                        index=pd.date_range('2023-12-01', periods=90, tz=timezone, name='date'))
+    original = data.copy(deep=True)
+    actual, counts, coverage = _trailing(data, width)
+    for label, group in Groupings(data).groups('rolling', rolling_mode='chronological', window_days=width):
+        np.testing.assert_allclose(actual.loc[label], group.mean(), rtol=1e-12, atol=1e-14, equal_nan=True)
+        np.testing.assert_array_equal(counts.loc[label], group.count())
+        np.testing.assert_allclose(coverage.loc[label], group.count() / len(group))
+    pd.testing.assert_frame_equal(data, original)
+    assert actual.index.name == 'date'
+    assert all(dtype == 'int64' for dtype in counts.dtypes)

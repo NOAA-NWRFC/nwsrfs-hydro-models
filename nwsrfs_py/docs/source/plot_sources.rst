@@ -1,11 +1,10 @@
-Plotting source catalog
-=======================
+Time-series plots and source catalog
+====================================
 
 ``AdjustQ``, ``NwsrfsRun``, and ``Evaluation`` expose a thin ``.plot`` accessor.
-This release implements source discovery, internal adapters, and private
-time-series preparation. Drawing methods and canned recipes are not implemented yet.
-The catalog works without Matplotlib. The optional plotting dependency is declared
-for the forthcoming renderers::
+Use ``timeseries()`` to draw registered sources as lines, points or bars.
+Canned recipes are reserved for later releases. Source discovery works without
+Matplotlib; install the optional dependency to draw plots::
 
     pip install 'nwsrfspy[plot]'
 
@@ -20,7 +19,8 @@ Discover sources without computing model outputs::
 ``available()`` returns a fresh DataFrame with identifiers, descriptions, data and
 index kinds, native units, temporal semantics, timestamp convention, default
 reducer, label, style, known columns, availability/reason, and relevant planned
-recipes. Recipe names describe intended consumers, not currently callable methods.
+recipes. The ``timeseries`` recipe is implemented; other recipe names describe
+intended future consumers.
 Unknown columns are ``None``. The catalog reads only explicit stored configuration
 and input-presence information; it does not calculate outputs to discover columns.
 Inactive model sources remain listed and raise an informative error when selected.
@@ -82,8 +82,7 @@ unknown flow units and temporal meaning; ``Evaluation.from_run()`` records the
 known semantics of the flow pair it creates.
 
 The registered identifiers appear in ``nwsrfsrun.plot.available()`` and can
-be passed to the plotting methods planned for later steps. P2 does not yet expose
-a public method for drawing data. Raw pandas Series/DataFrames, dictionary
+be passed to ``timeseries()``. Raw pandas Series/DataFrames, dictionary
 objects/specifications, and quoted expressions such as
 ``"sacsnow_states['swe']"`` are not source identifiers. There is no public
 registration or data-export API.
@@ -106,7 +105,7 @@ Semantics and lifetime
 Flow sources use cfs; CONS_USE's documented ``cfsd`` outputs are daily mean
 rates in cfs, not accumulated volumes. Daily flows use day-start calendar labels.
 Instantaneous flow uses sample timestamps and the existing weighted-endpoint
-mean convention for future daily aggregation. Interval precipitation, evaporation,
+mean convention for daily aggregation. Interval precipitation, evaporation,
 and runoff depths use mm and a sum reducer; SAC/SNOW stored depths use mm and a
 mean reducer. Forcings and SAC/SNOW outputs use interval-end labels, consistent
 with the midnight-to-previous-day forcing treatment in the simulation. CONS_USE
@@ -130,7 +129,7 @@ source resolution import neither Matplotlib nor Pint.
 Internal preparation conventions
 --------------------------------
 
-Preparation is private infrastructure for forthcoming rendering methods, not a
+Preparation is private infrastructure consumed by ``timeseries()``, not a
 public analysis or data-export API. It operates on copies of registered sources
 and selects all real numeric columns by default. Explicit column selection
 preserves column order. Indexes are sorted on a copy; duplicate timestamps,
@@ -187,8 +186,10 @@ excluding booleans, using existing backward seasonal ``Groupings`` rolling
 membership on daily summaries. Width 1 equals the ordinary daily cycle. The
 window reduction averages valid daily summaries, including daily precipitation
 totals, and retains empty groups as NaN. Calendar wrapping and leap-day exclusion
-follow ``Groupings``. Supplying ``window_days`` with any cycle other than
-``"day"`` raises an error.
+follow ``Groupings``. With ``cycle=None``, a supplied ``window_days`` instead
+prepares daily summaries and averages a chronological trailing window, whether
+``resample`` is omitted or equals ``"day"``. Other cycles and month/water-year
+resampling reject a supplied width.
 
 ``resample`` is optional when using ``cycle``: daily and monthly cycles already
 prepare daily and monthly summaries, respectively. If both options are supplied,
@@ -199,7 +200,9 @@ positions and require ``resample=None``.
 Private results retain values, contributor counts, coverage and display units.
 Daily counts describe native samples (including both endpoints for weighted
 means); larger-period counts describe valid days; cycle counts describe valid
-actual summaries. Cycle coverage describes valid contributors relative to
+actual summaries. Chronological-window counts describe valid daily summaries; coverage is valid
+days divided by available calendar days, clipped at the actual record start.
+Cycle coverage describes valid contributors relative to
 selected calendar positions, including missing grid records. Eligibility is
 applied to actual summaries before seasonal averaging.
 
@@ -210,7 +213,133 @@ Monthly depth and unit-hydrograph conversion preserve their dimensional
 denominators. Hours, fractions and percentages are unchanged. Mixed-unit frames
 use per-column metadata. Unknown units are preserved natively and raise an error
 when conversion is requested; names and magnitudes never imply units. No Pint
-dependency or public rendering method is introduced.
+dependency is required for preparation.
+
+Drawing and overlays
+--------------------
+
+All explicit options apply to the whole call. Omitted aggregation and style
+options use each source's metadata. DataFrame sources select all numeric columns
+by default; ``columns`` selects their actual keys, including tuples for MultiIndex
+columns. Series ignore ``columns``. Default styles stay fixed per source, so
+selecting fewer columns or changing source order does not change their colors.
+Use separate calls to customize individual curves.
+
+A shared-option multi-source call can draw SWE and precipitation with common
+selection, conversion and style options::
+
+    import matplotlib.pyplot as plt
+    from nwsrfs_py.simulation import NwsrfsRun
+
+    run = NwsrfsRun.load_example("NRKW1")
+    fig, ax = plt.subplots()
+    run.plot.timeseries(
+        ["sacsnow_states.swe", "forcings.map"],
+        ax=ax, cycle="day", window_days=15, unit_system="metric", alpha=0.6,
+    )
+    ax.set_ylabel("Water depth (mm)")
+
+For mixed line/bar overlays, make separate calls with the same axes::
+
+    fig, ax = plt.subplots()
+    run.plot.timeseries(
+        "sacsnow_states.swe", ax=ax, kind="line", resample="day",
+        unit_system="english", color="tab:blue",
+    )
+    run.plot.timeseries(
+        "forcings.map", ax=ax, kind="bar", resample="day",
+        unit_system="english", alpha=0.25, width=0.8,
+    )
+    ax.set_ylabel("Water depth (in)")
+
+Lines, points and bars use the same P3 preparation, including ``cycle`` and
+``window_days``. Points default to circles without connecting lines. Bars use
+datetime coordinates and overlay columns without automatic grouping or stacking.
+Their default width is 80% of the smallest positive date spacing, or 0.8 day for
+a singleton. ``width``, ``align`` and ``bottom`` override bar geometry; width is
+in days and bottom is a finite scalar. Bars follow Matplotlib semantics: the
+prepared value is the height and bottom shifts its top.
+
+Only renderer-appropriate Matplotlib style options are accepted. For example,
+``marker`` applies to lines/points, and ``width``/``align``/``bottom`` apply to
+bars. Invalid source requests, preparation combinations, incompatible units,
+styles and scale compatibility are validated before adding artists.
+
+``timeseries()`` accepts an existing ``ax`` and returns that same axes. Without
+one, it creates one figure and axes. Repeated calls can use different parent
+objects. Artists, shared axes, layout, titles, fixed limits, scales and y-labels
+are preserved unless their supported options are explicitly overridden. Generic
+plots never set a y-label, including on new axes; use ``ax.set_ylabel(...)``.
+No show/save operation or global style change occurs.
+
+Default legend labels contain the source label, the DataFrame column identity,
+and known prepared/display units, for example ``swe — zone1 (mm)`` or
+``swe — zone1 (in)``. Series use the source label alone before the unit suffix.
+Unknown and dimensionless units are omitted; percentages retain ``(%)``.
+``label="Custom label"`` is used verbatim for every curve in the call, while
+``label=""`` omits those curves from the legend. Repeated calls deduplicate full
+labels, so different-unit labels remain distinct. ``legend=False`` leaves legend
+management to the caller.
+
+Current-call sources must have compatible display units and chronological
+coordinate timezones; independently sampled grids are preserved. Unknown units
+can be drawn together but cannot be combined with known units in one call.
+The plotter stores no axes history and does not inspect existing artists for
+units or coordinates. Across calls, the caller is responsible for compatible
+units and chronological/seasonal coordinates. Use separate calls for differing
+kinds, labels, columns, preparation or styles; there is no per-source styles
+mapping, raw-pandas plotting route or generic panels/layout interface.
+
+Chronological trailing windows
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+To draw a trailing daily mean over actual dates, omit ``cycle``::
+
+    fig, ax = plt.subplots()
+    run.plot.timeseries(
+        "forcings.map", ax=ax, window_days=15,
+        time_slice=slice("2000-10-01", "2001-09-30"),
+    )
+    ax.set_ylabel("Mean daily precipitation (mm)")
+
+``resample="day"`` can be supplied explicitly with the same result. Native
+subdaily sources first use their normal daily aggregation, including weighted
+endpoint means for instantaneous flow and daily totals for precipitation.
+The window then averages valid daily summaries; precipitation is a mean of daily
+totals, not an accumulated N-day amount. All rendering kinds use this preparation.
+
+Daily preparation and chronological rolling happen before ``time_slice`` or
+``water_year`` selects displayed dates. The first displayed day can therefore
+use earlier data outside the requested period, including any required midnight
+endpoint samples. At the actual source beginning, use the available days rather
+than require N preceding days. Missing/all-ineligible windows stay NaN; other
+windows average their available valid days. ``min_coverage`` determines daily
+eligibility, not a second window-level threshold. A missing anchor day can have
+a trailing mean from earlier valid days. Counts and coverage retain these gaps;
+no missing value is replaced by zero.
+
+``cycle=None, window_days=15`` activates a chronological trailing window,
+averaging daily summaries over the current day and the preceding 14 calendar
+days. ``resample`` can be omitted or set to ``"day"``.
+In contrast, ``cycle="day", window_days=15`` selects its reference period
+first and pools backward seasonal positions across years on the nonleap
+artificial calendar.  Plot preparation uses the same calendar-window bounds with compiled pandas
+reductions, avoiding a separate DataFrame mean/count calculation for every day.
+
+Log scales
+~~~~~~~~~~
+
+``yscale=None`` preserves the supplied axes scale. Use ``yscale="log"`` or
+``"linear"`` to change it explicitly. Log eligibility is checked after unit
+conversion. ``nonpositive="mask"`` replaces zero/negative displayed values
+with missing values and warns with the masked count; ``nonpositive="raise"``
+rejects them before drawing. Source data remain unchanged. The same checks apply
+when drawing into an already-logarithmic axes.
+
+Logarithmic scales are supported for lines and points only. Bar plots reject
+``yscale="log"`` and supplied axes already using a logarithmic y-scale, before
+adding artists. Use a linear axis for bars; ``yscale="linear"`` explicitly
+changes a supplied axis back to linear.
 
 .. autoclass:: nwsrfs_py.plots.PlotAccessor
-   :members: available
+   :members: available, timeseries

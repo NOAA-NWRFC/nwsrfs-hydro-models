@@ -413,3 +413,60 @@ def test_quantile_range_columns_use_thresholds_not_group_extrema():
     for missing in (data.iloc[:0], data.assign(obs=np.nan)):
         result = Evaluation(missing, "obs", "sim").evaluate("flow_quantile")
         assert result[["quantile_min", "quantile_max"]].isna().all().all()
+
+
+@pytest.mark.parametrize('timezone', [None, 'America/Los_Angeles'])
+def test_chronological_rolling_membership_and_metric_pairs(timezone):
+    data = frame(['2023-12-31 18:00', '2024-01-01 00:00', '2024-01-01 18:00',
+                  '2024-01-03 06:00'], [1, 2, np.nan, 4], [2, 4, 99, 5])
+    if timezone:
+        data.index = data.index.tz_localize(timezone)
+    original = data.copy(deep=True)
+    groups = list(Groupings(data).groups('rolling', rolling_mode='chronological', window_days=2))
+    assert [len(group) for _, group in groups] == [1, 3, 2, 1]
+    assert [day.day for day, _ in groups] == [31, 1, 2, 3]
+    result = Evaluation(data, 'obs', 'sim').evaluate(
+        'rolling', ['rmse', 'cp'], rolling_mode='chronological', window_days=2)
+    assert isinstance(result.index, pd.DatetimeIndex)
+    for label, group in groups:
+        fit = Metric(group.obs, group.sim)
+        assert result.loc[label, 'n'] == len(group.dropna())
+        assert result.loc[label, 'rmse'] == pytest.approx(fit.rmse(), nan_ok=True)
+        assert result.loc[label, 'cp'] == pytest.approx(fit.cp(), nan_ok=True)
+    groups[0][1].iloc[0, 0] = -999
+    pd.testing.assert_frame_equal(data, original)
+
+
+def test_chronological_rolling_leap_days_gaps_and_dst():
+    data = frame(['2024-02-28 00:00', '2024-02-29 00:00', '2024-03-01 00:00'])
+    groups = dict(Groupings(data).groups('rolling', rolling_mode='chronological', window_days=2))
+    assert len(groups) == 3
+    assert groups[pd.Timestamp('2024-03-01')].index.tolist() == data.index[1:].tolist()
+    gap = frame(['2024-01-01', '2024-01-04'])
+    groups = list(Groupings(gap).groups('rolling', rolling_mode='chronological', window_days=1))
+    assert [len(g) for _, g in groups] == [1, 0, 0, 1]
+    dst = frame(pd.date_range('2024-03-09', '2024-03-12', freq='h', tz='America/Los_Angeles'))
+    groups = dict(Groupings(dst).groups('rolling', rolling_mode='chronological', window_days=1))
+    assert len(groups[pd.Timestamp('2024-03-10', tz=dst.index.tz)]) == 23
+    assert len(groups[pd.Timestamp('2024-03-11', tz=dst.index.tz)]) == 24
+
+
+def test_chronological_rolling_empty_and_invalid_options():
+    empty = frame([])
+    assert list(Groupings(empty).groups('rolling', rolling_mode='chronological')) == []
+    result = Evaluation(empty, 'obs', 'sim').evaluate('rolling', rolling_mode='chronological')
+    assert result.empty and isinstance(result.index, pd.DatetimeIndex)
+    for options in ({'rolling_mode': 'other'}, {'grouping': 'month', 'rolling_mode': 'chronological'},
+                    {'rolling_mode': 'chronological', 'window_days': 0},
+                    {'rolling_mode': 'chronological', 'window_days': True},
+                    {'rolling_mode': 'chronological', 'window_days': 366},
+                    {'rolling_mode': 'chronological', 'date_slice': ('01-01', '02-01')}):
+        with pytest.raises(ValueError):
+            Evaluation(empty, 'obs', 'sim').evaluate(**{'grouping': 'rolling', **options})
+
+
+def test_seasonal_rolling_remains_default():
+    data = frame(['2023-01-01', '2024-01-01'])
+    evaluator = Evaluation(data, 'obs', 'sim')
+    pd.testing.assert_frame_equal(evaluator.evaluate('rolling'),
+                                  evaluator.evaluate('rolling', rolling_mode='seasonal'))

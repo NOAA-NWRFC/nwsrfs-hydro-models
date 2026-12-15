@@ -14,6 +14,7 @@ __all__ = ["Metric", "Groupings", "Evaluation"]
 
 _DEFAULT_QUANTILES = (0, 50, 80, 90, 95, 100)
 
+
 class Evaluation:
     """Compose time-series grouping with per-group metric calculations.
 
@@ -233,7 +234,7 @@ class Evaluation:
     # The bare * makes the remaining options keyword-only.
     def evaluate(self, grouping="period_of_record", metrics=('pbias',"nse", "r2", "kge"), *,
                  window_days=15, metric_options=None, quantiles=_DEFAULT_QUANTILES,
-                 date_slice=None):
+                 date_slice=None, rolling_mode="seasonal"):
         """Return one row per group, with flow summaries, counts and metrics.
 
         Parameters
@@ -244,7 +245,11 @@ class Evaluation:
             Scalar :class:`Metric` method names, in desired column order.
             Names must be unique. ``gof`` is not a scalar metric.
         window_days : int, default 15
-            Backward seasonal window size for ``rolling``, including the anchor date.
+            Backward calendar-day window size for ``rolling``, including the anchor date.
+        rolling_mode : {"seasonal", "chronological"}, default "seasonal"
+            For ``rolling``, pool seasonal positions across years or select actual
+            trailing calendar-day windows. Chronological metrics use original
+            valid pairs, without daily aggregation; see :meth:`Groupings.groups`.
         metric_options : dict, optional
             Per-metric keyword arguments, for example
             ``{'kge': {'method': '2012'}, 'npbias': {'dec': None}}``.
@@ -279,8 +284,8 @@ class Evaluation:
         -----
         ``cp`` is rejected for seasonal and flow-quantile groupings and whenever
         ``date_slice`` is supplied, because selected periods can create artificial
-        persistence transitions. For unsliced period-of-record and water-year
-        groups it retains Metric's consecutive-retained-pair semantics; gaps in
+        persistence transitions. For chronological rolling, unsliced period-of-record
+        and water-year groups it retains Metric's consecutive-retained-pair semantics; gaps in
         the original data are not filled.
         """
         # inspect is standard-library introspection; signature reads callable parameters.
@@ -294,7 +299,8 @@ class Evaluation:
             raise ValueError("metric names must be unique")
         if "cp" in names and (
             date_slice is not None
-            or grouping in ("month", "month_day", "rolling", "flow_quantile")
+            or grouping in ("month", "month_day", "flow_quantile")
+            or (grouping == "rolling" and rolling_mode == "seasonal")
         ):
             raise ValueError("cp is not supported for discontinuous groups")
         options = {} if metric_options is None else metric_options
@@ -319,6 +325,7 @@ class Evaluation:
         for label, frame in self.groupings.groups(
             grouping, window_days=window_days,
             flow_column=self.observed, quantiles=quantiles, date_slice=date_slice,
+            rolling_mode=rolling_mode,
         ):
             # frame is this group's DataFrame; the stored column names select its two Series.
             fit = Metric(frame[self.observed], frame[self.simulated])
@@ -333,7 +340,10 @@ class Evaluation:
                 getattr(fit, name)(**options.get(name, {})) for name in names
             ])
         # Always return a DataFrame: one row per group, even with only one requested metric.
-        result = pd.DataFrame(rows, index=pd.Index(labels, name=grouping),
+        index = (pd.DatetimeIndex(labels, tz=self.groupings._data.index.tz, name=grouping)
+                 if grouping == "rolling" and rolling_mode == "chronological"
+                 else pd.Index(labels, name=grouping))
+        result = pd.DataFrame(rows, index=index,
                               columns=["n", *summary_columns, *names])
         return result.astype({
             "n": "int64",
@@ -352,7 +362,7 @@ class Groupings:
     Notes
     -----
     Seasonal daily groups use a 365-day calendar: February 29 is excluded from
-    ``month_day`` and ``rolling`` only. All other groupings retain leap days
+    ``month_day`` and seasonal ``rolling`` only. All other groupings retain leap days
     when they fall within the requested ``date_slice``.
     """
 
@@ -375,7 +385,8 @@ class Groupings:
         self._data = data.sort_index().copy(deep=True)
 
     def groups(self, grouping="period_of_record", *, window_days=15,
-               flow_column=None, quantiles=_QUANTILES, date_slice=None):
+               flow_column=None, quantiles=_QUANTILES, date_slice=None,
+               rolling_mode="seasonal"):
         """Yield ``(label, DataFrame)`` pairs for the selected grouping.
 
         Parameters
@@ -386,6 +397,8 @@ class Groupings:
             across years, labeled 10, 11, 12, 1, ..., 9. ``month_day`` pools by
             MM-DD, ordered October–September. ``rolling`` yields those same
             daily labels with pooled backward seasonal windows across all years.
+            With ``rolling_mode="chronological"``, ``rolling`` instead yields
+            one window per actual calendar day, labeled by local midnight.
             ``flow_quantile`` pools records by flow percentile bands over the
             entire period of record, in increasing flow order.
         window_days : int, default 15
@@ -394,6 +407,14 @@ class Groupings:
             window ending October 1 covers September 17–October 1 inclusive.
             Windows wrap across September–October and
             December–January. February 29 is skipped, not counted as a day.
+            In chronological mode, windows instead retain February 29 and contain
+            original records in ``[anchor - (window_days - 1) days, anchor + 1 day)``.
+        rolling_mode : {"seasonal", "chronological"}, default "seasonal"
+            Only ``rolling`` accepts chronological mode. Its anchors span every
+            date from the first through last source date, including missing days.
+            Windows can be partial at the record start and can cross year or
+            water-year boundaries; they never pool separate years. Calendar-day
+            boundaries follow the index timezone, including DST transitions.
         flow_column : str, optional
             Required for ``flow_quantile``: numeric column defining the bands.
             Missing flows are excluded; infinite flows are rejected.
@@ -432,6 +453,10 @@ class Groupings:
         """
         if grouping not in self._KINDS:
             raise ValueError(f"grouping must be one of {self._KINDS}")
+        if rolling_mode not in ("seasonal", "chronological"):
+            raise ValueError("rolling_mode must be seasonal or chronological")
+        if rolling_mode != "seasonal" and grouping != "rolling":
+            raise ValueError("rolling_mode='chronological' requires grouping='rolling'")
         if grouping == "rolling" and (
             isinstance(window_days, (bool, np.bool_))
             or not isinstance(window_days, (int, np.integer))
@@ -475,6 +500,13 @@ class Groupings:
         elif grouping == "month":
             for month in (10, 11, 12, 1, 2, 3, 4, 5, 6, 7, 8, 9):
                 yield month, data.loc[data.index.month == month].copy()
+        elif grouping == "rolling" and rolling_mode == "chronological":
+            if data.empty:
+                return
+            # Share membership bounds with plotting's compiled daily reductions.
+            anchors, left, right = self._chronological_bounds(data.index, window_days)
+            for anchor, first, last in zip(anchors, left, right):
+                yield anchor, data.iloc[first:last].copy()
         elif grouping == "flow_quantile":
             if flow_column is None or flow_column not in data.columns:
                 raise ValueError("flow_column must name a column in data")
@@ -516,6 +548,30 @@ class Groupings:
                 # Offsets 0..width-1 include the anchor and wrap across Sep/Oct, not future days.
                 keep = (positions >= 0) & ((anchor - positions) % 365 < width)
                 yield label, data.loc[keep].copy()
+
+    @staticmethod
+    def _chronological_bounds(index, window_days):
+        """Locate trailing calendar-day windows without copying records.
+
+        Parameters
+        ----------
+        index : pandas.DatetimeIndex
+            Nonempty, sorted, unique timestamps, validated by the caller.
+        window_days : int
+            Validated trailing width, including each anchor day.
+
+        Returns
+        -------
+        tuple
+            Daily midnight anchors and integer left/right row bounds. Right bounds
+            are exclusive; initial windows are clipped to available records.
+            Calendar offsets preserve local-day membership across DST transitions.
+        """
+        anchors = pd.date_range(index[0].normalize(), index[-1].normalize(), freq="D")
+        starts = anchors - pd.DateOffset(days=int(window_days) - 1)
+        ends = anchors + pd.DateOffset(days=1)
+        return (anchors, index.searchsorted(starts, side="left"),
+                index.searchsorted(ends, side="left"))
 
 # Metric calculations are instance methods: self holds this pair of input arrays.
 class Metric:
