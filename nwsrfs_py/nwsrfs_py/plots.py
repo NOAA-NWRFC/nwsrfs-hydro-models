@@ -7,6 +7,7 @@ import pandas as pd
 
 from ._plot_sources import _adapters, _resolve
 from ._plot_prepare import _prepare
+from ._plot_layout import _single_axes
 
 
 def _coordinates(index, cycle):
@@ -146,7 +147,6 @@ class PlotAccessor:
         """
         # Import plotting dependencies only when drawing is explicitly requested.
         try:
-            import matplotlib.pyplot as plt
             from matplotlib.axes import Axes
             from matplotlib.lines import Line2D
             from matplotlib.patches import Rectangle
@@ -254,8 +254,7 @@ class PlotAccessor:
             warnings.warn(f"Masked {masked} nonpositive value(s) for log plotting", UserWarning, stacklevel=2)
 
         created = ax is None
-        if created:
-            _, ax = plt.subplots()
+        ax = _single_axes(ax)
         if created and cycle is not None:
             from matplotlib.dates import MonthLocator, DateFormatter
             ax.xaxis.set_major_locator(MonthLocator())

@@ -29,6 +29,11 @@ Time-series plotting
 * Add explicit log-scale masking/error handling for lines and points. Bar plots
   require a non-logarithmic axis. Plotting imports Matplotlib lazily through the ``plot`` extra.
 
+* Add private helpers for supplied axes validation and the known flow/bias
+  layout, with stable ``flow`` and ``bias`` keys for future monthly/annual
+  performance recipes. Preserve supplied axes identities, layouts and sharing;
+  document custom layouts using Matplotlib. Canned recipes remain unimplemented.
+
 Simulation workflow
 ~~~~~~~~~~~~~~~~~~~
 

@@ -341,5 +341,69 @@ Logarithmic scales are supported for lines and points only. Bar plots reject
 adding artists. Use a linear axis for bars; ``yscale="linear"`` explicitly
 changes a supplied axis back to linear.
 
+Custom layouts and supplied axes
+--------------------------------
+
+Use Matplotlib to arrange panels, then pass each destination to an ordinary
+``timeseries(..., ax=...)`` call. For example, ``subplots()`` creates two panels
+with shared chronological coordinates::
+
+    fig, panels = plt.subplots(2, 1, sharex=True, height_ratios=[2, 1])
+    run.plot.timeseries("sacsnow_states.swe", ax=panels[0], resample="day")
+    run.plot.timeseries("forcings.map", ax=panels[1], kind="bar", resample="day")
+    panels[0].set_ylabel("SWE (mm)")
+    panels[1].set_ylabel("Daily precipitation (mm)")
+
+``subplot_mosaic()`` gives the caller named destinations::
+
+    fig, axes = plt.subplot_mosaic(
+        [["snow"], ["rain"]], sharex=True, height_ratios=[2, 1],
+    )
+    run.plot.timeseries("sacsnow_states.swe", ax=axes["snow"], cycle="day")
+    run.plot.timeseries("forcings.map", ax=axes["rain"], cycle="day", kind="bar")
+    axes["snow"].set_ylabel("SWE (mm)")
+    axes["rain"].set_ylabel("Mean daily precipitation (mm)")
+
+The returned value from each call is the exact supplied Axes. Matplotlib owns
+the layout and sharing; plotting does not clear panels, join/unjoin their axes,
+or create hidden siblings. Coordinate and unit compatibility across calls
+remains the caller's responsibility. There is no ``panels()`` method or public
+layout configuration schema.
+
+Known canned layout contract
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+Private layout helpers are available for later recipes. This step does not add
+public canned plotting methods or their numerical preparation APIs. The reserved
+keys for monthly and annual performance recipes are:
+
+.. list-table:: Stable performance-panel keys
+   :header-rows: 1
+
+   * - Planned recipe
+     - Required keys
+     - Panel contents
+   * - ``monthly_performance``
+     - ``flow``, ``bias``
+     - Monthly seasonal flow comparison and percent bias
+   * - ``annual_performance``
+     - ``flow``, ``bias``
+     - Water-year flow comparison and percent bias
+
+When those recipes are implemented, omitted ``axes`` will create two vertical
+panels, with shared x, independent y, and 2:1 heights for flow and bias. A supplied
+mapping must contain distinct Matplotlib Axes under both required keys. The
+helpers return a new dictionary containing the required keys and the original
+Axes objects; extra mapping keys belong to unrelated caller panels and remain
+untouched. Existing layouts, sharing, artists, labels, limits and scales are
+preserved, including when supplied panels are not shared.
+
+Single-panel recipes retain ``ax``. Multi-panel recipes require an ``axes``
+mapping; a lone ``ax`` cannot stand in for multiple panels. Conflicting ``ax`` and
+``axes``, missing required keys, incorrect value types and duplicate destinations
+raise before axes creation or drawing. Each later recipe defines its remaining
+keys and any zone/reach facets within its own implementation step. Monthly and
+annual recipes still require the separate paired-summary work before rendering.
+
 .. autoclass:: nwsrfs_py.plots.PlotAccessor
    :members: available, timeseries

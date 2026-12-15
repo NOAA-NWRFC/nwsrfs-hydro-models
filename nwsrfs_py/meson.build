@@ -156,6 +156,7 @@ all_package_files = files(
   'nwsrfs_py/plots.py',
   'nwsrfs_py/_plot_sources.py',
   'nwsrfs_py/_plot_prepare.py',
+  'nwsrfs_py/_plot_layout.py',
   
   # Wrapper files
   'nwsrfs_py/wrapper/__init__.py',
