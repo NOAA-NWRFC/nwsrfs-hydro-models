@@ -34,7 +34,10 @@
 #' require one `upflow_<reach>.csv` per Lag-K reach in `pars_optimal.csv`.
 #' Routing-only runs (no SAC-SMA zones in `pars_optimal.csv`) use the timestamps
 #' from `upflow_*.csv`, ignore any `forcing_por_*.csv` files, and do not require
-#' precipitation typing. Daily observations (`flow_daily_*.csv`) remain required.
+#' precipitation typing. Daily (`flow_daily_*.csv`) and instantaneous
+#' (`flow_instantaneous_*.csv`) observation files are optional in all
+#' configurations and are returned as `NULL` when omitted; providing more than
+#' one file of either type raises an error.
 #'
 #' ## Optional SNOW-17
 #' To disable snow modeling and treat all precipitation as rain, omit all
@@ -161,16 +164,17 @@ nwsrfs_run = function(
   }
 
   daily_flow_files = find_csvs("^flow_daily_.*\\.csv$")
-  if (length(daily_flow_files) == 0L) {
-    stop("Daily flow csv file is missing. File must start with flow_daily_*.", call. = FALSE)
-  }
   if (length(daily_flow_files) > 1L) {
     stop(
       "Daily flow csv file is ambiguous. Only one csv file must start with flow_daily_*.",
       call. = FALSE
     )
   }
-  daily_flow = read.csv(daily_flow_files[1L], stringsAsFactors = FALSE)
+  daily_flow = if (length(daily_flow_files) == 1L) {
+    read.csv(daily_flow_files[1L], stringsAsFactors = FALSE)
+  } else {
+    NULL
+  }
 
   inst_flow_files = find_csvs("^flow_instantaneous_.*\\.csv$")
   if (length(inst_flow_files) > 1L) {
@@ -867,11 +871,51 @@ update_pars = function(run, new_pars) {
     ts_ref = forcings_adj[[1L]]
     dates_utc = as.Date(sprintf("%04d-%02d-%02d", ts_ref$year, ts_ref$month, ts_ref$day))
     day_int = as.integer(dates_utc)
-    daily_days = unique(day_int)
-    day_fac = factor(day_int, levels = daily_days)
 
-    sim_peravg = (sim_flow + c(sim_flow[-1L], sim_flow[sim_length])) / 2
-    daily_sim = as.numeric(tapply(sim_peravg, day_fac, mean))
+    # Complete-day mean matching Python utils._daily_mean(): half-weight shared
+    # midnight endpoints when midnight samples are present, or take arithmetic
+    # means of full k-sample calendar days otherwise; incomplete days are omitted.
+    k_step = as.integer(24L %/% dt_hours)
+    if (dt_hours == 24L) {
+      daily_days = day_int
+      daily_sim = as.double(sim_flow)
+    } else {
+      is_midnight = as.integer(ts_ref$hour) == 0L
+      if (any(is_midnight)) {
+        starts = which(is_midnight)
+        starts = starts[starts + k_step <= sim_length]
+        daily_days = day_int[starts]
+        if (length(starts) == 0L) {
+          daily_sim = numeric(0)
+        } else {
+          w_day = c(0.5, rep(1, k_step - 1L), 0.5) / k_step
+          idx_mat = outer(starts, seq.int(0L, k_step), "+")
+          daily_sim = as.numeric(matrix(sim_flow[idx_mat], nrow = length(starts)) %*% w_day)
+        }
+      } else {
+        runs = rle(day_int)
+        ends = cumsum(runs$lengths)
+        starts = (ends - runs$lengths + 1L)[runs$lengths == k_step]
+        daily_days = runs$values[runs$lengths == k_step]
+        if (length(starts) == 0L) {
+          daily_sim = numeric(0)
+        } else {
+          idx_mat = outer(starts, seq.int(0L, k_step - 1L), "+")
+          daily_sim = rowMeans(matrix(sim_flow[idx_mat], nrow = length(starts)))
+        }
+      }
+    }
+
+    if (length(daily_days) < 365L) {
+      stop(
+        sprintf(
+          "consuse(): requires at least 365 complete daily timesteps for spin-up, got %d.",
+          length(daily_days)
+        ),
+        call. = FALSE
+      )
+    }
+
     daily_dates = as.Date(daily_days, origin = "1970-01-01")
     d_year = as.integer(format(daily_dates, "%Y"))
     d_month = as.integer(format(daily_dates, "%m"))
@@ -886,6 +930,7 @@ update_pars = function(run, new_pars) {
     pet_fac = factor(pet_day[keep_p], levels = daily_days)
 
     cu_adj_daily = numeric(length(daily_days))
+    cu_valid_any = rep(FALSE, length(daily_days))
     for (cz in cu_zones) {
       pet_sub = forcings_adj[[cz]]$pet_mm
       pet_vec = c(pet_sub, pet_sub[sim_length])
@@ -909,12 +954,15 @@ update_pars = function(run, new_pars) {
       cu_adj_z = numeric(length(daily_days))
       cu_adj_z[valid_d] = cu_res_z$qdiv - cu_res_z$qrfout
       cu_adj_daily = cu_adj_daily + cu_adj_z
+      cu_valid_any = cu_valid_any | valid_d
     }
 
     # Shift daily adjustment forward +1 day, reindex to subdaily timestamps with
-    # backfill, and carry the final daily adjustment into trailing hours.
-    cu_idx = pmin(findInterval(ts_sec - 1, (daily_days + 1L) * 86400) + 1L, length(daily_days))
-    cu_adj_sub = cu_adj_daily[cu_idx]
+    # backfill, and carry the final complete-day adjustment into trailing hours.
+    cu_days = daily_days[cu_valid_any]
+    cu_vals = cu_adj_daily[cu_valid_any]
+    cu_idx = pmin(findInterval(ts_sec - 1, (cu_days + 1L) * 86400) + 1L, length(cu_days))
+    cu_adj_sub = cu_vals[cu_idx]
     sim_flow = pmax(sim_flow - cu_adj_sub, 0)
   }
 

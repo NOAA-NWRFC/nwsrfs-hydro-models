@@ -26,6 +26,7 @@ import warnings
 import numpy as np
 import pandas as pd
 
+from nwsrfs_py import simulation
 from nwsrfs_py.adjustq import AdjustQ
 
 
@@ -110,10 +111,19 @@ def main() -> int:
     os.makedirs(outdir, exist_ok=True)
 
     # 1. Live NRKW1 examples (with and without simulation)
-    nrkw1_model_sim = AdjustQ.load_example(sim=True)
-    nrkw1_w_sim = nrkw1_model_sim.adjustq
+    # Note: NwsrfsRun switched shift_sf default from True to False in 5fe118a, so
+    # AdjustQ.load_example(sim=True) uses shift_sf=False while R's
+    # adjustq_load_example(sim=True) uses shift_sf=True. Export both the shifted
+    # run (matching R's default) and the default AdjustQ.load_example(sim=True).
+    nrkw1_model_default = AdjustQ.load_example(sim=True)
+    nrkw1_sim_shifted = simulation.NwsrfsRun.load_example("NRKW1", shift_sf=True).sim
+    nrkw1_w_sim = AdjustQ(
+        daily_flow=nrkw1_model_default.obs_daily,
+        inst_flow=nrkw1_model_default.obs_inst,
+        nwsrfs_sim=nrkw1_sim_shifted,
+    ).adjustq
     pd.DataFrame(
-        {"datetime": _fmt_dt(nrkw1_model_sim.sim.index), "flow_cfs": nrkw1_model_sim.sim.to_numpy(dtype=float)}
+        {"datetime": _fmt_dt(nrkw1_sim_shifted.index), "flow_cfs": nrkw1_sim_shifted.to_numpy(dtype=float)}
     ).to_csv(os.path.join(outdir, "nrkw1_py_sim.csv"), index=False)
     pd.DataFrame(
         {"datetime": _fmt_dt(nrkw1_w_sim.index), "flow_cfs": nrkw1_w_sim.to_numpy(dtype=float)}

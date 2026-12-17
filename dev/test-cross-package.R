@@ -58,9 +58,14 @@ test_that("SFLN2 simulation matches Python baseline within tolerance", {
     file.path(py_data_dir, "SFLN2", "results_por_01", "optimal_6hr_inst.csv")
   )
 
-  n = min(length(run$sim), nrow(py_baseline))
+  # The legacy CSV baseline averaged the final incomplete day in CONS_USE;
+  # matching Python 1.1.0 (5fe118a), compare through the final midnight sample
+  # (the trailing incomplete day is verified against live Python below).
+  ts = run$forcings[[1L]]
+  last_mid = tail(which(as.integer(ts$hour) == 0L), 1L)
+  n = min(length(run$sim), nrow(py_baseline), last_mid)
   total_diff = sum(abs(run$sim[1:n] - py_baseline$sim_flow_cfs[1:n]), na.rm = TRUE)
-  cat(sprintf("SFLN2 sim total abs diff: %.4f cfs over %d timesteps\n", total_diff, n))
+  cat(sprintf("SFLN2 sim total abs diff: %.4f cfs over %d timesteps (through last midnight)\n", total_diff, n))
   expect_lt(total_diff, 0.25)
 })
 
@@ -264,8 +269,7 @@ for (i in seq_len(nrow(cases))) {
     run = load_example(
       case$lid,
       forcing_adj = forcing_adj,
-      shift_sf = as.logical(case$shift_sf),
-      return_inst = as.logical(case$return_inst)
+      shift_sf = as.logical(case$shift_sf)
     )
 
     py = read_py_baseline(file.path(matrix_dir, paste0("sim_", case$case_id, ".csv")))$sim
@@ -312,6 +316,14 @@ for (lid in c("NRKW1", "SFLN2")) {
     expect_equal(merged$value_r, merged$value_py)
 
     cat(sprintf("%s pars: %d rows, values identical\n", lid, nrow(merged)))
+  })
+
+  test_that(paste("period-average local flow matches Python sacsnow_sf(return_inst=False) for", lid), {
+    r_sf = load_example(lid, return_inst = FALSE)$sacsnow_sf
+    py_sf = read_py_baseline(file.path(matrix_dir, paste0("sf_peravg_", lid, ".csv")))$sf
+    expect_equal(length(r_sf), length(py_sf))
+    rel_total = sum(abs(r_sf - py_sf)) / sum(abs(py_sf))
+    expect_lt(rel_total, 1e-6)
   })
 }
 
@@ -423,13 +435,14 @@ test_that("optional SNOW-17 (rain-only) nwsrfs_run matches Python (#25)", {
   expect_lt(sum(abs(r_sfl_ns$sim - py_sfl_ns)) / sum(abs(py_sfl_ns)), 1e-6)
 })
 
-test_that("routing-only nwsrfs_run (no forcing files) matches Python", {
+test_that("routing-only nwsrfs_run (no forcing or daily flow files) matches Python", {
   r_rt = nwsrfs_run(file.path(v110_dir, "case_nrkw1_routing_only"), "results_por_02")
   py_rt = read_py_baseline(file.path(v110_dir, "sim_case_nrkw1_routing_only.csv"))$sim
 
   expect_false(r_rt$localflow_logic)
   expect_true(r_rt$upflow_logic)
   expect_null(r_rt$forcings)
+  expect_null(r_rt$daily_flow)
   expect_equal(length(r_rt$sim), length(py_rt))
   expect_lt(sum(abs(r_rt$sim - py_rt)) / sum(abs(py_rt)), 1e-6)
 })
@@ -467,5 +480,52 @@ for (lid in c("DSBT2", "FSSO3", "WCHW1", "WGCM8")) {
     }
   })
 }
+
+test_that("Python-only SAKW1 and SNAI1 example directories match live Python", {
+  # SAKW1: 2-zone, 6-hour, RSnwElev + area_elev + gamma UH + Lag-K
+  r_sak = nwsrfs_run(file.path(py_data_dir, "SAKW1"), "results_por_01")
+  py_sak_sim = read_py_baseline(file.path(v110_dir, "sim_SAKW1.csv"))$sim
+  py_sak_uh = read.csv(file.path(v110_dir, "uh_SAKW1.csv"), check.names = FALSE)
+  py_sak_pe = read.csv(file.path(v110_dir, "peadj_SAKW1.csv"), check.names = FALSE)
+  py_sak_ptps = read.csv(file.path(v110_dir, "ptps_SAKW1.csv"), check.names = FALSE)
+
+  expect_equal(r_sak$zone_names, c("SAKW1-1", "SAKW1-2"))
+  expect_true(r_sak$area_elev_logic)
+  expect_false(r_sak$ptps_logic)
+  expect_true(r_sak$upflow_logic)
+  sak_rel = sum(abs(r_sak$sim - py_sak_sim)) / sum(abs(py_sak_sim))
+  cat(sprintf(
+    "SAKW1 live Python parity: total abs diff %.4f cfs over %d steps (normalized %.2e)\n",
+    sum(abs(r_sak$sim - py_sak_sim)),
+    length(py_sak_sim),
+    sak_rel
+  ))
+  expect_lt(sak_rel, 1e-6)
+  expect_equal(r_sak$uh, py_sak_uh, tolerance = 1e-6)
+  expect_equal(unname(as.matrix(r_sak$peadj_table[, -1L])), unname(as.matrix(py_sak_pe[, -1L])), tolerance = 1e-12)
+  for (z in r_sak$zone_names) {
+    expect_equal(r_sak$forcings[[z]]$ptps, py_sak_ptps[[z]], tolerance = 1e-6)
+  }
+
+  # SNAI1: routing-only, 6-hour, Lag-K + Chanloss (no local forcing files)
+  r_sna = nwsrfs_run(file.path(py_data_dir, "SNAI1"), "results_por_01")
+  py_sna_sim = read_py_baseline(file.path(v110_dir, "sim_SNAI1.csv"))$sim
+  py_sna_cl = read.csv(file.path(v110_dir, "chanloss_SNAI1.csv"))
+
+  expect_false(r_sna$localflow_logic)
+  expect_true(r_sna$upflow_logic)
+  expect_true(r_sna$chanloss_logic)
+  expect_null(r_sna$uh)
+  expect_null(r_sna$peadj_table)
+  sna_rel = sum(abs(r_sna$sim - py_sna_sim)) / sum(abs(py_sna_sim))
+  cat(sprintf(
+    "SNAI1 live Python parity: total abs diff %.4f cfs over %d steps (normalized %.2e)\n",
+    sum(abs(r_sna$sim - py_sna_sim)),
+    length(py_sna_sim),
+    sna_rel
+  ))
+  expect_lt(sna_rel, 1e-6)
+  expect_equal(r_sna$chanloss_table$chanloss_adj, py_sna_cl$Chanloss_Adj, tolerance = 1e-12)
+})
 
 cat("All cross-package comparisons passed.\n")

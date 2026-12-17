@@ -557,7 +557,19 @@ test_that("nwsrfs_run supports optional SNOW-17 (rain-only) and routing-only con
   expect_error(nwsrfs_run(td, "results_por_02"), "timestamps")
   write.csv(nrkw1_upflow[["MFNW1"]][seq_len(n_sub), ], file.path(td, "upflow_MFNW1.csv"), row.names = FALSE)
 
-  # Routing-only basin with NO forcing files works across timesteps and supports update_pars()
+  # Local-flow run works without flow_daily_*.csv (optional daily observations)
+  unlink(file.path(td, "flow_daily_NRKW1.csv"))
+  run_ns_nodaily = nwsrfs_run(td, "results_por_02")
+  expect_null(run_ns_nodaily$daily_flow)
+  expect_equal(run_ns_nodaily$sim, run_ns$sim)
+
+  # Multiple flow_daily_*.csv files are still rejected as ambiguous
+  write.csv(nrkw1_daily_flow[1:10, ], file.path(td, "flow_daily_A.csv"), row.names = FALSE)
+  write.csv(nrkw1_daily_flow[1:10, ], file.path(td, "flow_daily_B.csv"), row.names = FALSE)
+  expect_error(nwsrfs_run(td, "results_por_02"), "Daily flow csv file is ambiguous")
+  unlink(c(file.path(td, "flow_daily_A.csv"), file.path(td, "flow_daily_B.csv")))
+
+  # Routing-only basin with NO forcing or daily flow files works across timesteps and supports update_pars()
   unlink(list.files(td, pattern = "^forcing_por_.*\\.csv$", full.names = TRUE))
   pars_route = nrkw1_pars[nrkw1_pars$type == "lagk", ]
   write.csv(pars_route, file.path(td, "results_por_02", "pars_optimal.csv"), row.names = FALSE)
@@ -565,6 +577,7 @@ test_that("nwsrfs_run supports optional SNOW-17 (rain-only) and routing-only con
   expect_false(run_route$localflow_logic)
   expect_null(run_route$snow17_logic)
   expect_null(run_route$forcings)
+  expect_null(run_route$daily_flow)
   expect_null(run_route$peadj_table)
   expect_null(run_route$uh)
   expect_true(run_route$upflow_logic)

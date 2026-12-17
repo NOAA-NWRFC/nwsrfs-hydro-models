@@ -31,9 +31,17 @@
   matches forcing and upflow filenames strictly to zone/reach names, requires
   `map_mm` and `mat_degc` in every local forcing file, verifies exact timestamp
   alignment between forcings and upflows, supports routing-only runs without
-  forcing files (ignoring legacy forcing files), supports `-999.0` default
-  climatology bounds in `fa_nwrfc()`, and handles snowless runs cleanly in
-  plotting helpers.
+  forcing files (ignoring legacy forcing files), makes `flow_daily_*.csv`
+  optional in `nwsrfs_run()` (returning `NULL` when omitted), supports `-999.0`
+  default climatology bounds in `fa_nwrfc()`, and handles snowless runs cleanly
+  in plotting helpers.
+* Enforce minimum 365-day spin-up input lengths in `sac_snow()` (`365 * 24 / dt_hours`
+  timesteps) and `consuse()` (`365` daily rows) before calling Fortran, align
+  `nwsrfs_run()` `consuse()` daily averaging with Python's complete-day
+  `utils._daily_mean()` convention (omitting trailing incomplete days rather
+  than carrying the final flow sample forward), and preserve leading zeros on
+  delayed-peak gamma unit hydrographs in `uh2p()` (matching the Fortran fix in
+  `uh_optim.f90` / `uh2p_get_scale.f90`).
 * Integrate `area_elev*.csv` precipitation typing via `rsnwelev()` into
   `nwsrfs_run()` and `update_pars()` (`ptps_logic`, `area_elev_logic`,
   `area_elev`), automatically excluding `ptps` from `fa_nwrfc()` adjustments

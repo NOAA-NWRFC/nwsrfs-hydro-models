@@ -316,6 +316,18 @@ sac_snow = function(dt_hours, forcing, pars, return_states = FALSE) {
 
   n_zones = length(forcing)
   sim_length = nrow(forcing[[1L]])
+  min_required_steps = as.integer(365L * (24L %/% dt_hours))
+  if (sim_length < min_required_steps) {
+    stop(
+      sprintf(
+        "sac_snow(): requires at least 1 full year of data (%d timesteps at %d-hour spacing) for model spin-up, got %d.",
+        min_required_steps,
+        dt_hours,
+        sim_length
+      ),
+      call. = FALSE
+    )
+  }
   zone_names = names(forcing)
   snow17_logic = .has_snow17_pars(pars)
 
@@ -545,37 +557,36 @@ format_states <- function(x) {
 #' y <- uh2p(2, 1, 6)
 #' x <- seq(dt, dt * length(y), by = dt)
 #' plot(x, y, t = "l")
-uh2p <- function(shape, scale, timestep, max_len = 1000) {
+uh2p = function(shape, scale, timestep, max_len = 1000) {
   # this code needs timestep in days
-  timestep <- timestep / 24
-  uh <- numeric(max_len)
-  toc <- log(gamma(shape) * scale)
-  # print(toc)
-  for (i in 1:max_len) {
-    top <- i * timestep / scale
-    tor <- (shape - 1) * log(top) - top - toc
-    uh[i] <- 0
+  timestep = timestep / 24
+  uh = numeric(max_len)
+  toc = log(gamma(shape) * scale)
+  peak_top = max(shape - 1, 0)
+  for (i in seq_len(max_len)) {
+    top = i * timestep / scale
+    tor = (shape - 1) * log(top) - top - toc
+    uh[i] = 0
     if (tor > -8.0) {
-      uh[i] <- exp(tor)
-    } else {
-      if (i > 1) {
-        uh[i] <- 0.0
-        max_len <- i
-        break
-      }
+      uh[i] = exp(tor)
+    } else if (i > 1L && top >= peak_top) {
+      uh[i] = 0.0
+      break
     }
   }
-  s <- sum(uh)
-  s <- ifelse(s == 0, 1.0e-5, s)
-  # turn it into a unit hydrograph (sums to 1)
-  uh <- uh / s
-  # dont return all the trailing zero values
-  first0 <- which(uh == 0)[1]
-  if (is.na(first0)) {
-    warning("UH may have been truncated, increase max_len.")
-    return(uh)
+  s = sum(uh)
+  if (s == 0) {
+    return(uh[1L])
   }
-  return(uh[1:(first0 - 1)])
+  # turn it into a unit hydrograph (sums to 1)
+  uh = uh / s
+  # trim only trailing zero values; keep leading zeros before the peak
+  nz = which(uh != 0)
+  last_nz = nz[length(nz)]
+  if (last_nz == max_len) {
+    warning("UH may have been truncated, increase max_len.")
+  }
+  uh[seq_len(last_nz)]
 }
 
 #' Create a 2 parameter gamma unit hydrograph with units cfs/in
@@ -1504,6 +1515,15 @@ consuse = function(input, pars, cfs = TRUE) {
     cu_zones = sort(unique(pars$zone[grepl("-CU", pars$zone)]))
   }
   sim_length = as.integer(nrow(input))
+  if (sim_length < 365L) {
+    stop(
+      sprintf(
+        "consuse(): requires at least 365 daily timesteps for return-flow storage spin-up, got %d.",
+        sim_length
+      ),
+      call. = FALSE
+    )
+  }
 
   cu_out = list()
   for (cu_zone in cu_zones) {

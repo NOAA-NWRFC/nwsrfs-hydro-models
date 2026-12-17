@@ -353,3 +353,76 @@ test_that("sac_snow() and fa_nwrfc() support optional SNOW-17 (rain-only SAC-SMA
   pars_sentinel$value[hi_idx] = 0.2
   expect_error(fa_nwrfc(6L, f_no_ptps, pars_sentinel), "map_lower_.*must be <=.*map_upper_")
 })
+
+
+test_that("sac_snow() and consuse() enforce minimum 365-day spin-up input length", {
+  data("nrkw1_forcing", package = "nwsrfsr")
+  data("nrkw1_pars", package = "nwsrfsr")
+  data("sfln2_pars", package = "nwsrfsr")
+
+  # 6-hour forcing: 365 days = 1460 steps; 1459 must fail cleanly before Fortran
+  f_short_6 = lapply(nrkw1_forcing, \(df) {
+    out = df[seq_len(1459L), ]
+    out$pet_mm = 0.5
+    out$etd_mm = 0.4
+    out
+  })
+  expect_error(sac_snow(6L, f_short_6, nrkw1_pars), "at least 1 full year.*1460")
+
+  # 24-hour forcing: 364 days must fail; 365 days must succeed
+  idx_24 = seq(1L, 365L * 4L, by = 4L)
+  f_365_24 = lapply(nrkw1_forcing, \(df) {
+    out = df[idx_24, ]
+    out$pet_mm = 1.5
+    out$etd_mm = 1.2
+    rownames(out) = NULL
+    out
+  })
+  expect_error(sac_snow(24L, lapply(f_365_24, \(df) df[seq_len(364L), ]), nrkw1_pars), "365")
+  expect_no_error(sac_snow(24L, f_365_24, nrkw1_pars))
+
+  # consuse(): 364 daily rows must fail; 365 daily rows must succeed
+  dts_365 = seq(as.Date("2019-01-01"), by = "1 day", length.out = 365L)
+  cu_365 = data.frame(
+    year = as.integer(format(dts_365, "%Y")),
+    month = as.integer(format(dts_365, "%m")),
+    day = as.integer(format(dts_365, "%d")),
+    pet = rep(2.0, 365L),
+    flow = rep(50.0, 365L)
+  )
+  expect_error(consuse(cu_365[seq_len(364L), ], sfln2_pars, cfs = TRUE), "at least 365 daily")
+  expect_no_error(consuse(cu_365, sfln2_pars, cfs = TRUE))
+})
+
+
+test_that("uh2p() and uh_ordinates() preserve delayed rising-limb ordinates before the peak", {
+  # Delayed peak: shape = 3, scale = 6 days, dt = 3 hours (first 2 ordinates <= exp(-8))
+  u_r = uh2p(3, 6, 3, max_len = 1000L)
+  t_days = seq_len(1000L) * 3 / 24
+  dens = dgamma(t_days, shape = 3, scale = 6)
+  dens[dens <= exp(-8)] = 0
+  last_nz = tail(which(dens > 0), 1L)
+  expected = dens[seq_len(last_nz)] / sum(dens)
+
+  expect_true(all(u_r[1:2] == 0))
+  expect_equal(which.max(u_r), which.max(expected))
+  expect_equal(u_r, expected, tolerance = 1e-12)
+  expect_equal(sum(u_r), 1, tolerance = 1e-12)
+
+  # Matches Fortran uh_ordinates() on the same parameters
+  pars_delayed = data.frame(
+    p_name = c("zone_area_Z-1", "unit_shape_Z-1", "unit_scale_Z-1"),
+    name = c("zone_area", "unit_shape", "unit_scale"),
+    type = "uh",
+    zone = "Z-1",
+    value = c(100, 3, 6)
+  )
+  u_f = uh_ordinates(pars_delayed, dt_hours = 3L)[["Z-1"]]
+  expect_equal(u_f / sum(u_f), expected, tolerance = 1e-12)
+
+  # Duration-based scale solver reaches a delayed peak (shape = 3, toc = 900 hr at 1 hr)
+  sc = uh2p_get_scale(3, 900, 1)
+  u_long = uh2p(3, sc, 1, max_len = 1000L)
+  expect_equal(length(u_long), 901L)
+  expect_true(u_long[1L] == 0)
+})

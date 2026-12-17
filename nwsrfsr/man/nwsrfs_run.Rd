@@ -50,7 +50,10 @@ must match the SAC-SMA zone names in \code{pars_optimal.csv}. Upstream reaches
 require one \verb{upflow_<reach>.csv} per Lag-K reach in \code{pars_optimal.csv}.
 Routing-only runs (no SAC-SMA zones in \code{pars_optimal.csv}) use the timestamps
 from \code{upflow_*.csv}, ignore any \code{forcing_por_*.csv} files, and do not require
-precipitation typing. Daily observations (\code{flow_daily_*.csv}) remain required.
+precipitation typing. Daily (\code{flow_daily_*.csv}) and instantaneous
+(\code{flow_instantaneous_*.csv}) observation files are optional in all
+configurations and are returned as \code{NULL} when omitted; providing more than
+one file of either type raises an error.
 }
 
 \subsection{Optional SNOW-17}{
