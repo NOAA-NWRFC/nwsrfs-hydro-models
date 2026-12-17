@@ -32,7 +32,14 @@ Time-series plotting
 * Add private helpers for supplied axes validation and the known flow/bias
   layout, with stable ``flow`` and ``bias`` keys for future monthly/annual
   performance recipes. Preserve supplied axes identities, layouts and sharing;
-  document custom layouts using Matplotlib. Canned recipes remain unimplemented.
+  document custom layouts using Matplotlib. Monthly/annual performance recipes remain unimplemented.
+
+* Add UH, ADC and LAG-K lookup plotting recipes with zone/reach selection,
+  supplied axes, known unit conversions and optional per-zone/reach panels.
+  Opt-in upstream-flow density uses Gaussian KDE with Scott bandwidth and a fixed
+  256-point selected-range grid; invalid density inputs fail before drawing.
+  ``flow_quantiles`` sets each reach's discharge limits from its upstream samples;
+  the default (0, 1) uses the full selected range for that reach.
 
 Simulation workflow
 ~~~~~~~~~~~~~~~~~~~

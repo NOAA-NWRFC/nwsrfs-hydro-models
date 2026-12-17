@@ -157,6 +157,8 @@ all_package_files = files(
   'nwsrfs_py/_plot_sources.py',
   'nwsrfs_py/_plot_prepare.py',
   'nwsrfs_py/_plot_layout.py',
+  'nwsrfs_py/_plot_curve_prepare.py',
+  'nwsrfs_py/_plot_render.py',
   
   # Wrapper files
   'nwsrfs_py/wrapper/__init__.py',

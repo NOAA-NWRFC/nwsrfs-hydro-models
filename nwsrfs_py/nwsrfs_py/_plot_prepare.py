@@ -1,4 +1,9 @@
-"""Pure private preparation for registered plotting sources; no rendering."""
+"""Prepare registered time series for plotting.
+
+Select columns and periods, aggregate with coverage checks, and organize
+values into chronological series, trailing windows, or seasonal cycles.
+Shared helpers also handle period selection and display-unit conversion.
+"""
 
 from dataclasses import dataclass
 from numbers import Integral

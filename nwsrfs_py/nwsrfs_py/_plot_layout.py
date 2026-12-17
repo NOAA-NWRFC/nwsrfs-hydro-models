@@ -1,4 +1,8 @@
-"""Small private axes helpers for known recipes; no rendering or analysis."""
+"""Resolve Matplotlib axes for the supported plot layouts.
+
+Validate caller-supplied axes or create the default layout for a recipe.
+Return the axes used for each panel so the renderer can draw into them.
+"""
 
 from collections.abc import Mapping
 
@@ -41,7 +45,7 @@ def _validate_axes(axes, required, *, ax=None):
     axes : collections.abc.Mapping or None
         Caller-owned mapping from required panel names to Axes. Extra keys are
         ignored so a recipe can occupy part of a larger caller-owned layout.
-    required : tuple of str
+    required : tuple of hashable keys
         Recipe-owned panel keys in return order, not a public layout specification.
     ax : object, optional
         Unsupported single-panel destination; detects misuse or conflicting inputs.
@@ -62,7 +66,7 @@ def _validate_axes(axes, required, *, ax=None):
         raise TypeError("axes must be a mapping from required panel keys to Axes")
     missing = [key for key in required if key not in axes]
     if missing:
-        raise ValueError(f"axes is missing required panel keys: {', '.join(missing)}")
+        raise ValueError(f"axes is missing required panel keys: {', '.join(map(str, missing))}")
     from matplotlib.axes import Axes
     selected = {key: axes[key] for key in required}
     for key, value in selected.items():
@@ -97,3 +101,70 @@ def _flow_bias_axes(*, axes=None, ax=None):
     import matplotlib.pyplot as plt
     _, panels = plt.subplots(2, 1, sharex=True, height_ratios=(2, 1))
     return {"flow": panels[0], "bias": panels[1]}
+
+
+def _zone_curve_axes(zones, *, ax=None, axes=None, facets=False, sharex=False):
+    """Return overlay or per-zone destinations for UH/ADC, preserving supplied axes.
+
+    Parameters
+    ----------
+    zones : sequence
+        Validated selected zone names, defining required facet keys and row order.
+    ax, axes : Axes or mapping, optional
+        Overlay destination or per-zone destinations; mutually exclusive.
+    facets : bool, default False
+        Request separate zone panels. A supplied axes mapping also enables facets.
+    sharex : bool, default False
+        Share x only when creating new facet panels; supplied axes are unchanged.
+
+    Returns
+    -------
+    tuple
+        Destination mapping and whether it is faceted. Overlay uses the None key;
+        facets use selected zone names. No figure is created on invalid input.
+    """
+    if not isinstance(facets, bool):
+        raise TypeError('facets must be bool')
+    faceted = facets or axes is not None
+    if not faceted:
+        return {None: _single_axes(ax)}, False
+    selected = _validate_axes(axes, tuple(zones), ax=ax)
+    if selected is not None:
+        return selected, True
+    import matplotlib.pyplot as plt
+    _, panels = plt.subplots(len(zones), 1, squeeze=False, sharex=sharex)
+    return {zone: panels[i, 0] for i, zone in enumerate(zones)}, True
+
+
+def _lagk_axes(reaches, *, density=False, ax=None, axes=None):
+    """Return fixed lag/K/(density) columns, one row per selected reach.
+
+    Single-reach mappings use panel names; multi-reach mappings use (reach, panel)
+    tuples. New axes share x within each panel column and discharge y within
+    each reach row; supplied sharing is untouched.
+
+    Parameters
+    ----------
+    reaches : sequence
+        Validated selected reach names in row order.
+    density : bool, default False
+        Include the third density column when requested by the recipe.
+    ax : object, optional
+        Rejected single-panel selector, used only to diagnose incompatible inputs.
+    axes : mapping, optional
+        Supplied destinations using panel or (reach, panel) keys.
+
+    Returns
+    -------
+    dict
+        Required keys mapped to original or newly created Axes objects.
+    """
+    panels = ('lag', 'k', 'density') if density else ('lag', 'k')
+    keys = tuple(panel if len(reaches) == 1 else (reach, panel)
+                 for reach in reaches for panel in panels)
+    selected = _validate_axes(axes, keys, ax=ax)
+    if selected is not None:
+        return selected
+    import matplotlib.pyplot as plt
+    _, grid = plt.subplots(len(reaches), len(panels), sharex='col', sharey='row', squeeze=False)
+    return {key: panel for key, panel in zip(keys, grid.ravel())}

@@ -3,7 +3,8 @@ Time-series plots and source catalog
 
 ``AdjustQ``, ``NwsrfsRun``, and ``Evaluation`` expose a thin ``.plot`` accessor.
 Use ``timeseries()`` to draw registered sources as lines, points or bars.
-Canned recipes are reserved for later releases. Source discovery works without
+Lookup recipes ``unit_hydrograph()``, ``adc()`` and ``lagk()`` are also available;
+other canned recipes are reserved for later releases. Source discovery works without
 Matplotlib; install the optional dependency to draw plots::
 
     pip install 'nwsrfspy[plot]'
@@ -19,8 +20,8 @@ Discover sources without computing model outputs::
 ``available()`` returns a fresh DataFrame with identifiers, descriptions, data and
 index kinds, native units, temporal semantics, timestamp convention, default
 reducer, label, style, known columns, availability/reason, and relevant planned
-recipes. The ``timeseries`` recipe is implemented; other recipe names describe
-intended future consumers.
+recipes. The time-series and UH/ADC/LAG-K recipes are implemented; other recipe names
+describe intended future consumers.
 Unknown columns are ``None``. The catalog reads only explicit stored configuration
 and input-presence information; it does not calculate outputs to discover columns.
 Inactive model sources remain listed and raise an informative error when selected.
@@ -373,9 +374,9 @@ layout configuration schema.
 Known canned layout contract
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-Private layout helpers are available for later recipes. This step does not add
-public canned plotting methods or their numerical preparation APIs. The reserved
-keys for monthly and annual performance recipes are:
+Private layout helpers reserve the following keys for future monthly and annual
+performance recipes. Those public methods and their numerical preparation APIs
+remain unimplemented:
 
 .. list-table:: Stable performance-panel keys
    :header-rows: 1
@@ -405,5 +406,147 @@ raise before axes creation or drawing. Each later recipe defines its remaining
 keys and any zone/reach facets within its own implementation step. Monthly and
 annual recipes still require the separate paired-summary work before rendering.
 
+Lookup recipes
+--------------
+
+These methods on ``NwsrfsRun.plot`` consume registered lookup sources without
+changing model calculations. Unknown/inactive sources and invalid density inputs
+raise before drawing. Lookup curves do not use time-series resampling or cycles.
+
+.. list-table:: Sources and coordinates
+   :header-rows: 1
+
+   * - Method
+     - Registered sources
+     - Coordinates and conversions
+   * - ``unit_hydrograph``
+     - ``uh``
+     - Elapsed hours on x; cfs/in or metric cms/mm on y
+   * - ``adc``
+     - ``adc_table``
+     - AESC fraction on x, normalized SWE (SWE/AI) on y; dimensionless
+   * - ``lagk``
+     - ``lagk_table`` and ``upflow`` (limits and optional density)
+     - Lag/K hours on x, cfs or metric cms discharge on y;
+       optional inverse-discharge density on x
+
+For UH and LAG-K, ``unit_system=None`` preserves verified native units;
+``"english"`` uses native English units and ``"metric"`` converts discharge/depth
+ordinates.
+UH elapsed time and LAG-K lag/K values stay in native hours.
+ADC coordinates are dimensionless and have no
+unit-conversion option. No unknown units
+are inferred from values or column names.
+
+Unit hydrographs and depletion curves
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+Pass ``zone`` as a name or sequence; omission overlays all existing table columns.
+For a shared UH, select its actual shared column name from ``run.uh.columns``,
+not an individual SAC zone. UH padded NaNs after the last valid ordinate are
+omitted per zone; internal missing values remain gaps, never zero tails::
+
+    run = NwsrfsRun.load_example("NRKW1")
+    ax = run.plot.unit_hydrograph(unit_system="metric")
+
+    fig, ax = plt.subplots()
+    run.plot.adc(zone=run.zone_names[0], ax=ax)
+
+``adc()`` always plots dimensionless AESC on x and normalized SWE (SWE/AI) on y.
+It selects snow-zone names from the final level of its existing MultiIndex
+columns and does not recompute or transpose the curve.
+
+Newly created ADC facets share the x-axis and use figure-level x and y labels.
+Their y-scales remain independent. Supplied axes retain caller-defined labels
+and sharing.
+
+Both methods accept ``ax`` and return that Axes for overlays. ``facets=True``
+creates one panel per selected zone. Newly created UH facets share their x-axis
+and add the default elapsed-time label only to the bottom panel. A single
+figure-level y-axis label describes all newly created UH facets, while their
+y-scales remain independent;
+a supplied ``axes`` mapping preserves its existing sharing and also enables
+facets, using selected zone names as stable keys::
+
+    zones = list(run.uh.columns)
+    fig, panels = plt.subplots(len(zones), 1, squeeze=False)
+    axes = {zone: panels[i, 0] for i, zone in enumerate(zones)}
+    returned = run.plot.unit_hydrograph(zone=zones, axes=axes)
+    assert returned[zones[0]] is axes[zones[0]]
+
+LAG-K and optional density
+~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+``reach`` accepts a name or sequence, defaulting to all routing reaches. A single
+reach uses axes keys ``lag``, ``k`` and, when requested, ``density``. Multiple
+reaches use tuple keys ``(reach, panel)``. Default geometry is one row per reach,
+with x shared within each panel column and discharge y shared within each row.
+Lag and K keep separate horizontal scales. Newly created layouts use one
+figure-level discharge label, with x-axis labels only on the bottom row. Supplied
+axes retain their geometry, sharing and caller-defined labels; a lone ``ax`` is
+rejected::
+
+    reach = run.upflow_names[0]
+    axes = run.plot.lagk(reach=reach)  # Flow limits without density estimation.
+
+    fig, panels = plt.subplots(1, 3, sharey=True)
+    axes = dict(zip(("lag", "k", "density"), panels))
+    returned = run.plot.lagk(
+        reach=reach, density=True, axes=axes, unit_system="metric",
+        time_slice=slice("2000-01-01", "2000-12-31"),
+    )
+    assert returned["density"] is axes["density"]
+
+``flow_quantiles=(0, 1)`` sets each reach's discharge range using its own valid
+upstream-flow samples from the selected period. The default uses that reach's
+minimum and maximum. For example::
+
+    axes = run.plot.lagk(
+        reach=run.upflow_names[:2], flow_quantiles=(0.1, 0.9),
+        time_slice=slice("2000-01-01", "2000-12-31"),
+    )
+
+This uses the 10th and 90th **non-exceedance** percentiles of each reach's
+retained samples, calculated with linear interpolation. Samples are equally weighted; missing values
+are omitted and infinities are rejected. Limits are calculated in display units
+and applied to every panel for that reach, including supplied axes, overriding
+existing y limits. Supplied axes with different reach limits must not share y.
+Other supplied settings are preserved. Probabilities must be increasing within
+[0, 1]; no valid observations or coincident resulting bounds raise before drawing.
+The limits do not change lookup values, KDE fitting samples or KDE normalization.
+
+Density is opt-in: ``density=False`` does not fit an estimator. Upstream
+observations are still read to calculate reach-specific discharge limits. ``density=True`` fits ``scipy.stats.gaussian_kde`` with default
+Scott bandwidth on equally weighted valid samples for each selected reach and
+period. Missing values are omitted; infinities, fewer than two valid samples,
+nonfinite/nonpositive sample variance, or estimator failures raise a reach-specific
+error before any selected reach is drawn. No alternate estimator or silent
+fallback is used. Irregular samples are not duration-weighted or interpolated.
+``time_slice`` and ``water_year`` select upstream samples for both limits and
+optional density, including when ``density=False``. Lookup coordinates remain
+unchanged; the shared limits control their visible range.
+
+Density uses a fixed internal **256-point grid** from the selected minimum to
+maximum flow, inclusive. Gaussian tails extend beyond that displayed range,
+possibly below zero near low flows. Their absence from the displayed curve does
+not mean the density is zero there. No boundary correction or cropped-curve
+renormalization is performed. Fitting in converted discharge units ensures the
+x-axis density has reciprocal units, such as ``1/(cms)``: when the flow grid is
+multiplied by a conversion factor, density ordinates are divided by that factor.
+Kernel, bandwidth, weights and grid configuration are not public options.
+
+All three recipes assign distinct default colors by zone or reach using the
+full lookup inventory order, so subsets, reordered selections and facets keep
+the same identities. LAG-K uses the same reach color for lag, K and density.
+Colors start with the active Matplotlib cycle and extend with unique hues for
+larger inventories. An explicit ``color=`` (or ``c=``) overrides every curve in
+the call; use separate calls to customize individual identities.
+
+All three recipes accept call-wide line styles, preserve existing artists,
+sharing, titles and limits, and supply known axis labels only when blank. They
+return actual Axes objects without showing/saving or changing global styles.
+Supplied maps must contain distinct required Axes; extra unrelated keys remain
+untouched. Use separate calls on supplied axes for individual curve styles.
+
 .. autoclass:: nwsrfs_py.plots.PlotAccessor
-   :members: available, timeseries
+   :members: available, timeseries, unit_hydrograph, adc, lagk

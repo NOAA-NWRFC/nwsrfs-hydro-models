@@ -1,4 +1,8 @@
-"""Private, controlled plotting adapters. No rendering or model-output caches."""
+"""Register plotting sources and resolve them against a model or evaluation.
+
+Source definitions describe names, units, labels, and plotting defaults.
+Adapters report availability and retrieve the corresponding data on demand.
+"""
 
 from collections.abc import Sequence
 from dataclasses import asdict, dataclass, field

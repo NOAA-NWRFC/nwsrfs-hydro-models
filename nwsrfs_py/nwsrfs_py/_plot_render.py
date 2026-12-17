@@ -1,0 +1,204 @@
+"""Render prepared curves and manage shared Matplotlib styling.
+
+Draw zone curves on their assigned axes, apply line styles and colors, and
+manage axis labels and legends for the plotting methods.
+"""
+
+
+def _legend(ax):
+    """Update the legend in place, retaining distinct full labels.
+
+    Parameters
+    ----------
+    ax : matplotlib.axes.Axes
+        Axes whose labeled artists and existing legend entries are combined.
+        The first handle found for each full label is retained.
+
+    Returns
+    -------
+    None
+    """
+    handles, labels = ax.get_legend_handles_labels()
+    previous = ax.get_legend()
+    options = {}
+    if previous is not None:
+        # Include caller-created proxy entries as well as labeled axes artists.
+        handles = list(previous.legend_handles) + handles
+        labels = [text.get_text() for text in previous.get_texts()] + labels
+        options = {"loc": previous._loc, "title": previous.get_title().get_text(),
+                   "title_fontproperties": previous.get_title().get_fontproperties(),
+                   "frameon": previous.get_frame_on(), "ncols": previous._ncols}
+        if previous.get_texts():
+            options["prop"] = previous.get_texts()[0].get_fontproperties()
+        frame = previous.get_frame()
+        options.update(framealpha=frame.get_alpha(), facecolor=frame.get_facecolor(),
+                       edgecolor=frame.get_edgecolor(),
+                       markerscale=previous.markerscale, numpoints=previous.numpoints,
+                       scatterpoints=previous.scatterpoints,
+                       borderpad=previous.borderpad, labelspacing=previous.labelspacing,
+                       handlelength=previous.handlelength, handleheight=previous.handleheight,
+                       handletextpad=previous.handletextpad,
+                       borderaxespad=previous.borderaxespad,
+                       columnspacing=previous.columnspacing)
+        if previous._bbox_to_anchor is not None:
+            from matplotlib.transforms import IdentityTransform
+            options.update(bbox_to_anchor=previous.get_bbox_to_anchor(),
+                           bbox_transform=IdentityTransform())
+    unique = {}
+    for handle, label in zip(handles, labels):
+        if label and not label.startswith("_"):
+            unique.setdefault(label, handle)
+    if unique:
+        ax.legend(list(unique.values()), list(unique), **options)
+
+
+def _curve_style(source, overrides):
+    """Validate line styles on an unattached artist before drawing.
+
+    Parameters
+    ----------
+    source : _Source
+        Descriptor providing default line properties.
+    overrides : dict
+        Caller-supplied Matplotlib Line2D properties, including aliases.
+
+    Returns
+    -------
+    dict
+        Validated line properties with caller values taking precedence.
+    """
+    from matplotlib.lines import Line2D
+    from matplotlib.cbook import normalize_kwargs
+    properties = {**dict(source.style), **normalize_kwargs(overrides, Line2D)}
+    if any(k in properties for k in ('label', 'axes', 'figure', 'data')):
+        raise ValueError('recipe labels and destinations are supplied by the recipe')
+    Line2D([], [], **properties)
+    return properties
+
+
+def _curve_labels(ax, xlabel, ylabel):
+    """Fill in blank axis labels in place.
+
+    Parameters
+    ----------
+    ax : matplotlib.axes.Axes
+        Destination for the labels.
+    xlabel, ylabel : str or None
+        Default text for the corresponding axis. None leaves that label alone.
+
+    Returns
+    -------
+    None
+    """
+    if xlabel is not None and not ax.get_xlabel():
+        ax.set_xlabel(xlabel)
+    if ylabel is not None and not ax.get_ylabel():
+        ax.set_ylabel(ylabel)
+
+
+def _curve_colors(identities):
+    """Assign distinct colors in full table order, independent of selection order.
+
+    Start with the active Matplotlib color cycle; extend it with unique hues for
+    larger inventories. Read styles without changing global rcParams.
+
+    Parameters
+    ----------
+    identities : sequence
+        All zone or reach keys in lookup-table order.
+
+    Returns
+    -------
+    dict
+        Mapping from zone or reach keys to RGBA color tuples.
+    """
+    from matplotlib import rcParams
+    from matplotlib.colors import to_rgba, hsv_to_rgb
+    palette = list(dict.fromkeys(to_rgba(color) for color in
+                                rcParams['axes.prop_cycle'].by_key().get('color', [])))
+    index = 0
+    while len(palette) < len(identities):
+        color = (*hsv_to_rgb(((index * .61803398875) % 1, .65, .8)), 1.)
+        if color not in palette:
+            palette.append(color)
+        index += 1
+    return dict(zip(identities, palette))
+
+
+def _identity_style(properties, overrides, color):
+    """Choose the line properties for a zone or reach.
+
+    Parameters
+    ----------
+    properties : dict
+        Validated line properties combining source defaults and caller overrides.
+    overrides : dict
+        Original caller options, checked for an explicit color or c alias.
+    color : tuple
+        Default RGBA color assigned to this zone or reach.
+
+    Returns
+    -------
+    dict
+        Original properties if the caller chose a color, otherwise a copy with
+        the zone or reach color applied.
+    """
+    return properties if 'color' in overrides or 'c' in overrides else {**properties, 'color': color}
+
+
+def _draw_zone_curves(source, prepared, *, ax, axes, facets, style, identities,
+                      sharex=False, shared_xlabel=False):
+    """Render prepared UH or ADC curves into zone destinations.
+
+    Parameters
+    ----------
+    source : _Source
+        Descriptor supplying the source label and default line style.
+    prepared : tuple
+        Mapping from zone to (x, y) arrays, followed by the x and y axis labels.
+    ax : matplotlib.axes.Axes or None
+        Destination for overlay mode.
+    axes : mapping or None
+        Supplied facet destinations keyed by zone. Mutually exclusive with ax.
+    facets : bool
+        Draw each zone on a separate panel. Supplying axes also enables facets.
+    style : dict
+        Caller-supplied line property overrides.
+    identities : sequence
+        Full lookup-table zone order used to assign stable colors.
+    sharex : bool, default False
+        Share x on new facets and use a shared figure-level y label. The default
+        x label goes on the final zone panel unless a figure-level label is used.
+    shared_xlabel : bool, default False
+        Use a figure-level x label for newly created facets.
+
+    Returns
+    -------
+    matplotlib.axes.Axes or dict
+        Overlay axes, or the mapping from selected zones to their actual Axes.
+    """
+    from ._plot_layout import _zone_curve_axes
+    curves, xlabel, ylabel = prepared
+    properties = _curve_style(source, style)
+    colors = _curve_colors(identities)
+    destinations, faceted = _zone_curve_axes(list(curves), ax=ax, axes=axes,
+                                            facets=facets, sharex=sharex)
+    # A newly created facet figure belongs entirely to this recipe, so one
+    # figure-level label can describe every panel without affecting caller axes.
+    shared_ylabel = faceted and sharex and axes is None
+    figure_xlabel = faceted and shared_xlabel and axes is None
+    for zone, (x, y) in curves.items():
+        target = destinations[zone if faceted else None]
+        target.plot(x, y, label=f'{source.label} — {zone}',
+                    **_identity_style(properties, style, colors[zone]))
+        # Shared-x facets use a bottom-panel label unless a figure label is requested.
+        # Leave caller-provided labels intact, including on supplied upper panels.
+        panel_xlabel = None if figure_xlabel or (faceted and sharex and zone != next(reversed(curves))) else xlabel
+        _curve_labels(target, panel_xlabel, None if shared_ylabel else ylabel)
+    if shared_ylabel:
+        next(iter(destinations.values())).figure.supylabel(ylabel)
+    if figure_xlabel:
+        next(iter(destinations.values())).figure.supxlabel(xlabel)
+    for target in destinations.values():
+        _legend(target)
+    return destinations if faceted else destinations[None]
