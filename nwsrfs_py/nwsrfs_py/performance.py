@@ -1,4 +1,4 @@
-"""Grouped evaluation, paired calendar summaries, and streamflow metrics.
+"""Grouped evaluation, paired calendar summaries, cumulative volumes, and metrics.
 
 See :doc:`performance_references` for the publications behind these formulas.
 """
@@ -16,7 +16,7 @@ __all__ = ["Metric", "Groupings", "Evaluation"]
 _DEFAULT_QUANTILES = (0, 50, 80, 90, 95, 100)
 
 
-def _summary_grid(index, timestep):
+def _evaluation_grid(index, timestep):
     """Determine sampling cadence and phase for complete-period coverage.
 
     Parameters
@@ -45,7 +45,7 @@ def _summary_grid(index, timestep):
         try:
             step = pd.Timedelta(index.freq.nanos, unit="ns")
         except ValueError as exc:
-            raise ValueError("summary coverage requires a fixed timestep") from exc
+            raise ValueError("evaluation coverage requires a fixed timestep") from exc
     elif len(index) > 1:
         wall_gaps = wall[1:] - wall[:-1]
         gaps = wall_gaps if (wall_gaps % day == pd.Timedelta(0)).all() else index[1:] - index[:-1]
@@ -57,7 +57,7 @@ def _summary_grid(index, timestep):
     clock = wall if step % day == pd.Timedelta(0) else index
     phase = clock[0].value % step.value
     if (clock.as_unit("ns").asi8 % step.value != phase).any():
-        raise ValueError("summary timestamps must lie on one regular grid; supply timestep if needed")
+        raise ValueError("evaluation timestamps must lie on one regular grid; supply timestep if needed")
     return step, phase
 
 
@@ -107,8 +107,71 @@ def _summary_bias(summary):
     return 100 * (summary["mean_simulated"] - observed).div(observed.where(observed != 0))
 
 
+def _volume_daily_pairs(data, flow_semantics, timestep):
+    """Form daily means on jointly valid sampling windows.
+
+    Parameters
+    ----------
+    data : pandas.DataFrame
+        Aligned observed and simulated rates with a DatetimeIndex, in
+        observation–simulation column order.
+    flow_semantics : {"daily_mean", "instantaneous"}
+        Interpretation of the aligned rates.
+    timestep : str or pandas.Timedelta or None
+        Fixed instantaneous sampling interval or None to infer it.
+
+    Returns
+    -------
+    tuple of (pandas.DataFrame, pandas.Series, int)
+        Daily paired rates, counts of valid matched samples per day, and
+        the number of samples expected in each day. Timestamp-incomplete
+        instantaneous boundary days are omitted.
+    """
+    from ._utils import _daily_mean, _integer_hours
+
+    index = data.index
+    paired = data.where(data.notna().all(axis=1), axis=0)
+    if flow_semantics == "daily_mean":
+        if not index.equals(index.normalize()):
+            raise ValueError("daily mean flows must be labeled at local midnight")
+        if len(index):
+            days = pd.date_range(index[0], index[-1], freq="D", name=index.name)
+            paired = paired.reindex(days)
+        return paired, paired.iloc[:, 0].notna().astype("int64"), 1
+
+    if len(index) < 2:
+        return paired.iloc[:0], pd.Series(index=index[:0], dtype="int64"), 1
+    step, _ = _evaluation_grid(index, timestep)
+    if step % pd.Timedelta(hours=1):
+        raise ValueError("instantaneous timestep must be a whole number of hours that divides 24")
+    hours = _integer_hours(step // pd.Timedelta(hours=1), "instantaneous timestep")
+    day = pd.Timedelta(days=1)
+    grid = pd.date_range(index[0], index[-1], freq=step, name=index.name)
+    wall = grid.tz_localize(None)
+    if ((wall[1:] - wall[:-1] != step) | (grid[1:] - grid[:-1] != step)).any():
+        raise ValueError("instantaneous volume requires UTC or a fixed offset across the record")
+    paired = paired.reindex(grid)
+
+    if step == day:
+        if not grid.equals(grid.normalize()):
+            raise ValueError("24-hour instantaneous samples must be at local midnight")
+        # A 24-hour instantaneous window needs both endpoints, whereas the
+        # daily-mean helper treats a 24-hour input value as a daily mean.
+        valid = paired.iloc[:, 0].notna().astype("int64")
+        counts = valid + valid.shift(-1, fill_value=0)
+        means = paired * 0.5 + paired.shift(-1) * 0.5
+        return means.iloc[:-1], counts.iloc[:-1], 2
+
+    samples_per_day = int(24 // hours)
+    expected = samples_per_day + int((grid == grid.normalize()).any())
+    if len(grid) < samples_per_day:
+        return paired.iloc[:0], pd.Series(index=grid[:0], dtype="int64"), expected
+    means, counts = _daily_mean(paired, return_counts=True)
+    return means, counts.iloc[:, 0], expected
+
+
 class Evaluation:
-    """Evaluate aligned streamflow pairs and summarize complete calendar periods.
+    """Evaluate aligned flow pairs, summarize calendar periods, and integrate volumes.
 
     Parameters
     ----------
@@ -231,7 +294,7 @@ class Evaluation:
         if not data.empty:
             if timestep is None and semantics == "daily_mean":
                 timestep = pd.Timedelta(days=1)
-            step, phase = _summary_grid(data.index, timestep)
+            step, phase = _evaluation_grid(data.index, timestep)
             expected = _summary_expected(starts, period, step, phase)
 
         if period == "water_year":
@@ -308,6 +371,102 @@ class Evaluation:
         summary.attrs["units"] = {**monthly.attrs["units"], "n_used": "1",
                                   "n_periods": "1", "n_periods_expected": "1"}
         return summary
+
+    def cumulative_volume(self, *, time_slice=None, volume_unit="cfs-days",
+                          flow_semantics=None, flow_unit=None, timestep=None):
+        """Integrate paired daily discharge and accumulate volume and error.
+
+        Integrate both series over the same complete days. Cumulative values
+        sum eligible days within the selection. Missing days show NaN and the
+        next eligible day resumes from the last valid total.
+
+        Parameters
+        ----------
+        time_slice : slice, optional
+            Select output day-start labels before accumulation, inclusive of
+            date-only end strings. Form daily means before applying this slice
+            so neighboring samples can complete a selected day.
+        volume_unit : {"cfs-days", "acre-ft", "m3"}, default "cfs-days"
+            Unit for all daily and cumulative volumes and signed errors.
+        flow_semantics : {"daily_mean", "instantaneous"}, optional
+            Temporal meaning of directly supplied rates. For evaluations
+            created from a run, use the known semantics of the aligned pairs.
+        flow_unit : {"cfs", "cms"}, optional
+            Units of both directly supplied rate columns. For run evaluations,
+            the native unit is cfs.
+        timestep : str or pandas.Timedelta, optional
+            Native instantaneous sampling interval, such as "6h", when cadence
+            cannot be inferred reliably. Use whole-hour intervals dividing 24.
+            Daily mean inputs already represent calendar days.
+
+        Returns
+        -------
+        pandas.DataFrame
+            Day-start DatetimeIndex named ``date`` in the input timezone.
+            ``n`` and ``n_expected`` count matched and expected samples per
+            day, including shared midnight endpoints where applicable.
+            ``coverage`` is their ratio. Daily columns are ``observed_volume``,
+            ``simulated_volume``, and ``volume_error``. Cumulative columns are
+            ``cumulative_observed``, ``cumulative_simulated``, and
+            ``cumulative_error``. Both errors are simulation minus observation.
+            A cumulative value includes the entire day at its label and all
+            earlier eligible days in the selection.
+            ``attrs["units"]`` records the units for each column.
+
+        Notes
+        -----
+        Daily means are multiplied by the elapsed length of their calendar
+        days. Instantaneous subdaily rates use the existing daily-mean
+        convention, including weighted midnight endpoints or complete
+        phase-offset days, on a grid without daylight-saving changes.
+        Twenty-four-hour instantaneous rates require midnight endpoints
+        and are integrated with the trapezoidal rule. Incomplete outer
+        instantaneous days due to record extent are omitted. Missing
+        timestamps and incomplete pairs within represented days reduce
+        coverage and leave both daily volumes missing.
+        """
+        rate_to_cfs = {"cfs": 1.0, "cms": 1 / 0.028316846592}
+        cfs_day_to_volume = {"cfs-days": 1.0, "acre-ft": 86400 / 43560,
+                             "m3": 86400 * 0.028316846592}
+        if volume_unit not in cfs_day_to_volume:
+            raise ValueError("volume_unit must be 'cfs-days', 'acre-ft', or 'm3'")
+        known_semantics = getattr(self, "_plot_flow_semantics", None)
+        if known_semantics is not None:
+            if flow_semantics not in (None, known_semantics) or flow_unit not in (None, "cfs"):
+                raise ValueError("flow semantics and units must match the run evaluation")
+            flow_semantics, flow_unit = known_semantics, "cfs"
+        if flow_semantics not in ("daily_mean", "instantaneous"):
+            raise ValueError("flow_semantics must be 'daily_mean' or 'instantaneous'")
+        if flow_unit not in rate_to_cfs:
+            raise ValueError("flow_unit must be 'cfs' or 'cms'")
+        if flow_semantics == "daily_mean" and timestep is not None:
+            raise ValueError("timestep applies only to instantaneous flows")
+        if time_slice is not None and (not isinstance(time_slice, slice) or time_slice.step is not None):
+            raise ValueError("time_slice must be a date slice without a step")
+
+        pairs = self.data.astype(float)
+        pairs.columns = ["observed_volume", "simulated_volume"]
+        daily, n, expected = _volume_daily_pairs(pairs, flow_semantics, timestep)
+        duration = pd.Series((daily.index + pd.DateOffset(days=1) - daily.index)
+                             / pd.Timedelta(days=1), index=daily.index)
+        factor = rate_to_cfs[flow_unit] * cfs_day_to_volume[volume_unit]
+        result = daily.mul(duration * factor, axis=0)
+        result.insert(0, "coverage", n / expected)
+        result.insert(0, "n_expected", expected)
+        result.insert(0, "n", n)
+        if time_slice is not None:
+            result = result.loc[time_slice].copy()
+        result["volume_error"] = result["simulated_volume"] - result["observed_volume"]
+        daily_columns = ["observed_volume", "simulated_volume", "volume_error"]
+        cumulative_columns = ["cumulative_observed", "cumulative_simulated", "cumulative_error"]
+        # Skip ineligible days in the running sum while keeping their rows missing.
+        result[cumulative_columns] = result[daily_columns].cumsum(skipna=True)
+        result = result.rename_axis("date")
+        result.attrs["units"] = {
+            "n": "1", "n_expected": "1", "coverage": "1",
+            **dict.fromkeys([*daily_columns, *cumulative_columns], volume_unit),
+        }
+        return result
 
     @staticmethod
     def _run_flow(source, name, timezone=None, *, check_timezone=False):

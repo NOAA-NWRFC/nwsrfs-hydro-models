@@ -137,6 +137,55 @@ The last line computes NSE across eligible annual means. In contrast,
 ``evaluate(grouping="water_year", metrics="nse")`` computes one NSE per water
 year using its original matched records.
 
+Cumulative discharge volume and error
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+``Evaluation.cumulative_volume()`` integrates observed and simulated discharge
+over the same complete days. It reports daily and cumulative volumes together
+with their signed error (simulation minus observation). Positive error indicates
+that the simulation produced more volume over the comparison period.
+
+Evaluations created from a run use the temporal meaning and cfs units of
+their existing aligned pairs. For directly constructed evaluations, supply
+``flow_semantics="daily_mean"`` or ``flow_semantics="instantaneous"`` and
+``flow_unit="cfs"`` or ``flow_unit="cms"``. The output unit defaults to
+``"cfs-days"``; ``volume_unit="acre-ft"`` and ``volume_unit="m3"`` are
+also supported.
+
+Daily mean rates are multiplied by the elapsed length of each local calendar
+day. Subdaily instantaneous rates use the same daily-mean convention as
+AdjustQ, including half weights for midnight endpoints on midnight-aligned
+grids. Shifted subdaily grids use complete days of equally weighted samples.
+Use a timezone without clock changes in the instantaneous record. For
+24-hour instantaneous samples, two consecutive midnight endpoints define
+a trapezoidal daily volume. Pass ``timestep="6h"`` if gaps obscure the
+native instantaneous interval.
+
+The result uses day-start timestamps named ``date``. Each cumulative value
+includes the volume of the entire day at its label. Columns ``n``,
+``n_expected``, and ``coverage`` describe matched samples in each window.
+Midnight endpoints count as samples even though their integration weights are
+one half. Timestamp-incomplete days at the edges of an instantaneous record
+are outside the represented period. On a missing day, both daily volumes
+and all cumulative columns are NaN. The next complete day resumes from the
+last valid total. For example, daily errors of +2, NaN, and +3 yield running
+errors of +2, NaN, and +5. Those totals cover only eligible paired days in
+the selection. The missing day's contribution remains unknown.
+
+.. code-block:: python
+
+   volumes = evaluation.cumulative_volume(
+       time_slice=slice("2025-10-01", "2025-10-03"),
+       flow_semantics="daily_mean", flow_unit="cfs", volume_unit="acre-ft",
+   )
+   daily = volumes[["observed_volume", "simulated_volume", "volume_error"]]
+   totals = volumes[["cumulative_observed", "cumulative_simulated", "cumulative_error"]]
+
+The date slice selects daily labels and starts a new accumulation.
+Daily windows are formed before selecting dates, so a sample immediately
+after the last selected day can still complete that day. Column units are
+available in ``volumes.attrs["units"]``.
+
 Date-slice evaluation
 ~~~~~~~~~~~~~~~~~~~~~
 

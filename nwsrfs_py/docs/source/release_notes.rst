@@ -272,6 +272,9 @@ Performance evaluation
 * Add ``Evaluation.paired_summary()`` for actual monthly or water-year means,
   valid-pair counts, coverage, and bias. Add ``monthly_climatology()`` to
   average coverage-eligible actual months with equal weight.
+* Add ``Evaluation.cumulative_volume()`` for paired daily and cumulative
+  discharge volumes, signed error, and coverage. Totals are missing on
+  missing days and resume with the next complete day.
 
 .. code-block:: python
 
