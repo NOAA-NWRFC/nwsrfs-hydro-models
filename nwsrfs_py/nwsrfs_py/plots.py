@@ -1,7 +1,7 @@
 """Plot registered sources and model diagnostics through the ``.plot`` accessor.
 
-Build time-series overlays, run lookup curves and forcing climatologies,
-and AdjustQ hydrographs. Delegate data preparation and axes layout to the
+Build time-series overlays, run lookup curves, forcing climatologies, runoff
+and storage stacks, and AdjustQ hydrographs. Delegate preparation and layout to the
 private plotting helpers and import Matplotlib when drawing is requested.
 """
 
@@ -20,6 +20,7 @@ from ._plot_render import (
     _curve_style,
     _draw_comparison,
     _draw_zone_curves,
+    _draw_zone_stacks,
     _identity_style,
     _legend,
 )
@@ -27,6 +28,15 @@ from ._plot_render import (
 _FORCING_LABELS = {
     "map": "Precipitation", "mat": "Air temperature",
     "pet": "PET", "ptps": "Precipitation snow fraction",
+}
+
+_RUNOFF_COLORS = {
+    "ssur": "orangered",
+    "sif": "mediumblue",
+    "sdro": "yellow",
+    "roimp": "green",
+    "bfs": "deepskyblue",
+    "bfp": "darkorange",
 }
 
 
@@ -374,6 +384,129 @@ class PlotAccessor:
                 target.xaxis.set_major_locator(MonthLocator())
                 target.xaxis.set_major_formatter(DateFormatter("%b"))
         return destinations
+
+    def runoff_contribution(self, *, zone=None, normalize=True, time_slice=None,
+                            water_year=None, cycle=None, unit_system=None, ax=None, axes=None):
+        """Plot stacked SAC runoff components separately for each selected zone.
+
+        Summarize each component on jointly valid native records and then
+        calculate contributions from the prepared totals. Components are
+        the model's depths before riparian vegetation adjustment. Daily
+        summaries require complete joint coverage.
+
+        Parameters
+        ----------
+        zone : str or sequence of str, optional
+            Zone names in panel order. The default selects all local zones.
+        normalize : bool, default True
+            Display percent contributions. False stacks the prepared depths.
+            A known zero total gives a gap in percent mode and zero in depth mode.
+        time_slice : slice, optional
+            Actual date bounds, inclusive of date-only end strings.
+        water_year : int, optional
+            October–September ending year. Mutually exclusive with time_slice.
+        cycle : {"day"}, optional
+            Sum native depths within each actual day, then average matching
+            calendar days across years. Omission retains native intervals
+            and actual dates.
+        unit_system : {"english", "metric"}, optional
+            Use inches or millimeters for raw depths. Normalized display uses percent.
+        ax : matplotlib.axes.Axes, optional
+            Destination when one zone is selected.
+        axes : mapping, optional
+            Destinations keyed by zone. Without supplied axes, multiple zones
+            use vertical panels sharing x. Mutually exclusive with ax.
+
+        Returns
+        -------
+        matplotlib.axes.Axes or dict
+            The Axes for one zone, or a zone-keyed mapping when multiple
+            zones or an axes mapping are requested.
+        """
+        from ._plot_curve_prepare import _selection
+        from ._plot_stack_prepare import _RUNOFF_COMPONENTS, _runoff_contributions
+
+        self._require_run_recipe()
+        if not self._parent.localflow_logic:
+            raise ValueError("runoff_contribution requires active SAC local-flow modeling")
+        if not isinstance(normalize, bool):
+            raise TypeError("normalize must be bool")
+        if cycle not in (None, "day"):
+            raise ValueError('runoff_contribution cycle must be "day" or None')
+        zones = _selection(zone, self._parent.zone_names, "zone")
+        sources = self._resolve(tuple(f"sacsnow_states.{key}" for key in _RUNOFF_COMPONENTS))
+        prepared = _runoff_contributions(
+            sources, zones, normalize=normalize, time_slice=time_slice, water_year=water_year,
+            cycle=cycle, unit_system=unit_system, timestep_hours=self._parent.dt_hours)
+        stacks = {}
+        for name, (values, _, fractions, unit) in prepared.items():
+            display = fractions * 100 if normalize else values
+            stacks[name] = display.rename(columns=_RUNOFF_COMPONENTS).set_axis(
+                _coordinates(display.index, cycle))
+        ylabel = "Runoff contribution (%)" if normalize else f"Runoff depth ({unit})"
+        colors = [_RUNOFF_COLORS[key] for key in _RUNOFF_COMPONENTS]
+        return _draw_zone_stacks(stacks, ylabel, seasonal=cycle is not None,
+                                 ax=ax, axes=axes, colors=colors)
+
+    def storage_percent_full(self, *, state="uztwc", zone=None, time_slice=None,
+                             water_year=None, cycle=None, ax=None, axes=None):
+        """Plot percent filled and empty for one SAC storage state per zone.
+
+        Divide prepared storage by its same-zone capacity. Values within
+        1e-6 of zero or one render at the boundary. Material violations raise
+        an error identifying the zone, state, and offending coordinate.
+
+        Parameters
+        ----------
+        state : {"uztwc", "uzfwc", "lztwc", "lzfsc", "lzfpc"}, default "uztwc"
+            SAC storage state. Each state uses its corresponding SAC capacity.
+        zone : str or sequence of str, optional
+            Zone names in panel order. The default selects all local zones.
+        time_slice : slice, optional
+            Actual date bounds, inclusive of date-only end strings.
+        water_year : int, optional
+            October–September ending year. Mutually exclusive with time_slice.
+        cycle : {"day"}, optional
+            Average matching calendar days across years using daily means
+            with complete coverage. Omission retains native timestamps.
+        ax : matplotlib.axes.Axes, optional
+            Destination when one zone is selected.
+        axes : mapping, optional
+            Destinations keyed by zone. Without supplied axes, multiple zones
+            use vertical panels sharing x. Mutually exclusive with ax.
+
+        Returns
+        -------
+        matplotlib.axes.Axes or dict
+            The Axes for one zone, or a zone-keyed mapping when multiple
+            zones or an axes mapping are requested.
+        """
+        from ._plot_curve_prepare import _selection
+        from ._plot_stack_prepare import _STORAGE_CAPACITIES, _storage_fractions, _storage_layers
+
+        self._require_run_recipe()
+        if not self._parent.localflow_logic:
+            raise ValueError("storage_percent_full requires active SAC local-flow modeling")
+        if not isinstance(state, str) or state not in _STORAGE_CAPACITIES:
+            raise ValueError(f"state must be one of {', '.join(_STORAGE_CAPACITIES)}")
+        if cycle not in (None, "day"):
+            raise ValueError('storage_percent_full cycle must be "day" or None')
+        zones = _selection(zone, self._parent.zone_names, "zone")
+        parameter = _STORAGE_CAPACITIES[state]
+        capacities = pd.Series(
+            self._parent._parameter_arrays("sac", (parameter,), zones, "SAC storage")[parameter],
+            index=zones, dtype=float)
+        source, data = self._resolve(f"sacsnow_states.{state}")[0]
+        fractions = _storage_fractions(
+            source, data, capacities, time_slice=time_slice, water_year=water_year,
+            cycle=cycle, timestep_hours=self._parent.dt_hours)
+        stacks = {}
+        for name, values in fractions.items():
+            layers = _storage_layers(values, zone=name, state=state)
+            stacks[name] = layers.set_axis(_coordinates(layers.index, cycle))
+        return _draw_zone_stacks(stacks, f"{state.upper()} occupancy (%)",
+                                 seasonal=cycle is not None, ax=ax, axes=axes,
+                                 colors=("lightseagreen", "coral"))
 
     def hydrograph(self, sources=None, *, time_slice=None, water_year=None,
                    unit_system=None, ax=None, **style):

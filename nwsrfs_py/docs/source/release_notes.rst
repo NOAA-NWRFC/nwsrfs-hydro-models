@@ -45,6 +45,9 @@ Time-series plotting
   Keep raw AdjustQ observations separate from the adjusted timestep series.
   Select local and pre-adjustment discharge through the ``local_flow`` and
   ``unadjusted_flow`` time-series sources.
+* Add per-zone runoff contribution and SAC storage occupancy plots. Compare
+  normalized or raw runoff depths using joint coverage, and plot filled and
+  empty storage against the matching zone capacity.
 
 Simulation workflow
 ~~~~~~~~~~~~~~~~~~~

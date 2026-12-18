@@ -3,8 +3,8 @@ Time-series plots and source catalog
 
 ``AdjustQ``, ``NwsrfsRun``, and ``Evaluation`` expose a thin ``.plot`` accessor.
 Use ``timeseries()`` to draw registered sources as lines, points or bars.
-Use the canned recipes for lookup curves, forcing and flow comparisons, or
-an AdjustQ hydrograph. Source discovery works without Matplotlib. Install the
+Use the canned recipes for lookup curves, forcing comparisons, runoff and
+storage stacks, or an AdjustQ hydrograph. Source discovery works without Matplotlib. Install the
 optional dependency to draw plots::
 
     pip install 'nwsrfspy[plot]'
@@ -622,6 +622,84 @@ monthly multipliers or amounts. CONS_USE discharge sources such as
 timestamps. Use ``resample="day"`` to compare them with daily summaries of
 instantaneous discharge using weighted endpoints.
 
+Runoff contribution and storage occupancy
+-----------------------------------------
+
+Both recipes select all local SAC zones by default and keep one stack per zone.
+Pass a single ``zone`` and optionally ``ax`` to draw one panel and return its
+Axes. Multiple zones use separate vertical panels sharing x by default and
+return a mapping keyed by zone name. A supplied ``axes`` mapping may also hold
+one zone and returns a mapping. It uses the actual zone names as keys and
+preserves the supplied layout and sharing. A new figure places one shared legend
+outside the panels.
+
+``runoff_contribution()`` uses component depths before riparian vegetation
+adjustment. From bottom to top, the stack shows surface runoff (``ssur``),
+interflow (``sif``), direct runoff (``sdro``), impervious runoff (``roimp``),
+supplemental baseflow (``bfs``), and primary baseflow (``bfp``). Their colors
+are orange-red, medium blue, yellow, green, deep sky blue, and dark orange,
+respectively.
+All six components must be present at a native timestamp for it to count toward
+coverage.
+Use ``cycle="day"`` to sum component depths for days with complete joint
+coverage, then average matching calendar days across years.
+The default ``normalize=True``
+divides each prepared component by the sum of the prepared components and shows
+percent. Ineligible periods and zero totals leave gaps. With
+``normalize=False``, known zero totals remain zero, and depths are displayed
+in mm or in inches with ``unit_system="english"``.
+
+.. code-block:: python
+
+    run = NwsrfsRun.load_example("NRKW1")
+    zone = run.zone_names[0]
+    ax = run.plot.runoff_contribution(zone=zone, cycle="day")
+
+    fig, ax = plt.subplots()
+    run.plot.runoff_contribution(
+        zone=zone, normalize=False, water_year=2011,
+        unit_system="english", ax=ax,
+    )
+
+``storage_percent_full()`` plots the filled and empty shares of one storage
+state. It uses ``uztwc`` by default. The filled layer is light sea green, and
+the empty layer is coral. Each state is divided by its matching capacity
+from the same run and zone.
+
+.. list-table::
+   :header-rows: 1
+
+   * - Storage state
+     - Capacity parameter
+   * - ``uztwc``
+     - ``uztwm``
+   * - ``uzfwc``
+     - ``uzfwm``
+   * - ``lztwc``
+     - ``lztwm``
+   * - ``lzfsc``
+     - ``lzfsm``
+   * - ``lzfpc``
+     - ``lzfpm``
+
+Capacities must be finite and positive. Filled and empty storage are displayed
+as percentages. The daily cycle uses daily means with complete coverage, and
+missing values leave gaps. The fraction tolerance is ``1e-6`` in
+fraction units, about eight times the single-precision epsilon used to
+account for SAC state and capacity rounding. Unrounded fractions are kept
+in preparation. The displayed layers snap values within the tolerance of
+zero or one to that endpoint. Fractions farther outside the valid range
+raise an error identifying the state, zone, and plotted coordinate.
+
+.. code-block:: python
+
+    fig, panels = plt.subplots(len(run.zone_names), sharex=True)
+    zone_axes = dict(zip(run.zone_names, panels))
+    run.plot.storage_percent_full(state="lztwc", cycle="day", axes=zone_axes)
+
+Both plots preserve native timestamps when no transformation is requested.
+Both accept ``time_slice`` or ``water_year`` and ``cycle="day"``.
+
 AdjustQ hydrograph
 ------------------
 
@@ -648,4 +726,4 @@ artists are retained. For example::
     adjusted.plot.hydrograph(time_slice=slice("2010-04-01", "2010-04-14"), ax=ax)
 
 .. autoclass:: nwsrfs_py.plots.PlotAccessor
-   :members: available, timeseries, unit_hydrograph, adc, lagk, forcing_adjustment, hydrograph
+   :members: available, timeseries, unit_hydrograph, adc, lagk, forcing_adjustment, runoff_contribution, storage_percent_full, hydrograph

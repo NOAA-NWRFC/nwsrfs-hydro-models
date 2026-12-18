@@ -1,8 +1,7 @@
 """Render prepared curves and comparisons with Matplotlib.
 
-Draw zone curves, forcing climatology lines, and AdjustQ hydrograph series
-on their assigned axes. Share style validation, axis labels, and legends
-across plotting methods.
+Draw zone curves and stacks, forcing climatologies, and AdjustQ hydrographs
+on their assigned axes. Share style validation, axis labels, and legends.
 """
 
 
@@ -102,6 +101,62 @@ def _draw_comparison(ax, lines, ylabel):
     _curve_labels(ax, None, ylabel)
     _legend(ax)
     return ax
+
+
+def _draw_zone_stacks(stacks, ylabel, *, seasonal, ax=None, axes=None, colors=None):
+    """Draw one zero-baseline area stack per zone.
+
+    Parameters
+    ----------
+    stacks : dict of str to pandas.DataFrame
+        Zone to display values, with datetime coordinates and layer labels
+        as columns. Missing values leave gaps in the stack.
+    ylabel : str
+        Quantity and units for an unlabeled y-axis.
+    seasonal : bool
+        Label newly created seasonal axes with month abbreviations.
+    ax : matplotlib.axes.Axes, optional
+        Destination when one zone was selected.
+    axes : mapping, optional
+        Caller-owned destinations keyed by zone. Mutually exclusive with ax.
+    colors : sequence, optional
+        Matplotlib colors in layer order. Omission assigns colors by layer.
+
+    Returns
+    -------
+    matplotlib.axes.Axes or dict
+        The single destination, or selected zone keys mapped to their Axes
+        when multiple zones or an axes mapping were supplied.
+    """
+    from matplotlib.dates import DateFormatter, MonthLocator
+
+    from ._plot_layout import _zone_curve_axes
+
+    destinations, faceted = _zone_curve_axes(
+        list(stacks), ax=ax, axes=axes, facets=len(stacks) > 1, sharex=True)
+    created = ax is None and axes is None
+    if colors is None:
+        colors = list(_curve_colors(next(iter(stacks.values())).columns).values())
+    for zone, values in stacks.items():
+        target = destinations[zone if faceted else None]
+        target.stackplot(values.index, values.to_numpy().T, labels=list(values), colors=colors)
+        _curve_labels(target, None, ylabel)
+        if not target.get_title():
+            target.set_title(str(zone))
+        if seasonal and created:
+            target.margins(x=0)
+            target.xaxis.set_major_locator(MonthLocator())
+            target.xaxis.set_major_formatter(DateFormatter("%b"))
+        if not created:
+            _legend(target)
+    if created:
+        first = next(iter(destinations.values()))
+        figure = first.figure
+        figure.set_size_inches(figure.get_figwidth() + 2.5, figure.get_figheight())
+        figure.set_layout_engine("constrained")
+        handles, labels = first.get_legend_handles_labels()
+        figure.legend(handles, labels, loc="outside right center")
+    return destinations if faceted else destinations[None]
 
 
 def _curve_labels(ax, xlabel, ylabel):

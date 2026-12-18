@@ -158,6 +158,7 @@ all_package_files = files(
   'nwsrfs_py/_plot_prepare.py',
   'nwsrfs_py/_plot_layout.py',
   'nwsrfs_py/_plot_curve_prepare.py',
+  'nwsrfs_py/_plot_stack_prepare.py',
   'nwsrfs_py/_plot_render.py',
   
   # Wrapper files
