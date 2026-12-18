@@ -4,7 +4,7 @@ Time-series plots and source catalog
 ``AdjustQ``, ``NwsrfsRun``, and ``Evaluation`` expose a thin ``.plot`` accessor.
 Use ``timeseries()`` to draw registered sources as lines, points or bars.
 Use the canned recipes for lookup curves, forcing comparisons, runoff and
-storage stacks, AdjustQ hydrographs, and evaluation scatter plots.
+storage stacks, AdjustQ hydrographs, and evaluation plots.
 Source discovery works without Matplotlib. Install the optional dependency to
 draw plots::
 
@@ -380,14 +380,12 @@ layout configuration schema.
 Known canned layout contract
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-Private layout helpers reserve the following keys for future monthly and annual
-performance recipes. Those public methods and their numerical preparation APIs
-remain unimplemented:
+Use these keys when supplying axes for the evaluation performance recipes:
 
 .. list-table:: Stable performance-panel keys
    :header-rows: 1
 
-   * - Planned recipe
+   * - Recipe
      - Required keys
      - Panel contents
    * - ``monthly_performance``
@@ -396,9 +394,12 @@ remain unimplemented:
    * - ``annual_performance``
      - ``flow``, ``bias``
      - Water-year flow comparison and percent bias
+   * - ``cumulative``
+     - ``volume``, ``error``
+     - Cumulative observed and simulated volumes and signed volume error
 
-When those recipes are implemented, omitted ``axes`` will create two vertical
-panels, with shared x, independent y, and 2:1 heights for flow and bias. A supplied
+Omitting ``axes`` creates two vertical panels with shared x, independent y,
+and a 2:1 height ratio. A supplied
 mapping must contain distinct Matplotlib Axes under both required keys. The
 helpers return a new dictionary containing the required keys and the original
 Axes objects; extra mapping keys belong to unrelated caller panels and remain
@@ -408,9 +409,7 @@ preserved, including when supplied panels are not shared.
 Single-panel recipes retain ``ax``. Multi-panel recipes require an ``axes``
 mapping; a lone ``ax`` cannot stand in for multiple panels. Conflicting ``ax`` and
 ``axes``, missing required keys, incorrect value types and duplicate destinations
-raise before axes creation or drawing. Each later recipe defines its remaining
-keys and any zone/reach facets within its own implementation step. Monthly and
-annual recipes still require the separate paired-summary work before rendering.
+raise before axes creation or drawing.
 
 Lookup recipes
 --------------
@@ -761,5 +760,56 @@ annotations use the retained paired values in display units.
     fig, axes = plt.subplot_mosaic([["paired", "ordered"]], sharex=True, sharey=True)
     evaluation.plot.scatter("both", water_year=2011, axes=axes, unit_system="metric")
 
+.. _evaluation-performance-plots:
+
+Monthly and annual performance
+------------------------------
+
+``Evaluation.plot.monthly_performance()`` draws the paired climatological
+means and percent bias from ``Evaluation.monthly_climatology()`` on an
+October–September axis. Each eligible actual month has equal weight in the
+climatology. ``annual_performance()`` uses ``Evaluation.paired_summary("water_year")``
+and labels water years by their ending year. Both pass ``min_coverage`` and
+``timestep`` to the numerical methods. Missing flow means break the lines,
+and missing bias values leave blank bar positions. Positive bias indicates
+simulation overprediction.
+
+``unit_system="metric"`` converts known cfs flow means to cms. The bias
+bars use the reported percent values in either unit system. Directly
+constructed evaluations can display their native values with unknown units.
+Line-style overrides apply to both flow lines.
+
+.. code-block:: python
+
+    evaluation = run.evaluation(observations="daily_flow")
+    axes = evaluation.plot.monthly_performance(unit_system="metric")
+
+    fig, axes = plt.subplot_mosaic([["flow"], ["bias"]], sharex=True)
+    evaluation.plot.annual_performance(min_coverage=0.9, axes=axes)
+
+Cumulative volume and error
+---------------------------
+
+``Evaluation.plot.cumulative()`` draws the cumulative observed and simulated
+volumes in the ``volume`` panel and simulation-minus-observation cumulative
+error in the ``error`` panel. It passes ``time_slice``, ``volume_unit``, and
+any rate semantics, units, or timestep supplied by the caller to
+``Evaluation.cumulative_volume()``. Both panels use the returned day-start
+timestamps and volume units. Each plotted cumulative value includes the
+labeled day. Missing days remain line gaps and totals resume on the next
+complete paired day. A date slice starts a new accumulation.
+
+.. code-block:: python
+
+    fig, axes = plt.subplot_mosaic([["volume"], ["error"]], sharex=True)
+    evaluation.plot.cumulative(
+        time_slice=slice("2010-10-01", "2011-09-30"),
+        volume_unit="acre-ft",
+        axes=axes,
+    )
+
+The signed bias and error panels have a zero reference line. Supplied panels
+for these quantities must use a scale that can represent zero.
+
 .. autoclass:: nwsrfs_py.plots.PlotAccessor
-   :members: available, timeseries, scatter, unit_hydrograph, adc, lagk, forcing_adjustment, runoff_contribution, storage_percent_full, hydrograph
+   :members: available, timeseries, scatter, monthly_performance, annual_performance, cumulative, unit_hydrograph, adc, lagk, forcing_adjustment, runoff_contribution, storage_percent_full, hydrograph

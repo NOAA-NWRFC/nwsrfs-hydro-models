@@ -1,8 +1,8 @@
 """Resolve Matplotlib axes for the supported plot layouts.
 
 Validate caller-supplied axes or create default layouts for forcing,
-lookup curves, zone stacks, and evaluation scatter. Return the actual Axes
-for drawing.
+lookup curves, zone stacks, and evaluation scatter, performance, and volume
+panels. Return the actual Axes for drawing.
 """
 
 from collections.abc import Mapping
@@ -102,6 +102,32 @@ def _flow_bias_axes(*, axes=None, ax=None):
     import matplotlib.pyplot as plt
     _, panels = plt.subplots(2, 1, sharex=True, height_ratios=(2, 1))
     return {"flow": panels[0], "bias": panels[1]}
+
+
+def _cumulative_axes(*, axes=None, ax=None):
+    """Resolve the cumulative volume and signed error panels.
+
+    Parameters
+    ----------
+    axes : mapping, optional
+        Supplied destinations under the volume and error keys. Omission
+        creates vertically stacked panels sharing dates with a 2:1 height ratio.
+    ax : object, optional
+        Single-panel selector, rejected for this two-panel recipe.
+
+    Returns
+    -------
+    dict of str to matplotlib.axes.Axes
+        The volume and error destinations, retaining any supplied Axes.
+    """
+    keys = ("volume", "error")
+    selected = _validate_axes(axes, keys, ax=ax)
+    if selected is not None:
+        return selected
+    import matplotlib.pyplot as plt
+
+    _, panels = plt.subplots(2, 1, sharex=True, height_ratios=(2, 1), layout="constrained")
+    return dict(zip(keys, panels))
 
 
 def _scatter_axes(mode, *, ax=None, axes=None):

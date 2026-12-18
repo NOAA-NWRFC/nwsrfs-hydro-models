@@ -30,9 +30,9 @@ Time-series plotting
   require a non-logarithmic axis. Plotting imports Matplotlib lazily through the ``plot`` extra.
 
 * Add private helpers for supplied axes validation and the known flow/bias
-  layout, with stable ``flow`` and ``bias`` keys for future monthly/annual
-  performance recipes. Preserve supplied axes identities, layouts and sharing;
-  document custom layouts using Matplotlib. Monthly/annual performance recipes remain unimplemented.
+  layout, with stable ``flow`` and ``bias`` keys for monthly/annual performance.
+  Preserve supplied axes identities, layouts and sharing, and document custom
+  layouts using Matplotlib.
 
 * Add UH, ADC and LAG-K lookup plotting recipes with zone/reach selection,
   supplied axes, known unit conversions and optional per-zone/reach panels.
@@ -50,6 +50,8 @@ Time-series plotting
   empty storage against the matching zone capacity.
 * Add paired and ordered evaluation scatter plots on the same complete
   sample, with matched limits, display units, and optional paired metrics.
+* Add monthly and water-year flow and bias plots and a cumulative volume
+  and error plot. Reuse the paired analysis results and support caller axes.
 
 Simulation workflow
 ~~~~~~~~~~~~~~~~~~~

@@ -186,6 +186,9 @@ Daily windows are formed before selecting dates, so a sample immediately
 after the last selected day can still complete that day. Column units are
 available in ``volumes.attrs["units"]``.
 
+See :ref:`evaluation-performance-plots` for the monthly, annual, and cumulative
+plots that use these analysis results.
+
 Date-slice evaluation
 ~~~~~~~~~~~~~~~~~~~~~
 

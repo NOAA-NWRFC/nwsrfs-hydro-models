@@ -1,7 +1,7 @@
 """Plot registered sources and model diagnostics through the ``.plot`` accessor.
 
 Build time-series overlays, run lookup curves, forcing climatologies, runoff
-and storage stacks, AdjustQ hydrographs, and evaluation scatter plots.
+and storage stacks, AdjustQ hydrographs, and evaluation comparison plots.
 Delegate preparation and layout to private helpers and import Matplotlib
 when drawing is requested.
 """
@@ -14,13 +14,14 @@ import pandas as pd
 
 from ._plot_sources import _adapters, _names
 from ._plot_sources import _resolve as resolve_sources
-from ._plot_prepare import _EmptyPeriod, _prepare, _scatter_pairs
-from ._plot_layout import _forcing_axes, _scatter_axes, _single_axes
+from ._plot_prepare import _EmptyPeriod, _convert, _prepare, _scatter_pairs
+from ._plot_layout import _cumulative_axes, _flow_bias_axes, _forcing_axes, _scatter_axes, _single_axes
 from ._plot_render import (
     _curve_colors,
     _curve_labels,
     _curve_style,
     _draw_comparison,
+    _draw_flow_bias,
     _draw_scatter,
     _draw_zone_curves,
     _draw_zone_stacks,
@@ -400,6 +401,197 @@ class PlotAccessor:
                           annotation=annotation if key == "paired" else None,
                           created=ax is None and axes is None)
         return destinations if mode == "both" else destinations[mode]
+
+    def monthly_performance(self, *, min_coverage=1.0, timestep=None,
+                            unit_system=None, axes=None, ax=None, **style):
+        """Plot monthly climatological discharge and its signed percent bias.
+
+        Use the paired climatology over the evaluation's reference record.
+        Each eligible actual month contributes equally to its calendar month.
+
+        Parameters
+        ----------
+        min_coverage : float, default 1.0
+            Minimum paired coverage in each actual month.
+        timestep : str or pandas.Timedelta, optional
+            Sampling interval passed to the climatology when needed for coverage.
+        unit_system : {"english", "metric"}, optional
+            Display discharge in cfs or cms when native units are known.
+            Omission preserves native values and units.
+        axes : mapping, optional
+            Distinct supplied Axes under flow and bias. Omission creates
+            vertical panels sharing an October–September axis.
+        ax : object, optional
+            Single-axis selector, rejected for this two-panel recipe.
+        **style : dict
+            Matplotlib line properties applied to both discharge lines.
+
+        Returns
+        -------
+        dict of str to matplotlib.axes.Axes
+            The actual flow and bias Axes.
+        """
+        if self._kind != "evaluation":
+            raise ValueError("monthly_performance is available only on Evaluation.plot")
+        summary = self._parent.monthly_climatology(min_coverage=min_coverage, timestep=timestep)
+        return self._plot_flow_bias(summary, monthly=True, unit_system=unit_system,
+                                    axes=axes, ax=ax, style=style)
+
+    def annual_performance(self, *, min_coverage=1.0, timestep=None,
+                           unit_system=None, axes=None, ax=None, **style):
+        """Plot paired water-year discharge means and their signed percent bias.
+
+        Water years use ending-year labels. Missing and ineligible years
+        remain gaps in the flow lines and bias bars.
+
+        Parameters
+        ----------
+        min_coverage : float, default 1.0
+            Minimum paired coverage in each water year.
+        timestep : str or pandas.Timedelta, optional
+            Sampling interval passed to the paired summary when needed.
+        unit_system : {"english", "metric"}, optional
+            Display discharge in cfs or cms when native units are known.
+            Omission preserves native values and units.
+        axes : mapping, optional
+            Distinct supplied Axes under flow and bias. Omission creates
+            vertical panels sharing a water-year axis.
+        ax : object, optional
+            Single-axis selector, rejected for this two-panel recipe.
+        **style : dict
+            Matplotlib line properties applied to both discharge lines.
+
+        Returns
+        -------
+        dict of str to matplotlib.axes.Axes
+            The actual flow and bias Axes.
+        """
+        if self._kind != "evaluation":
+            raise ValueError("annual_performance is available only on Evaluation.plot")
+        summary = self._parent.paired_summary(
+            "water_year", min_coverage=min_coverage, timestep=timestep)
+        return self._plot_flow_bias(summary, monthly=False, unit_system=unit_system,
+                                    axes=axes, ax=ax, style=style)
+
+    def _plot_flow_bias(self, summary, *, monthly, unit_system, axes, ax, style):
+        """Convert flow means for display and draw a supplied S3 summary.
+
+        Parameters
+        ----------
+        summary : pandas.DataFrame
+            S3 output with paired mean columns, pbias, and units metadata.
+        monthly : bool
+            Use October–September dates for month keys when True, or integer
+            water-year keys when False.
+        unit_system : {"english", "metric"} or None
+            Requested flow display units.
+        axes : mapping or None
+            Supplied flow and bias axes, or None to create them.
+        ax : object
+            Unsupported single-axis selector, passed for validation.
+        style : dict
+            Matplotlib properties for both flow lines.
+
+        Returns
+        -------
+        dict of str to matplotlib.axes.Axes
+            Flow and bias destinations after drawing.
+        """
+        columns = ["mean_observed", "mean_simulated"]
+        flows, units = _convert(summary[columns], summary.attrs["units"], unit_system)
+        unit = units["mean_observed"]
+        suffix = f" ({unit})" if unit else ""
+        coordinates = _coordinates(summary.index, "month") if monthly else summary.index
+        lines = self._evaluation_lines(coordinates, flows, style)
+        destinations = _flow_bias_axes(axes=axes, ax=ax)
+        return _draw_flow_bias(destinations, coordinates, lines, summary["pbias"],
+                               flow_label="Discharge" + suffix, monthly=monthly,
+                               created=axes is None)
+
+    def _evaluation_lines(self, coordinates, values, style):
+        """Prepare styled observed and simulated lines in column order.
+
+        Parameters
+        ----------
+        coordinates : pandas.Index
+            Shared x coordinates supplied by the analysis result or recipe.
+        values : pandas.DataFrame
+            Observed and simulated values in display units, in that order.
+        style : dict
+            Caller-supplied line property overrides.
+
+        Returns
+        -------
+        list of tuple
+            Prepared (x, y, legend label, line properties) entries.
+        """
+        catalog = _adapters(self._parent, self._kind)
+        lines = []
+        for column, name, defaults in zip(
+            values, ("observed", "simulated"),
+            ({"linestyle": "--"}, {"color": "tab:blue"}), strict=True,
+        ):
+            properties = _curve_style(catalog[name], style, defaults=defaults)
+            lines.append((coordinates, values[column], name.capitalize(), properties))
+        return lines
+
+    def cumulative(self, *, time_slice=None, volume_unit="acre-ft", flow_semantics=None,
+                   flow_unit=None, timestep=None, axes=None, ax=None, **style):
+        """Plot cumulative paired discharge volumes and signed volume error.
+
+        Daily labels and the running totals come from the evaluation's volume
+        result. A missing day leaves a line gap; totals resume on the next
+        eligible paired day.
+
+        Parameters
+        ----------
+        time_slice : slice, optional
+            Output day-start labels passed to cumulative_volume() before
+            accumulation. Date-only end strings include the full final day.
+        volume_unit : {"acre-ft", "cfs-days", "m3"}, default "acre-ft"
+            Unit requested from the numerical volume API.
+        flow_semantics : {"daily_mean", "instantaneous"}, optional
+            Temporal meaning for directly supplied evaluation pairs.
+        flow_unit : {"cfs", "cms"}, optional
+            Rate unit for directly supplied evaluation pairs.
+        timestep : str or pandas.Timedelta, optional
+            Instantaneous sampling interval if needed for integration.
+        axes : mapping, optional
+            Distinct supplied Axes under volume and error. Omission creates
+            vertical panels sharing a date axis.
+        ax : object, optional
+            Single-axis selector, rejected for this two-panel recipe.
+        **style : dict
+            Matplotlib line properties applied to the volume and error lines.
+
+        Returns
+        -------
+        dict of str to matplotlib.axes.Axes
+            The actual volume and error Axes.
+        """
+        if self._kind != "evaluation":
+            raise ValueError("cumulative is available only on Evaluation.plot")
+        summary = self._parent.cumulative_volume(
+            time_slice=time_slice, volume_unit=volume_unit, flow_semantics=flow_semantics,
+            flow_unit=flow_unit, timestep=timestep)
+        lines = self._evaluation_lines(
+            summary.index, summary[["cumulative_observed", "cumulative_simulated"]], style)
+        units = summary.attrs["units"]
+        error_source = _adapters(self._parent, self._kind)["simulated"]
+        error_style = _curve_style(error_source, style, defaults={"color": "tab:orange"})
+        destinations = _cumulative_axes(axes=axes, ax=ax)
+        error = destinations["error"]
+        if error.get_yscale() == "log":
+            raise ValueError("the signed error panel requires a scale that includes zero")
+        _draw_comparison(destinations["volume"], lines,
+                         f"Cumulative volume ({units['cumulative_observed']})")
+        error.plot(summary.index, summary["cumulative_error"], **error_style)
+        error.axhline(0, color="0.4", linewidth=0.8)
+        _curve_labels(error, "Date", f"Cumulative error ({units['cumulative_error']})")
+        if axes is None and not summary.empty:
+            margin = pd.Timedelta(hours=12)
+            error.set_xlim(summary.index[0] - margin, summary.index[-1] + margin)
+        return destinations
 
     def forcing_adjustment(self, sources=None, *, unit_system=None, ax=None,
                            axes=None, **style):

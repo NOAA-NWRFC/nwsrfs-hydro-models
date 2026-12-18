@@ -1,7 +1,7 @@
 """Render prepared curves and comparisons with Matplotlib.
 
 Draw zone curves and stacks, forcing climatologies, AdjustQ hydrographs, and
-evaluation scatter panels. Share style validation, axis labels, and legends.
+evaluation comparison panels. Share style validation, axis labels, and legends.
 """
 
 
@@ -101,6 +101,55 @@ def _draw_comparison(ax, lines, ylabel):
     _curve_labels(ax, None, ylabel)
     _legend(ax)
     return ax
+
+
+def _draw_flow_bias(axes, coordinates, lines, bias, *, flow_label, monthly, created):
+    """Render paired flow means and the supplied signed bias by period.
+
+    Parameters
+    ----------
+    axes : dict of str to matplotlib.axes.Axes
+        Flow and bias destinations.
+    coordinates : pandas.Index
+        Artificial water-year dates for months or integer ending water years.
+    lines : iterable of tuple
+        Prepared (x, y, label, properties) entries for the flow panel.
+    bias : pandas.Series
+        Supplied percent bias in coordinate order. Missing values leave gaps.
+    flow_label : str
+        Flow axis label including known display units.
+    monthly : bool
+        Whether to use seasonal calendar coordinates and month labels.
+    created : bool
+        Whether these are new default axes. Caller locators and limits are
+        preserved on supplied axes.
+
+    Returns
+    -------
+    dict of str to matplotlib.axes.Axes
+        The flow and bias axes used for drawing.
+    """
+    from matplotlib.dates import DateFormatter, MonthLocator
+    from matplotlib.ticker import MaxNLocator
+    from pandas import Timedelta
+
+    target = axes["bias"]
+    if target.get_yscale() == "log":
+        raise ValueError("the signed bias panel requires a scale that includes zero")
+    _draw_comparison(axes["flow"], lines, flow_label)
+    valid = bias.notna()
+    target.bar(coordinates[valid], bias[valid], width=20 if monthly else 0.7, color="tab:blue")
+    target.axhline(0, color="0.4", linewidth=0.8)
+    _curve_labels(target, "Month" if monthly else "Water year", "PBIAS (%)")
+    if created and monthly:
+        target.xaxis.set_major_locator(MonthLocator())
+        target.xaxis.set_major_formatter(DateFormatter("%b"))
+        target.set_xlim(coordinates[0] - Timedelta(days=14), coordinates[-1] + Timedelta(days=14))
+    if created and not monthly:
+        target.xaxis.set_major_locator(MaxNLocator(integer=True))
+        if len(coordinates):
+            target.set_xlim(coordinates[0] - 0.5, coordinates[-1] + 0.5)
+    return axes
 
 
 def _scatter_limits(destinations, pairs):

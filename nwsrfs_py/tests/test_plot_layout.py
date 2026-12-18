@@ -1,4 +1,4 @@
-"""Agg contracts for private known-layout helpers; no recipe calculations."""
+"""Check canned axes helpers and caller-owned Matplotlib layouts with Agg."""
 from types import MappingProxyType
 import subprocess
 import sys
@@ -125,7 +125,6 @@ def test_custom_matplotlib_layout_with_timeseries():
     assert evaluation.plot.timeseries('simulated', ax=selected['bias']) is axes['bias']
     assert list(axes['unused'].lines) == [unused]
     assert len(fig.axes) == 3 and len(plt.get_fignums()) == 1
-    assert not hasattr(evaluation.plot, 'monthly_performance')
     assert not hasattr(evaluation.plot, 'panels')
 
 
