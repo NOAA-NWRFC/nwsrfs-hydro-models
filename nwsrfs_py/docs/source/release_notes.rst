@@ -48,6 +48,8 @@ Time-series plotting
 * Add per-zone runoff contribution and SAC storage occupancy plots. Compare
   normalized or raw runoff depths using joint coverage, and plot filled and
   empty storage against the matching zone capacity.
+* Add paired and ordered evaluation scatter plots on the same complete
+  sample, with matched limits, display units, and optional paired metrics.
 
 Simulation workflow
 ~~~~~~~~~~~~~~~~~~~

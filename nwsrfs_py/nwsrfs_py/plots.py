@@ -1,28 +1,32 @@
 """Plot registered sources and model diagnostics through the ``.plot`` accessor.
 
 Build time-series overlays, run lookup curves, forcing climatologies, runoff
-and storage stacks, and AdjustQ hydrographs. Delegate preparation and layout to the
-private plotting helpers and import Matplotlib when drawing is requested.
+and storage stacks, AdjustQ hydrographs, and evaluation scatter plots.
+Delegate preparation and layout to private helpers and import Matplotlib
+when drawing is requested.
 """
 
 import warnings
+from numbers import Real
 
 import numpy as np
 import pandas as pd
 
 from ._plot_sources import _adapters, _names
 from ._plot_sources import _resolve as resolve_sources
-from ._plot_prepare import _EmptyPeriod, _prepare
-from ._plot_layout import _forcing_axes, _single_axes
+from ._plot_prepare import _EmptyPeriod, _prepare, _scatter_pairs
+from ._plot_layout import _forcing_axes, _scatter_axes, _single_axes
 from ._plot_render import (
     _curve_colors,
     _curve_labels,
     _curve_style,
     _draw_comparison,
+    _draw_scatter,
     _draw_zone_curves,
     _draw_zone_stacks,
     _identity_style,
     _legend,
+    _scatter_limits,
 )
 
 _FORCING_LABELS = {
@@ -309,6 +313,93 @@ class PlotAccessor:
         if legend:
             _legend(ax)
         return ax
+
+    def scatter(self, mode="paired", *, time_slice=None, water_year=None, unit_system=None,
+                metrics=None, metric_options=None, ax=None, axes=None, color="tab:blue",
+                marker="o", s=14, alpha=0.45):
+        """Compare aligned evaluation discharge against a 1:1 reference line.
+
+        The paired panel uses matched records. The ordered panel sorts each
+        series independently over those same records to compare distributions.
+        Both dimensions use a common interval on linear axes.
+
+        Parameters
+        ----------
+        mode : {"paired", "ordered", "both"}, default "paired"
+            Which comparison to draw.
+        time_slice : slice, optional
+            Actual date bounds, inclusive of date-only end strings.
+        water_year : int, optional
+            Ending water year. Mutually exclusive with time_slice.
+        unit_system : {"english", "metric"}, optional
+            Display units for evaluations with known discharge units.
+            Omission preserves the native values.
+        metrics : str or sequence of str, optional
+            Existing Evaluation metric names to annotate on the paired panel.
+            Metrics are calculated on the displayed paired values.
+        metric_options : dict, optional
+            Per-metric keyword dictionaries accepted by Evaluation.evaluate().
+        ax : matplotlib.axes.Axes, optional
+            Destination for a single-panel mode. Mutually exclusive with axes.
+        axes : mapping, optional
+            Destinations for both mode under the keys paired and ordered.
+            Omission creates side-by-side panels that share x and y.
+        color : matplotlib color, default "tab:blue"
+            Marker color for both panels.
+        marker : matplotlib marker, default "o"
+            Shape used for the plotted points.
+        s : float, default 14
+            Marker area in points squared.
+        alpha : float, default 0.45
+            Marker opacity between zero and one.
+
+        Returns
+        -------
+        matplotlib.axes.Axes or dict
+            The actual destination for single-panel modes, or a mapping of
+            paired and ordered keys to their Axes for both mode.
+        """
+        if self._kind != "evaluation":
+            raise ValueError("scatter is available only on Evaluation.plot")
+        if mode not in ("paired", "ordered", "both"):
+            raise ValueError("scatter mode must be paired, ordered, or both")
+        if metrics is not None and mode == "ordered":
+            raise ValueError("metric annotations require a paired scatter panel")
+        if metric_options is not None and metrics is None:
+            raise ValueError("metric_options requires metrics")
+
+        from matplotlib.colors import to_rgba
+        from matplotlib.markers import MarkerStyle
+
+        if not isinstance(s, Real) or not np.isfinite(s) or s < 0:
+            raise ValueError("scatter marker area must be finite and nonnegative")
+        if not isinstance(alpha, Real) or not 0 <= alpha <= 1:
+            raise ValueError("scatter alpha must be between zero and one")
+        style = {"color": to_rgba(color), "alpha": alpha, "marker": MarkerStyle(marker),
+                 "s": s, "zorder": 2}
+        source, data = self._resolve("data")[0]
+        pairs, points, unit = _scatter_pairs(
+            source, data, ordered=mode != "paired", time_slice=time_slice,
+            water_year=water_year, unit_system=unit_system)
+        annotation = None
+        if metrics is not None:
+            from .performance import Evaluation
+
+            # Work on the retained display pairs so dimensional metrics use
+            # the plotted units, while Evaluation keeps its metric rules.
+            selected = Evaluation(pairs, observed="observed", simulated="simulated")
+            scores = selected.evaluate(metrics=metrics, metric_options=metric_options)
+            scores = scores.drop(columns=["n", "mean_observed", "mean_simulated"]).iloc[0]
+            annotation = "\n".join(f"{name} = {value:.3g}" if np.isfinite(value)
+                                   else f"{name} = undefined" for name, value in scores.items())
+
+        destinations = _scatter_axes(mode, ax=ax, axes=axes)
+        limits = _scatter_limits(destinations, points["paired"])
+        for key, target in destinations.items():
+            _draw_scatter(target, points[key], mode=key, limits=limits, unit=unit, style=style,
+                          annotation=annotation if key == "paired" else None,
+                          created=ax is None and axes is None)
+        return destinations if mode == "both" else destinations[mode]
 
     def forcing_adjustment(self, sources=None, *, unit_system=None, ax=None,
                            axes=None, **style):

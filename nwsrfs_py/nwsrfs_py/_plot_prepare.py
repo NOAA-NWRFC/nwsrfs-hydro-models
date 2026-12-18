@@ -1,4 +1,4 @@
-"""Prepare registered time series for plotting.
+"""Prepare registered time series and evaluation scatter pairs for plotting.
 
 Select columns and periods, aggregate with coverage checks, and organize
 values into chronological series, trailing windows, or seasonal cycles.
@@ -161,6 +161,53 @@ def _select(data, time_slice=None, water_year=None):
     if data.empty:
         raise _EmptyPeriod("selected plotting period contains no records")
     return data.copy()
+
+
+def _scatter_pairs(source, data, *, ordered=False, time_slice=None, water_year=None,
+                   unit_system=None):
+    """Prepare complete pairs and optional ordered scatter coordinates.
+
+    Parameters
+    ----------
+    source : _Source
+        Registered evaluation-pair descriptor carrying native units.
+    data : pandas.DataFrame
+        Aligned values with the observed and simulated columns in that order.
+    ordered : bool, default False
+        Also sort the two columns independently for a distributional comparison.
+    time_slice : slice, optional
+        Actual chronological bounds, inclusive of date-only end strings.
+    water_year : int, optional
+        Ending water year. Mutually exclusive with time_slice.
+    unit_system : {"english", "metric"}, optional
+        Display units. Omission retains native values.
+
+    Returns
+    -------
+    tuple of (pandas.DataFrame, dict, str or None)
+        Chronological complete pairs for metrics, scatter arrays keyed by
+        ``paired`` and optionally ``ordered``, and the common display unit.
+        Directly constructed evaluations may have unknown units when no
+        conversion is requested.
+    """
+    selected = _select(data, time_slice, water_year)
+    values = selected.to_numpy(dtype=float, na_value=np.nan)
+    if np.isinf(values).any():
+        raise ValueError("scatter data must be finite or missing")
+    pairs = pd.DataFrame(values, index=selected.index, columns=["observed", "simulated"]).dropna()
+    if pairs.empty:
+        raise ValueError("scatter requires at least one complete observed/simulated pair")
+    native_units = source.units
+    if isinstance(native_units, dict):
+        native_units = {name: native_units.get(column)
+                        for name, column in zip(pairs.columns, selected.columns)}
+    pairs, units = _convert(pairs, native_units, unit_system)
+    if units["observed"] != units["simulated"]:
+        raise ValueError("scatter requires compatible observed and simulated units")
+    points = {"paired": pairs.to_numpy()}
+    if ordered:
+        points["ordered"] = np.sort(points["paired"], axis=0)
+    return pairs, points, units["observed"]
 
 
 def _grid(data, source, timestep_hours):

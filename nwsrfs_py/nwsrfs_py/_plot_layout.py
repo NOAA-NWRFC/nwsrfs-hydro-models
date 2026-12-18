@@ -1,7 +1,8 @@
 """Resolve Matplotlib axes for the supported plot layouts.
 
-Validate caller-supplied axes or create single-panel, stacked forcing,
-or lookup-curve layouts as needed. Return the actual Axes for drawing.
+Validate caller-supplied axes or create default layouts for forcing,
+lookup curves, zone stacks, and evaluation scatter. Return the actual Axes
+for drawing.
 """
 
 from collections.abc import Mapping
@@ -101,6 +102,37 @@ def _flow_bias_axes(*, axes=None, ax=None):
     import matplotlib.pyplot as plt
     _, panels = plt.subplots(2, 1, sharex=True, height_ratios=(2, 1))
     return {"flow": panels[0], "bias": panels[1]}
+
+
+def _scatter_axes(mode, *, ax=None, axes=None):
+    """Resolve single or paired/ordered scatter destinations.
+
+    Parameters
+    ----------
+    mode : {"paired", "ordered", "both"}
+        Validated scatter mode.
+    ax : matplotlib.axes.Axes, optional
+        Supplied destination for a single panel.
+    axes : mapping, optional
+        Supplied destinations for both panels under paired and ordered keys.
+
+    Returns
+    -------
+    dict of str to matplotlib.axes.Axes
+        Panel keys mapped to the supplied Axes or new Axes. A new two-panel
+        figure places the panels side by side and shares both scales.
+    """
+    if mode != "both":
+        return {mode: _single_axes(ax, axes=axes)}
+    keys = ("paired", "ordered")
+    selected = _validate_axes(axes, keys, ax=ax)
+    if selected is not None:
+        return selected
+    import matplotlib.pyplot as plt
+
+    _, panels = plt.subplots(1, 2, sharex=True, sharey=True, figsize=(9, 4),
+                             layout="constrained")
+    return dict(zip(keys, panels))
 
 
 def _forcing_axes(fields, *, axes=None, ax=None):

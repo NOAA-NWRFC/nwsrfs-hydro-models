@@ -185,6 +185,10 @@ or flow inputs. ``evaluation.data`` returns a copy so inspecting or editing it
 does not change subsequent evaluations. For directly constructed evaluators,
 it returns only the two selected columns under their original names.
 
+Use ``evaluation.plot.scatter()`` to inspect matched pairs or compare the
+ordered distributions of those same values. See :ref:`evaluation-scatter`
+for panel layouts, units, and optional metric annotations.
+
 Rolling seasonal evaluation
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~
 

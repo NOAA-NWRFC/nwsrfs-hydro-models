@@ -1,7 +1,7 @@
 """Render prepared curves and comparisons with Matplotlib.
 
-Draw zone curves and stacks, forcing climatologies, and AdjustQ hydrographs
-on their assigned axes. Share style validation, axis labels, and legends.
+Draw zone curves and stacks, forcing climatologies, AdjustQ hydrographs, and
+evaluation scatter panels. Share style validation, axis labels, and legends.
 """
 
 
@@ -100,6 +100,97 @@ def _draw_comparison(ax, lines, ylabel):
         ax.plot(x, y, label=label, **properties)
     _curve_labels(ax, None, ylabel)
     _legend(ax)
+    return ax
+
+
+def _scatter_limits(destinations, pairs):
+    """Choose one linear interval for all axes of the scatter comparison.
+
+    Parameters
+    ----------
+    destinations : mapping
+        Comparison panel keys mapped to their Matplotlib Axes.
+    pairs : numpy.ndarray
+        Complete observed and simulated values in display units.
+
+    Returns
+    -------
+    tuple of float
+        Matched limits, using mutually consistent fixed limits when supplied
+        or including both the selected values and existing data extents.
+    """
+    import numpy as np
+
+    bounds = [pairs.min(), pairs.max()]
+    fixed = []
+    directions = set()
+    for ax in destinations.values():
+        if ax.get_xscale() != "linear" or ax.get_yscale() != "linear":
+            raise ValueError("evaluation scatter requires linear axes")
+        directions.update((ax.xaxis_inverted(), ax.yaxis_inverted()))
+        if not ax.get_autoscalex_on():
+            fixed.append(ax.get_xlim())
+        if not ax.get_autoscaley_on():
+            fixed.append(ax.get_ylim())
+        for interval in (ax.dataLim.intervalx, ax.dataLim.intervaly):
+            if np.isfinite(interval).all():
+                bounds.extend(interval)
+    if fixed:
+        if any(limits != fixed[0] for limits in fixed[1:]):
+            raise ValueError("supplied scatter axes must have matching fixed limits")
+        return fixed[0]
+    if len(directions) > 1:
+        raise ValueError("supplied scatter axes must have matching axis directions")
+    lower, upper = float(min(bounds)), float(max(bounds))
+    pad = 0.05 * max(abs(lower), 1.0) if lower == upper else 0.04 * upper - 0.04 * lower
+    finite_limit = np.finfo(float).max
+    limits = max(-finite_limit, lower - pad), min(finite_limit, upper + pad)
+    return limits[::-1] if True in directions else limits
+
+
+def _draw_scatter(ax, points, *, mode, limits, unit, style, annotation=None, created=False):
+    """Draw one evaluation scatter panel with a 1:1 reference line.
+
+    Parameters
+    ----------
+    ax : matplotlib.axes.Axes
+        Destination for the panel.
+    points : numpy.ndarray
+        Observed and simulated coordinates, either matched or independently sorted.
+    mode : {"paired", "ordered"}
+        Panel identity used for default axis labels and title.
+    limits : tuple of float
+        Matched limits for both dimensions and endpoints of the reference line.
+    unit : str or None
+        Known common display unit.
+    style : dict
+        Matplotlib marker properties for the scatter points.
+    annotation : str, optional
+        Text containing metrics from the paired sample.
+    created : bool, default False
+        Whether to set an equal aspect ratio on a newly created axes.
+
+    Returns
+    -------
+    matplotlib.axes.Axes
+        The destination with the scatter and reference line added.
+    """
+    ax.scatter(points[:, 0], points[:, 1], **style)
+    ax.plot(limits, limits, color="0.35", linestyle="--", linewidth=1, zorder=1)
+    ax.set_xlim(limits, auto=None)
+    ax.set_ylim(limits, auto=None)
+    if created:
+        ax.set_aspect("equal", adjustable="box")
+    ordered = mode == "ordered"
+    observed = "Ordered observed" if ordered else "Observed"
+    simulated = "Ordered simulated" if ordered else "Simulated"
+    suffix = f" ({unit})" if unit not in (None, "1", "") else ""
+    _curve_labels(ax, observed + suffix, simulated + suffix)
+    if not ax.get_title():
+        ax.set_title("Ordered distributional comparison" if ordered else "Paired comparison")
+    if annotation:
+        ax.text(0.04, 0.96, annotation, transform=ax.transAxes, va="top",
+                bbox={"facecolor": ax.get_facecolor(), "edgecolor": "none", "alpha": 0.85})
     return ax
 
 

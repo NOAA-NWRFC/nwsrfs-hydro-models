@@ -4,8 +4,9 @@ Time-series plots and source catalog
 ``AdjustQ``, ``NwsrfsRun``, and ``Evaluation`` expose a thin ``.plot`` accessor.
 Use ``timeseries()`` to draw registered sources as lines, points or bars.
 Use the canned recipes for lookup curves, forcing comparisons, runoff and
-storage stacks, or an AdjustQ hydrograph. Source discovery works without Matplotlib. Install the
-optional dependency to draw plots::
+storage stacks, AdjustQ hydrographs, and evaluation scatter plots.
+Source discovery works without Matplotlib. Install the optional dependency to
+draw plots::
 
     pip install 'nwsrfspy[plot]'
 
@@ -725,5 +726,40 @@ artists are retained. For example::
     fig, ax = plt.subplots()
     adjusted.plot.hydrograph(time_slice=slice("2010-04-01", "2010-04-14"), ax=ax)
 
+.. _evaluation-scatter:
+
+Evaluation scatter
+------------------
+
+``Evaluation.plot.scatter()`` reads the aligned ``Evaluation.data`` snapshot.
+It drops a record from both series when either value is missing. The default
+``mode="paired"`` plots each observation against its matched simulation.
+``mode="ordered"`` sorts observed and simulated values independently across
+the same complete sample and pairs them by rank for a distributional comparison.
+The axes label these as ordered values.
+
+Both views use a 1:1 reference line and matching x/y limits on linear axes.
+``mode="both"`` defaults to two side-by-side panels with shared x and y
+and returns a mapping under ``paired`` and ``ordered``. Supply an ``axes``
+mapping with these keys for a custom layout. Either single-panel mode accepts
+and returns one ``ax``. Supplied axes retain their layout, sharing, and
+existing artists. Fixed limits, when present, define the common interval
+and must agree across fixed axes.
+
+Select records with ``time_slice`` or ``water_year``. Evaluators created from
+a run carry cfs metadata and can display cms with ``unit_system="metric"``.
+Directly constructed evaluators retain their values without unit labels.
+Marker overrides apply to both panels. To annotate existing metrics, pass
+``metrics`` and optional ``metric_options`` for the paired panel. The
+annotations use the retained paired values in display units.
+
+.. code-block:: python
+
+    evaluation = run.evaluation(observations="daily_flow")
+    evaluation.plot.scatter(water_year=2011, unit_system="metric", metrics=("r2", "nse"))
+
+    fig, axes = plt.subplot_mosaic([["paired", "ordered"]], sharex=True, sharey=True)
+    evaluation.plot.scatter("both", water_year=2011, axes=axes, unit_system="metric")
+
 .. autoclass:: nwsrfs_py.plots.PlotAccessor
-   :members: available, timeseries, unit_hydrograph, adc, lagk, forcing_adjustment, runoff_contribution, storage_percent_full, hydrograph
+   :members: available, timeseries, scatter, unit_hydrograph, adc, lagk, forcing_adjustment, runoff_contribution, storage_percent_full, hydrograph
