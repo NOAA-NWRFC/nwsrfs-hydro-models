@@ -1,9 +1,10 @@
-"""Goodness-of-fit metrics for paired observed and simulated streamflow.
+"""Grouped evaluation, paired calendar summaries, and streamflow metrics.
 
 See :doc:`performance_references` for the publications behind these formulas.
 """
 
 from datetime import date
+from numbers import Real
 
 import numpy as np
 import pandas as pd
@@ -15,8 +16,99 @@ __all__ = ["Metric", "Groupings", "Evaluation"]
 _DEFAULT_QUANTILES = (0, 50, 80, 90, 95, 100)
 
 
+def _summary_grid(index, timestep):
+    """Determine sampling cadence and phase for complete-period coverage.
+
+    Parameters
+    ----------
+    index : pandas.DatetimeIndex
+        Sorted, unique timestamps from the aligned evaluation.
+    timestep : str or pandas.Timedelta or None
+        Explicit fixed sampling interval, or None to infer it from the
+        index frequency or smallest observed spacing.
+
+    Returns
+    -------
+    tuple of (pandas.Timedelta, int)
+        Grid spacing and phase in nanoseconds. Whole-day grids use the local
+        calendar clock. Other intervals use elapsed time.
+    """
+    wall = index.tz_localize(None)
+    day = pd.Timedelta(days=1)
+    if timestep is not None:
+        if isinstance(timestep, Real):
+            raise TypeError("timestep must be a duration such as '6h' or '1D'")
+        step = pd.Timedelta(timestep)
+    elif isinstance(index.freq, pd.offsets.Day):
+        step = pd.Timedelta(days=index.freq.n)
+    elif index.freq is not None:
+        try:
+            step = pd.Timedelta(index.freq.nanos, unit="ns")
+        except ValueError as exc:
+            raise ValueError("summary coverage requires a fixed timestep") from exc
+    elif len(index) > 1:
+        wall_gaps = wall[1:] - wall[:-1]
+        gaps = wall_gaps if (wall_gaps % day == pd.Timedelta(0)).all() else index[1:] - index[:-1]
+        step = gaps.min()
+    else:
+        raise ValueError("supply timestep to calculate coverage from a single timestamp")
+    if pd.isna(step) or step <= pd.Timedelta(0):
+        raise ValueError("timestep must be a positive duration")
+    clock = wall if step % day == pd.Timedelta(0) else index
+    phase = clock[0].value % step.value
+    if (clock.as_unit("ns").asi8 % step.value != phase).any():
+        raise ValueError("summary timestamps must lie on one regular grid; supply timestep if needed")
+    return step, phase
+
+
+def _summary_expected(starts, period, step, phase):
+    """Count sampling-grid positions in each complete calendar interval.
+
+    Parameters
+    ----------
+    starts : pandas.DatetimeIndex
+        Month starts or October water-year starts in the source timezone.
+    period : {"month", "water_year"}
+        Interval represented by each start.
+    step : pandas.Timedelta
+        Positive sampling interval.
+    phase : int
+        Sampling-grid phase in nanoseconds.
+
+    Returns
+    -------
+    list of int
+        Expected sample counts for the half-open intervals [start, end).
+    """
+    ends = starts + (pd.offsets.MonthBegin() if period == "month" else pd.DateOffset(years=1))
+    if step % pd.Timedelta(days=1) == pd.Timedelta(0):
+        starts, ends = starts.tz_localize(None), ends.tz_localize(None)
+    # Difference of grid positions strictly before each boundary. This also
+        # handles phase-offset samples and intervals that do not divide a day.
+    spacing = step.value
+    return [((end.value - phase - 1) // spacing - (start.value - phase - 1) // spacing)
+            for start, end in zip(starts, ends)]
+
+
+def _summary_bias(summary):
+    """Compute unrounded percent bias from the means reported in each row.
+
+    Parameters
+    ----------
+    summary : pandas.DataFrame
+        Paired mean columns named mean_observed and mean_simulated.
+
+    Returns
+    -------
+    pandas.Series
+        Percent bias, with NaN for missing means or a zero observed mean.
+    """
+    observed = summary["mean_observed"]
+    return 100 * (summary["mean_simulated"] - observed).div(observed.where(observed != 0))
+
+
 class Evaluation:
-    """Compose time-series grouping with per-group metric calculations.
+    """Evaluate aligned streamflow pairs and summarize complete calendar periods.
 
     Parameters
     ----------
@@ -78,6 +170,144 @@ class Evaluation:
             as column names and represent a snapshot of the run.
         """
         return self.groupings._data.loc[:, [self.observed, self.simulated]].copy()
+
+    def paired_summary(self, period="month", *, min_coverage=1.0, timestep=None):
+        """Summarize matched discharge pairs for actual months or water years.
+
+        Both means use the same timestamps with observed and simulated values.
+        Values receive equal weight at their existing cadence. The method uses
+        the aligned snapshot and preserves the alignment and temporal meaning
+        of daily means or instantaneous samples.
+
+        Parameters
+        ----------
+        period : {"month", "water_year"}, default "month"
+            Calendar period to summarize. Water years run October–September.
+        min_coverage : float, default 1.0
+            Minimum fraction of the complete period's expected sampling grid
+            occupied by valid pairs. Zero permits any period with at least one pair.
+        timestep : str or pandas.Timedelta, optional
+            Sampling interval, such as "6h" or "1D". Daily run evaluations
+            default to a calendar day. Otherwise use the fixed index frequency
+            or smallest spacing. Supply the native interval when gaps obscure
+            the cadence or a single timestamp has no frequency.
+
+        Returns
+        -------
+        pandas.DataFrame
+            Actual months are labeled by month start on a DatetimeIndex named
+            ``month``; water years use integer ending years named ``water_year``.
+            Include every period from the first through the last timestamp.
+            Columns are ``n`` (valid pairs), ``n_expected`` (full-period grid
+            size), ``coverage`` (their ratio), ``mean_observed``,
+            ``mean_simulated``, and ``pbias``. Empty or ineligible periods
+            retain counts and coverage with missing means and bias. Coverage
+            is missing for a period with no expected samples. Bias is
+            ``100 * (sim - obs) / obs`` from the returned means and is missing
+            when the observed mean is zero. ``attrs["units"]`` maps the means
+            to cfs for run evaluations or None for directly supplied data,
+            ``pbias`` to percent, and counts and coverage to dimensionless units.
+
+        Notes
+        -----
+        Whole-day grids follow local calendar time. Other grids use fixed
+        elapsed intervals, with period boundaries in the data timezone. Both
+        missing timestamps and incomplete pairs reduce coverage.
+        Use ``evaluate()`` for metrics within groups of original records. Use
+        ``Metric`` on these paired means to calculate a metric across periods.
+        """
+        if period not in ("month", "water_year"):
+            raise ValueError("period must be 'month' or 'water_year'")
+        if (isinstance(min_coverage, (bool, np.bool_)) or not isinstance(min_coverage, Real)
+                or not 0 <= min_coverage <= 1):
+            raise ValueError("min_coverage must be between 0 and 1")
+
+        data = self.data
+        semantics = getattr(self, "_plot_flow_semantics", None)
+        frequency = "MS" if period == "month" else "YS-OCT"
+        counts = data.resample(frequency).size()
+        starts = counts.index
+        expected = []
+        if not data.empty:
+            if timestep is None and semantics == "daily_mean":
+                timestep = pd.Timedelta(days=1)
+            step, phase = _summary_grid(data.index, timestep)
+            expected = _summary_expected(starts, period, step, phase)
+
+        if period == "water_year":
+            years = pd.Index(starts.year + 1, name="water_year", dtype="int64")
+            # The existing water-year evaluation already supplies matched
+            # counts and means. Coverage also requires absent years.
+            summary = self.evaluate("water_year", metrics="pbias").reindex(years)
+            summary = summary.drop(columns="pbias")
+            summary["n"] = summary["n"].fillna(0).astype("int64")
+        else:
+            means = ["mean_observed", "mean_simulated"]
+            samples = pd.DataFrame(data.to_numpy(dtype=float, na_value=np.nan),
+                                   index=data.index, columns=means)
+            groups = samples.where(samples.notna().all(axis=1), axis=0).resample(frequency)
+            summary = groups.mean().rename_axis("month")
+            summary["n"] = groups.count()[means[0]]
+
+        summary["n_expected"] = np.asarray(expected, dtype="int64")
+        summary["coverage"] = summary["n"].div(summary["n_expected"].replace(0, np.nan))
+        eligible = (summary["n"] > 0) & (summary["coverage"] >= min_coverage)
+        means = ["mean_observed", "mean_simulated"]
+        summary[means] = summary[means].where(eligible, axis=0)
+        summary["pbias"] = _summary_bias(summary)
+        summary = summary[["n", "n_expected", "coverage", *means, "pbias"]]
+        flow_unit = "cfs" if semantics else None
+        summary.attrs["units"] = {
+            "n": "1", "n_expected": "1", "coverage": "1",
+            "mean_observed": flow_unit, "mean_simulated": flow_unit, "pbias": "%",
+        }
+        return summary
+
+    def monthly_climatology(self, *, min_coverage=1.0, timestep=None):
+        """Average eligible actual-month paired means by calendar month.
+
+        Each eligible actual month receives equal weight. Coverage is applied
+        before averaging across years. Compute percent bias from the resulting
+        climatological means.
+
+        Parameters
+        ----------
+        min_coverage : float, default 1.0
+            Minimum pair coverage for each actual month, as in
+            :meth:`paired_summary`.
+        timestep : str or pandas.Timedelta, optional
+            Sampling interval passed to :meth:`paired_summary`.
+
+        Returns
+        -------
+        pandas.DataFrame
+            Twelve rows indexed by calendar month number (October through
+            September). ``n`` and ``n_expected`` sum valid pairs and expected
+            samples across all actual months in each group. ``coverage`` is
+            their ratio. ``n_used`` counts pairs in eligible months only.
+            ``n_periods`` and ``n_periods_expected`` count eligible and total
+            actual months. ``mean_observed``, ``mean_simulated``, and ``pbias``
+            are missing if no month is eligible. Bias is also missing when
+            the climatological observed mean is zero. Units are available
+            in ``attrs["units"]``.
+        """
+        monthly = self.paired_summary("month", min_coverage=min_coverage, timestep=timestep)
+        month = monthly.index.month
+        labels = pd.Index([10, 11, 12, 1, 2, 3, 4, 5, 6, 7, 8, 9], name="month")
+        groups = monthly.groupby(month)
+        summary = groups[["n", "n_expected"]].sum().reindex(labels, fill_value=0)
+        summary["coverage"] = summary["n"].div(summary["n_expected"].replace(0, np.nan))
+        eligible = monthly[["mean_observed", "mean_simulated"]].notna().all(axis=1)
+        summary["n_used"] = monthly["n"].where(eligible, 0).groupby(month).sum().reindex(
+            labels, fill_value=0)
+        summary["n_periods"] = eligible.groupby(month).sum().reindex(labels, fill_value=0)
+        summary["n_periods_expected"] = groups.size().reindex(labels, fill_value=0)
+        means = ["mean_observed", "mean_simulated"]
+        summary[means] = groups[means].mean().reindex(labels)
+        summary["pbias"] = _summary_bias(summary)
+        summary.attrs["units"] = {**monthly.attrs["units"], "n_used": "1",
+                                  "n_periods": "1", "n_periods_expected": "1"}
+        return summary
 
     @staticmethod
     def _run_flow(source, name, timezone=None, *, check_timezone=False):
@@ -225,7 +455,7 @@ class Evaluation:
 
         paired = pd.DataFrame({"observed": obs, "simulated": sim}, index=sim.index)
         result = cls(paired, observed="observed", simulated="simulated")
-        # Private plotting provenance, retained with this snapshot. Directly
+        # Private flow provenance for summaries and plotting. Directly
         # constructed evaluators deliberately have unknown units/semantics.
         result._plot_flow_semantics = (
             "daily_mean" if observations == "daily_flow" else "instantaneous")

@@ -87,6 +87,56 @@ year (WY2026 runs October 2025–September 2026), including partial years.
 years in October–September order. ``month_day`` pools each calendar date starting 
 in October through September.
 
+Paired summaries and monthly climatology
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+``paired_summary("month")`` returns one row for each actual calendar month
+from the first through the last evaluation timestamp, indexed by month start.
+``paired_summary("water_year")`` uses the ending water year. Gaps between
+periods remain visible. Each row reports the number of complete pairs
+(``n``), the number expected for the full period (``n_expected``), and
+their ratio (``coverage``). Both discharge means use the same valid pairs.
+The threshold defaults to ``min_coverage=1.0``. Periods below it and periods
+with no valid pairs have missing means and bias, with counts retained.
+
+Coverage uses the evaluation's sampling grid, including missing timestamps,
+partial record boundaries, and leap days. The summaries use the aligned
+daily means or instantaneous samples already present in the evaluation.
+Daily run evaluations use a one-day interval. For other inputs, the methods
+use the fixed index frequency or infer the smallest spacing. Pass
+``timestep="6h"`` or ``timestep="1D"`` when gaps obscure the native interval
+or a single sample has no frequency. Whole-day grids follow local calendar
+time. Other intervals are measured in elapsed time within local calendar
+boundaries.
+
+``monthly_climatology()`` gives equal weight to each actual monthly mean that
+passes coverage, then returns twelve rows in October–September order. The
+``n`` and ``n_expected`` counts cover all actual months in each group.
+``n_used`` counts valid pairs in eligible months only. ``n_periods`` and
+``n_periods_expected`` count eligible and total actual months. This weighting
+can differ from ``evaluate(grouping="month")``, which pools original matched
+records from the same calendar month across years.
+
+Both methods compute ``pbias`` as ``100 * (mean_simulated - mean_observed)
+/ mean_observed`` from the returned means. A zero observed mean gives NaN.
+Discharge means keep input units. The frame's ``attrs["units"]`` records cfs
+for run-based evaluations and ``None`` for flow columns from a directly
+constructed evaluation, even when the input column names contain units.
+
+.. code-block:: python
+
+   monthly = evaluation.paired_summary("month", min_coverage=0.9)
+   annual = evaluation.paired_summary("water_year", min_coverage=0.9)
+   typical_month = evaluation.monthly_climatology(min_coverage=0.9)
+
+   from nwsrfs_py.performance import Metric
+
+   annual_nse = Metric(annual["mean_observed"], annual["mean_simulated"]).nse()
+
+The last line computes NSE across eligible annual means. In contrast,
+``evaluate(grouping="water_year", metrics="nse")`` computes one NSE per water
+year using its original matched records.
+
 Date-slice evaluation
 ~~~~~~~~~~~~~~~~~~~~~
 

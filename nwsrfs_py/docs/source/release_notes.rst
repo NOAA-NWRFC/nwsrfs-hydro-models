@@ -269,6 +269,9 @@ Performance evaluation
 * Retain unmatched observations as NaN on the evaluation grid. Expose a copy
   of just the paired columns through ``evaluation.data``. Evaluators are
   snapshots; create a new one after changing model parameters or inputs.
+* Add ``Evaluation.paired_summary()`` for actual monthly or water-year means,
+  valid-pair counts, coverage, and bias. Add ``monthly_climatology()`` to
+  average coverage-eligible actual months with equal weight.
 
 .. code-block:: python
 
