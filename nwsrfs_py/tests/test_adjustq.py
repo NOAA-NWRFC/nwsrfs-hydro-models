@@ -1,3 +1,5 @@
+"""Check AdjustQ inputs, example loading, grids, and discharge calculations."""
+
 import os
 import warnings
 
@@ -29,7 +31,7 @@ def adjustq_w_sim_baseline():
 @pytest.fixture(scope="session")
 def adjustq_wout_sim():
     """Provides a pre-loaded adjustq without simulation file."""
-    return AdjustQ.load_example(sim=False, dt_hours=6)
+    return AdjustQ.load_example(sim=False)
 
 
 # Provide the historical baseline for the AdjustQ example without simulation input.
@@ -112,6 +114,7 @@ def test_example_interior_matches_historical_baseline(with_sim, adjustq_w_sim,
     assert model.obs_daily is not None
     assert model.obs_inst is not None
     assert (model.sim is not None) == with_sim
+    assert model.dt_hours == 6
     baseline = adjustq_w_sim_baseline if with_sim else adjustq_wout_sim_baseline
     baseline = baseline.rename(columns={'Inst_Streamflow_cfs': 'AdjustQ_Inst'})
     baseline.index = baseline.index.as_unit('ns')
@@ -125,6 +128,22 @@ def test_example_interior_matches_historical_baseline(with_sim, adjustq_w_sim,
     assert result.index.equals(model._build_output_grid())
     assert np.isfinite(result).all()
     assert (result >= 0).all()
+
+
+def test_observation_only_example_accepts_custom_timestep_and_grid():
+    """Verify that the example accepts an explicit timestep or an exact output grid.
+
+    Returns
+    -------
+    None
+    """
+    explicit_step = AdjustQ.load_example(sim=False, dt_hours=3)
+    assert explicit_step.dt_hours == 3
+
+    grid = pd.date_range("2015-01-01", periods=4, freq="12h").as_unit("ns")
+    explicit_grid = AdjustQ.load_example(sim=False, grid=grid)
+    assert explicit_grid.dt_hours == 12
+    pd.testing.assert_index_equal(explicit_grid.adjustq.index, grid)
 
 
 # Check that all flow inputs reject negative, infinite, boolean, and complex values.

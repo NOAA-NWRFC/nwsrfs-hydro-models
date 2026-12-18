@@ -1,7 +1,8 @@
-"""Render prepared curves and manage shared Matplotlib styling.
+"""Render prepared curves and comparisons with Matplotlib.
 
-Draw zone curves on their assigned axes, apply line styles and colors, and
-manage axis labels and legends for the plotting methods.
+Draw zone curves, forcing climatology lines, and AdjustQ hydrograph series
+on their assigned axes. Share style validation, axis labels, and legends
+across plotting methods.
 """
 
 
@@ -52,8 +53,8 @@ def _legend(ax):
         ax.legend(list(unique.values()), list(unique), **options)
 
 
-def _curve_style(source, overrides):
-    """Validate line styles on an unattached artist before drawing.
+def _curve_style(source, overrides, *, defaults=None):
+    """Combine line styles and validate them on an unattached artist.
 
     Parameters
     ----------
@@ -61,19 +62,46 @@ def _curve_style(source, overrides):
         Descriptor providing default line properties.
     overrides : dict
         Caller-supplied Matplotlib Line2D properties, including aliases.
+    defaults : dict, optional
+        Recipe-specific defaults layered over the registered source style.
 
     Returns
     -------
     dict
-        Validated line properties with caller values taking precedence.
+        Matplotlib line properties. Caller overrides take precedence over
+        recipe defaults, which take precedence over registered source defaults.
     """
     from matplotlib.lines import Line2D
     from matplotlib.cbook import normalize_kwargs
-    properties = {**dict(source.style), **normalize_kwargs(overrides, Line2D)}
+    properties = {**dict(source.style), **(defaults or {}), **normalize_kwargs(overrides, Line2D)}
     if any(k in properties for k in ('label', 'axes', 'figure', 'data')):
         raise ValueError('recipe labels and destinations are supplied by the recipe')
     Line2D([], [], **properties)
     return properties
+
+
+def _draw_comparison(ax, lines, ylabel):
+    """Draw validated comparison lines and update the legend.
+
+    Parameters
+    ----------
+    ax : matplotlib.axes.Axes
+        Destination for the comparison.
+    lines : iterable of tuple
+        Prepared (x, y, legend label, line properties) entries in drawing order.
+    ylabel : str
+        Label for the plotted quantity, applied when the y-axis label is blank.
+
+    Returns
+    -------
+    matplotlib.axes.Axes
+        The supplied Axes with the comparison lines added.
+    """
+    for x, y, label, properties in lines:
+        ax.plot(x, y, label=label, **properties)
+    _curve_labels(ax, None, ylabel)
+    _legend(ax)
+    return ax
 
 
 def _curve_labels(ax, xlabel, ylabel):

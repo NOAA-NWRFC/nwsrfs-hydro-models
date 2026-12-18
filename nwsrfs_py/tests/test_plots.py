@@ -1,4 +1,4 @@
-"""Agg contracts for generic registered-source rendering and overlays."""
+"""Check registered-source rendering, axes overlays, and styles with Agg."""
 from dataclasses import replace
 from types import SimpleNamespace
 
@@ -89,18 +89,61 @@ def test_unknown_dimensionless_percentage_labels(monkeypatch, units, suffix):
     assert ax.lines[0].get_label() == 'swe — zone1' + suffix
 
 
-def test_multiindex_keys_and_stable_style(monkeypatch):
+def test_multiindex_keys_and_style_override(monkeypatch):
+    """Select an exact MultiIndex key and honor explicit style overrides.
+
+    Parameters
+    ----------
+    monkeypatch : pytest.MonkeyPatch
+        Fixture used to supply a registered MultiIndex source.
+
+    Returns
+    -------
+    None
+    """
     data = pd.DataFrame([[1., 2.], [2., 3.]], index=pd.date_range('2024-01-01', periods=2),
                         columns=pd.MultiIndex.from_tuples([('zone', 1), ('zone', 2)]))
     plot, _, _ = accessor(monkeypatch, values=data)
     ax = plot.timeseries('snow.swe')
-    color = ax.lines[1].get_color()
     plot.timeseries('snow.swe', columns=[('zone', 2)], ax=ax)
-    assert ax.lines[-1].get_color() == color
     assert "('zone', 2)" in ax.lines[-1].get_label()
     plot.timeseries('snow.swe', columns=[('zone', 1)], ax=ax, color='red', lw=3, ls='--')
     assert ax.lines[-1].get_color() == 'red'
     assert ax.lines[-1].get_linewidth() == 3
+
+
+@pytest.mark.parametrize('kind', ['line', 'point', 'bar'])
+def test_timeseries_colors_follow_axes_cycle_and_preferences(nrkw1_model, kind):
+    """Check the axes color cycle, registered preferences, and explicit overrides.
+
+    Parameters
+    ----------
+    nrkw1_model : NwsrfsRun
+        Bundled example with local and routed discharge and explicit FA bounds.
+    kind : {"line", "point", "bar"}
+        Renderer under test.
+
+    Returns
+    -------
+    None
+    """
+    from matplotlib.colors import to_rgba
+
+    fig, ax = plt.subplots()
+    palette = ['teal', 'gold', 'purple', 'coral', 'limegreen', 'navy']
+    ax.set_prop_cycle(color=palette)
+    plot = nrkw1_model.plot
+    options = dict(ax=ax, kind=kind, time_slice=slice('2010-04-01', '2010-04-03'))
+    plot.timeseries(('local_flow', 'lagk_route', 'sim'), **options)
+    plot.timeseries('daily_flow', **options)
+    plot.timeseries('sim', **options)
+    plot.timeseries('daily_flow', color='crimson', **options)
+    if kind == 'bar':
+        colors = [container[0].get_facecolor() for container in ax.containers]
+    else:
+        colors = [line.get_color() for line in ax.lines]
+    expected = [*palette[:5], 'black', palette[5], 'crimson']
+    assert [to_rgba(color) for color in colors] == [to_rgba(color) for color in expected]
 
 
 def test_actual_registered_multiple_sources_series_and_overlays():

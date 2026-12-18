@@ -1,22 +1,33 @@
-"""Registered-source plotting with lazy Matplotlib imports and pure preparation."""
+"""Plot registered sources and model diagnostics through the ``.plot`` accessor.
+
+Build time-series overlays, run lookup curves and forcing climatologies,
+and AdjustQ hydrographs. Delegate data preparation and axes layout to the
+private plotting helpers and import Matplotlib when drawing is requested.
+"""
 
 import warnings
 
 import numpy as np
 import pandas as pd
 
-from ._plot_sources import _adapters
+from ._plot_sources import _adapters, _names
 from ._plot_sources import _resolve as resolve_sources
-from ._plot_prepare import _prepare
-from ._plot_layout import _single_axes
+from ._plot_prepare import _EmptyPeriod, _prepare
+from ._plot_layout import _forcing_axes, _single_axes
 from ._plot_render import (
     _curve_colors,
     _curve_labels,
     _curve_style,
+    _draw_comparison,
     _draw_zone_curves,
     _identity_style,
     _legend,
 )
+
+_FORCING_LABELS = {
+    "map": "Precipitation", "mat": "Air temperature",
+    "pet": "PET", "ptps": "Precipitation snow fraction",
+}
 
 
 def _coordinates(index, cycle):
@@ -144,7 +155,8 @@ class PlotAccessor:
         **style : dict
             Call-wide Matplotlib Line2D properties for lines/points or Rectangle
             properties for bars. Bars also accept scalar width, align and bottom.
-            Omitted styles use each source's defaults. Separate calls on the same
+            Omitted styles use each source's defaults. Sources without a preferred
+            color use the axes' Matplotlib color cycle. Separate calls on the same
             axes permit different styles, preparations or kinds.
 
         Returns
@@ -287,6 +299,164 @@ class PlotAccessor:
         if legend:
             _legend(ax)
         return ax
+
+    def forcing_adjustment(self, sources=None, *, unit_system=None, ax=None,
+                           axes=None, **style):
+        """Compare baseline and adjusted monthly forcings with shaded FA limits.
+
+        Use the run's basin climatology and monthly FA diagnostics. For enabled
+        adjustments, show the effective bounds behind both curves in the same
+        display units. The model's -999 sentinel selects climatology-based bounds.
+
+        Parameters
+        ----------
+        sources : str or sequence of str, optional
+            Select ``map``, ``mat``, ``pet``, or ``ptps`` from ``forcings_climo``
+            and ``fa_factors``. The default includes all fields available on the
+            run. Selecting ``ptps`` requires active SNOW-17.
+        unit_system : {"english", "metric"}, optional
+            Display units. The default retains native units for each panel.
+        ax : matplotlib.axes.Axes, optional
+            Destination for a single selected forcing. Mutually exclusive with axes.
+        axes : mapping, optional
+            Destinations keyed by selected forcing names. The default creates
+            vertical panels sharing an October–September month axis.
+        **style : dict
+            Matplotlib line properties applied to both curves in each panel.
+            The limit band keeps its own styling and stays behind the curves.
+
+        Returns
+        -------
+        dict of str to matplotlib.axes.Axes
+            Selected forcing keys mapped to their actual Axes in request order,
+            including when a single Axes is supplied through ``ax``.
+        """
+        self._require_run_recipe()
+        if not self._parent.localflow_logic:
+            raise ValueError("forcing_adjustment requires active local-flow forcing diagnostics")
+        available = tuple(_FORCING_LABELS)
+        if not self._parent.snow17_logic:
+            available = available[:-1]
+        fields = available if sources is None else _names(sources)
+        for field in fields:
+            if field not in _FORCING_LABELS:
+                raise ValueError(f"Unknown forcing source {field!r}")
+            if field not in available:
+                raise ValueError(f"Forcing source {field!r} is unavailable without SNOW-17")
+        if len(set(fields)) != len(fields):
+            raise ValueError("forcing sources must be unique")
+
+        from matplotlib.dates import DateFormatter, MonthLocator
+        from ._plot_curve_prepare import _forcing_climatologies
+
+        climatology, factors = self._resolve(("forcings_climo", "fa_factors"))
+        limits = {field: self._parent.fa_pars[field].limits for field in fields
+                  if field in self._parent.forcing_adj_types}
+        curves = _forcing_climatologies(climatology, factors, fields, unit_system, limits)
+        baseline = _curve_style(climatology[0], style,
+                                defaults={"color": "0.35", "linestyle": "--"})
+        adjusted = _curve_style(climatology[0], style, defaults={"color": "tab:blue"})
+        destinations = _forcing_axes(fields, ax=ax, axes=axes)
+        for field, (values, unit) in curves.items():
+            target = destinations[field]
+            x = _coordinates(values.index, "month")
+            if "lower" in values and values["lower"].notna().any():
+                line_zorder = baseline.get("zorder")
+                band_zorder = 0 if line_zorder is None else min(0, line_zorder - 1)
+                target.fill_between(x, values["lower"], values["upper"],
+                                    color="0.5", alpha=0.18, linewidth=0,
+                                    zorder=band_zorder, label="FA limits")
+            _draw_comparison(target, (
+                (x, values["baseline"], "Baseline climatology", baseline),
+                (x, values["adjusted"], "FA-adjusted climatology", adjusted),
+            ), _FORCING_LABELS[field] + (f" ({unit})" if unit != "1" else ""))
+            if ax is None and axes is None:
+                target.xaxis.set_major_locator(MonthLocator())
+                target.xaxis.set_major_formatter(DateFormatter("%b"))
+        return destinations
+
+    def hydrograph(self, sources=None, *, time_slice=None, water_year=None,
+                   unit_system=None, ax=None, **style):
+        """Compare raw AdjustQ inputs and adjusted output on their native grids.
+
+        By default, draw simulation as a dash-dot line, instantaneous observations
+        as points at their recorded times, and daily observations as steps through
+        the following midnight. Adjusted discharge stays on the AdjustQ output
+        grid and is labeled simulation-assisted when simulation was supplied.
+
+        Parameters
+        ----------
+        sources : str or sequence of str, optional
+            Select ``obs_daily``, ``obs_inst``, ``sim``, or ``adjustq``. The
+            default includes inputs with records in the selected period and the
+            adjusted output. Explicitly requested sources need records in that
+            period.
+        time_slice : slice, optional
+            Actual date bounds, inclusive of date-only end strings.
+        water_year : int, optional
+            October–September ending year. Mutually exclusive with time_slice.
+        unit_system : {"english", "metric"}, optional
+            Display discharge in cfs or cms. The default retains cfs.
+        ax : matplotlib.axes.Axes, optional
+            Overlay destination. The default creates one axes.
+        **style : dict
+            Matplotlib line properties shared by all selected curves and points.
+
+        Returns
+        -------
+        matplotlib.axes.Axes
+            The supplied or newly created Axes with the selected series overlaid.
+        """
+        if self._kind != "adjustq":
+            raise ValueError("hydrograph is available only on AdjustQ.plot")
+        labels = {
+            "obs_daily": "Raw daily observations",
+            "obs_inst": "Raw instantaneous observations",
+            "sim": "Input simulation",
+            "adjustq": ("Adjusted discharge (simulation-assisted)" if self._parent.sim is not None
+                        else "Adjusted discharge"),
+        }
+        if sources is None:
+            catalog = _adapters(self._parent, self._kind)
+            names = tuple(name for name in labels if catalog[name].available)
+        else:
+            names = _names(sources)
+        for name in names:
+            if name not in labels:
+                raise ValueError(f"{name!r} is not a source for the AdjustQ hydrograph")
+
+        lines = []
+        for source, data in self._resolve(names):
+            name = source.identifier
+            try:
+                prepared = _prepare(
+                    source, data, timestep_hours=self._parent.dt_hours,
+                    time_slice=time_slice, water_year=water_year, unit_system=unit_system,
+                    regularize=name != "obs_inst")
+            except _EmptyPeriod:
+                # Optional inputs may span a shorter period than the adjusted output.
+                if sources is None and name != "adjustq":
+                    continue
+                raise
+            defaults = {}
+            if name == "sim":
+                defaults.update(color="tab:blue", linestyle="-.")
+            if name == "obs_daily":
+                defaults.update(linestyle="--", drawstyle="steps-post")
+            if name == "obs_inst":
+                defaults.update(marker=".", linestyle="None")
+            properties = _curve_style(source, style, defaults=defaults)
+            column = prepared.values.columns[0]
+            unit = prepared.units[column]
+            label = f"{labels[name]} ({unit})"
+            x = prepared.values.index
+            y = prepared.values[column]
+            if name == "obs_daily" and properties["drawstyle"] == "steps-post":
+                # Give the final daily mean its full interval, including in a one-day slice.
+                x = x.append(pd.DatetimeIndex([x[-1] + pd.DateOffset(days=1)]))
+                y = np.append(y.to_numpy(), y.iloc[-1])
+            lines.append((x, y, label, properties))
+        return _draw_comparison(_single_axes(ax), lines, f"Discharge ({unit})")
 
     def unit_hydrograph(self, *, zone=None, unit_system=None,
                         ax=None, axes=None, facets=False, **style):

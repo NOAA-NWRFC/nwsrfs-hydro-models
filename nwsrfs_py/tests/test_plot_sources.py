@@ -24,7 +24,7 @@ def test_catalog_is_lazy(nrkw1_model, monkeypatch):
     assert catalog.loc["forcings.map", "reducer"] == "sum"
     assert catalog.loc["sacsnow_states.swe", "reducer"] == "mean"
     catalog.loc["sim", "style"]["color"] = "pink"
-    assert nrkw1_model.plot.available().set_index("identifier").loc["sim", "style"]["color"] != "pink"
+    assert "color" not in nrkw1_model.plot.available().set_index("identifier").loc["sim", "style"]
 
 
 @pytest.mark.parametrize("source", [pd.Series([1]), pd.DataFrame({"x": [1]}),

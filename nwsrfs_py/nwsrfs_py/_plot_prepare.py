@@ -3,6 +3,8 @@
 Select columns and periods, aggregate with coverage checks, and organize
 values into chronological series, trailing windows, or seasonal cycles.
 Shared helpers also handle period selection and display-unit conversion.
+Native preparation can preserve irregular instantaneous observations for
+the AdjustQ hydrograph and report sources with no records in the selected period.
 """
 
 from dataclasses import dataclass
@@ -96,6 +98,22 @@ def _convert(data, units, unit_system=None):
     return result, output
 
 
+class _EmptyPeriod(ValueError):
+    """Signal that a valid chronological selection contains no records.
+
+    Parameters
+    ----------
+    message : str
+        Error text describing the empty selection.
+
+    Returns
+    -------
+    _EmptyPeriod
+        Exception identifying an empty period so callers can handle optional
+        sources separately from other invalid plot requests.
+    """
+
+
 def _select(data, time_slice=None, water_year=None):
     """Select a chronological output period independently of seasonal cycling.
 
@@ -114,7 +132,13 @@ def _select(data, time_slice=None, water_year=None):
     Returns
     -------
     pandas.DataFrame
-        Copy of records in the selected chronological period, preserving columns and the source timezone.
+        Copy of records in the selected chronological period, preserving
+        columns and the source timezone.
+
+    Raises
+    ------
+    _EmptyPeriod
+        If the selection contains no records.
     """
     if time_slice is not None and water_year is not None:
         raise ValueError("time_slice and water_year are mutually exclusive")
@@ -135,7 +159,7 @@ def _select(data, time_slice=None, water_year=None):
                     raise ValueError("slice timezone must match source timezone")
         data = data.loc[time_slice]
     if data.empty:
-        raise ValueError("selected plotting period contains no records")
+        raise _EmptyPeriod("selected plotting period contains no records")
     return data.copy()
 
 
@@ -386,7 +410,8 @@ def _trailing(data, window_days):
 
 def _prepare(source, data, *, columns=None, time_slice=None, water_year=None,
              resample=None, cycle=None, window_days=None, aggregation=None,
-             min_coverage=1.0, unit_system=None, timestep_hours=None):
+             min_coverage=1.0, unit_system=None, timestep_hours=None,
+             regularize=True):
     """Prepare one resolved registered source without modifying its data.
 
     Returns private values/counts/coverage frames and per-column display units.
@@ -421,6 +446,10 @@ def _prepare(source, data, *, columns=None, time_slice=None, water_year=None,
         Requested display units; None preserves native units.
     timestep_hours : int or None
         Known native timestep; otherwise infer spacing, except for known daily sources.
+    regularize : bool, default True
+        Reindex native chronological data to a regular grid with missing
+        positions filled by NaN. False keeps the raw observation timestamps.
+        Aggregation and cycles still establish the regular grid they require.
 
     Returns
     -------
@@ -470,7 +499,7 @@ def _prepare(source, data, *, columns=None, time_slice=None, water_year=None,
         if reducer is None:
             raise ValueError("unknown temporal semantics require explicit aggregation")
         frame, hours = _grid(frame, source, timestep_hours)
-    elif source.temporal != "unknown" and len(frame) > 1:
+    elif regularize and source.temporal != "unknown" and len(frame) > 1:
         frame, _ = _grid(frame, source, timestep_hours)
     if resample is not None or cycle in ("day", "month") or trailing:
         frame, counts, coverage = _daily(frame, source, reducer, hours, min_coverage)

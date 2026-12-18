@@ -3,8 +3,9 @@
 AdjustQ combines daily mean observations, instantaneous observations, and
 simulated discharge for use in routing and calibration workflows. Its gap
 adjustment and daily-volume correction procedures are based on the CHPS FEWS
-AdjustQ transformations. Use :class:`AdjustQ` to load inputs and access the
-result through :attr:`AdjustQ.adjustq`.
+AdjustQ transformations. Access the result through :attr:`AdjustQ.adjustq`,
+use :meth:`AdjustQ.load_example` for bundled NRKW1 inputs, or use
+``adjustq.plot.hydrograph()`` on an instance to compare its inputs and output.
 """
 
 import warnings
@@ -196,7 +197,7 @@ class AdjustQ(_AdjustQPrep):
     >>> from nwsrfs_py.adjustq import AdjustQ
     >>> model = AdjustQ.load_example()
     >>> flow = model.adjustq
-    >>> observed_model = AdjustQ.load_example(sim=False, dt_hours=6)
+    >>> observed_model = AdjustQ.load_example(sim=False)
 
     See :doc:`adjust_flow` for custom inputs and observation-only grids.
     """
@@ -733,11 +734,12 @@ class AdjustQ(_AdjustQPrep):
         Parameters
         ----------
         sim : bool, optional
-            Include the bundled simulation. Default is True. When False, supply
-            ``dt_hours`` explicitly through keyword arguments.
+            Include the bundled simulation. Default is True. When False, use
+            the example's six-hour timestep unless ``dt_hours`` or ``grid`` is supplied.
         **kwargs
             Calculation settings passed to :class:`AdjustQ`, such as ``blend``,
-            ``interp_type``, ``error_tol``, ``max_iterations``, ``dt_hours``, and ``tolerance``.
+            ``interp_type``, ``error_tol``, ``max_iterations``, ``dt_hours``,
+            ``grid``, and ``tolerance``.
 
         Returns
         -------
@@ -748,12 +750,15 @@ class AdjustQ(_AdjustQPrep):
         --------
         >>> model = AdjustQ.load_example()
         >>> flow = model.adjustq
-        >>> observed = AdjustQ.load_example(sim=False, dt_hours=6).adjustq
+        >>> observed = AdjustQ.load_example(sim=False).adjustq
         """
 
         # Load bundled files internally; constructor inputs are always pandas objects.
         from pathlib import Path
         from .simulation import NwsrfsRun
+
+        if not sim and kwargs.get("dt_hours") is None and kwargs.get("grid") is None:
+            kwargs["dt_hours"] = 6
 
         with _utils._get_example_dir('NRKW1') as example_dir:
             inputs = []

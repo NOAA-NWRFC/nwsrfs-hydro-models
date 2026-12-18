@@ -1,7 +1,7 @@
 """Resolve Matplotlib axes for the supported plot layouts.
 
-Validate caller-supplied axes or create the default layout for a recipe.
-Return the axes used for each panel so the renderer can draw into them.
+Validate caller-supplied axes or create single-panel, stacked forcing,
+or lookup-curve layouts as needed. Return the actual Axes for drawing.
 """
 
 from collections.abc import Mapping
@@ -101,6 +101,35 @@ def _flow_bias_axes(*, axes=None, ax=None):
     import matplotlib.pyplot as plt
     _, panels = plt.subplots(2, 1, sharex=True, height_ratios=(2, 1))
     return {"flow": panels[0], "bias": panels[1]}
+
+
+def _forcing_axes(fields, *, axes=None, ax=None):
+    """Resolve the forcing comparison panels in requested field order.
+
+    Parameters
+    ----------
+    fields : sequence of str
+        Selected forcing keys (``map``, ``mat``, ``pet``, or ``ptps``) in panel order.
+    axes : mapping, optional
+        Supplied axes keyed by each selected forcing field. Extra keys are ignored.
+    ax : matplotlib.axes.Axes, optional
+        Destination when exactly one field was selected. Mutually exclusive with ``axes``.
+
+    Returns
+    -------
+    dict of str to matplotlib.axes.Axes
+        Selected keys mapped to the supplied Axes or to new Axes. Newly
+        created vertical panels share the month axis.
+    """
+    if len(fields) == 1 and axes is None:
+        return {fields[0]: _single_axes(ax)}
+    selected = _validate_axes(axes, fields, ax=ax)
+    if selected is not None:
+        return selected
+    import matplotlib.pyplot as plt
+    _, panels = plt.subplots(len(fields), 1, sharex=True, squeeze=False,
+                             figsize=(7, 2.35 * len(fields)), layout="constrained")
+    return dict(zip(fields, panels[:, 0]))
 
 
 def _zone_curve_axes(zones, *, ax=None, axes=None, facets=False, sharex=False):

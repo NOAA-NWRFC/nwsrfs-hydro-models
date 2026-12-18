@@ -40,6 +40,11 @@ Time-series plotting
   256-point selected-range grid; invalid density inputs fail before drawing.
   ``flow_quantiles`` sets each reach's discharge limits from its upstream samples;
   the default (0, 1) uses the full selected range for that reach.
+* Add forcing climatology and AdjustQ hydrograph comparisons
+  with registered source selection, display units, and caller-supplied axes.
+  Keep raw AdjustQ observations separate from the adjusted timestep series.
+  Select local and pre-adjustment discharge through the ``local_flow`` and
+  ``unadjusted_flow`` time-series sources.
 
 Simulation workflow
 ~~~~~~~~~~~~~~~~~~~

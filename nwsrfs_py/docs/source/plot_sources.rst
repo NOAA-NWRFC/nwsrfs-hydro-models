@@ -3,9 +3,9 @@ Time-series plots and source catalog
 
 ``AdjustQ``, ``NwsrfsRun``, and ``Evaluation`` expose a thin ``.plot`` accessor.
 Use ``timeseries()`` to draw registered sources as lines, points or bars.
-Lookup recipes ``unit_hydrograph()``, ``adc()`` and ``lagk()`` are also available;
-other canned recipes are reserved for later releases. Source discovery works without
-Matplotlib; install the optional dependency to draw plots::
+Use the canned recipes for lookup curves, forcing and flow comparisons, or
+an AdjustQ hydrograph. Source discovery works without Matplotlib. Install the
+optional dependency to draw plots::
 
     pip install 'nwsrfspy[plot]'
 
@@ -20,8 +20,7 @@ Discover sources without computing model outputs::
 ``available()`` returns a fresh DataFrame with identifiers, descriptions, data and
 index kinds, native units, temporal semantics, timestamp convention, default
 reducer, label, style, known columns, availability/reason, and relevant planned
-recipes. The time-series and UH/ADC/LAG-K recipes are implemented; other recipe names
-describe intended future consumers.
+recipes. Some recipe names describe intended future consumers.
 Unknown columns are ``None``. The catalog reads only explicit stored configuration
 and input-presence information; it does not calculate outputs to discover columns.
 Inactive model sources remain listed and raise an informative error when selected.
@@ -42,11 +41,12 @@ For an ``AdjustQ`` object, the registered names are:
 * ``obs_daily``: daily observations.
 * ``obs_inst``: instantaneous observations.
 * ``sim``: the simulation series supplied to AdjustQ, if present.
-* ``adjustq``: the adjusted-flow result.
+* ``adjustq``: adjusted discharge on the AdjustQ timestep grid.
 
 For a ``NwsrfsRun`` object, direct time-series names include ``sim``,
 ``daily_flow``, ``inst_flow``, ``upflow``, ``forcing_ptps``, ``sacsnow_tci``,
-``lagk_route``, ``chanloss_qadj``, ``chanloss_adj``, and ``consuse_qadj``.
+``lagk_route``, ``local_flow``, ``unadjusted_flow``, ``chanloss_qadj``,
+``chanloss_adj``, and ``consuse_qadj``.
 A source can be listed while unavailable when its model/input is inactive; the
 catalog's ``available`` and ``reason`` columns explain that case.
 
@@ -67,7 +67,7 @@ is not evaluated as Python attribute access or arbitrary code. Pass the complete
 name as a string. The dictionary roots (such as ``sacsnow_states`` by itself)
 are not time-series sources.
 
-Some run sources describe lookup tables used by later plot recipes rather than
+Some run sources describe lookup tables rather than
 ordinary time series: ``pars``, ``uh``, ``adc_table``, ``lagk_table``,
 ``fa_factors``, ``forcings_climo``, ``peadj_table``, ``adj_table``, and
 ``area_elev_table``. For example, ``lagk_table`` is a reach-keyed mapping with a
@@ -95,6 +95,10 @@ Method-derived sources have fixed, explicit options:
   existing adjacent-endpoint average, labeled at the **start** of the interval;
   the final endpoint is repeated by the existing method. Both adapters honor
   the NwsrfsRun object's ``shift_sf`` setting without modifying it.
+* ``local_flow`` sums instantaneous UH discharge across the modeled local zones,
+  leaving the total missing when any zone's contribution is missing.
+  ``unadjusted_flow`` is the existing modeled local and routed total before
+  CHANLOSS and CONS_USE.
 * ``uh`` uses the existing property at ``nwsrfsrun.dt_hours``. Arbitrary
   ``return_uh(tstep)`` and ``return_sf(tci)`` calls are not source identifiers.
   Evaluation recipes will call ``evaluate()`` explicitly in later steps;
@@ -222,9 +226,10 @@ Drawing and overlays
 All explicit options apply to the whole call. Omitted aggregation and style
 options use each source's metadata. DataFrame sources select all numeric columns
 by default; ``columns`` selects their actual keys, including tuples for MultiIndex
-columns. Series ignore ``columns``. Default styles stay fixed per source, so
-selecting fewer columns or changing source order does not change their colors.
-Use separate calls to customize individual curves.
+columns. Series ignore ``columns``. Sources with a preferred color use that
+color. Otherwise Matplotlib assigns a color to each series from the destination
+axes' color cycle, in drawing order. An explicit ``color=`` applies to every
+series in the call. Use separate calls to customize individual curves.
 
 A shared-option multi-source call can draw SWE and precipitation with common
 selection, conversion and style options::
@@ -548,5 +553,99 @@ return actual Axes objects without showing/saving or changing global styles.
 Supplied maps must contain distinct required Axes; extra unrelated keys remain
 untouched. Use separate calls on supplied axes for individual curve styles.
 
+Forcing adjustment
+------------------
+
+``NwsrfsRun.plot.forcing_adjustment()`` compares period-of-record monthly basin
+climatologies. It uses ``forcings_climo`` and ``fa_factors`` from the run. MAP,
+PET, and PTPS multiply the baseline by their reported monthly factors. MAT adds
+the reported temperature difference in degrees Celsius before converting both
+absolute temperature curves to the requested units. The curves show the
+monthly diagnostics. The model interpolates adjustments between months and
+bounds the applied rain/snow fraction when calculating timestep forcings.
+The PET baseline is the model's PET climatology before the PET adjustment,
+computed using adjusted air temperature. It comes from the diagnostic table.
+
+For each enabled adjustment, a shaded band shows the monthly lower and upper
+FA limits behind the two curves. Bounds use the same display units as the
+curves, including the absolute temperature conversion for MAT. The model's
+``-999`` sentinel uses climatology-based bounds of ±10% for MAP, MAT and PET,
+and ±25% for PTPS. Months with missing or reversed bounds leave gaps. Panels
+with the adjustment disabled have no band.
+
+The default stacks ``map``, ``mat``, ``pet`` and, when SNOW-17 is active,
+``ptps`` on an October–September axis. Select panel keys with ``sources``.
+An explicit request for ``ptps`` requires SNOW-17. When a forcing adjustment is
+disabled, its diagnostic curves coincide. English display changes monthly
+depth from mm/month to in/month and MAT from degC to degF. PTPS remains a
+fraction. The method returns a mapping keyed by forcing field. Supply
+``axes`` with those keys to use a custom layout, or ``ax`` for one field::
+
+    import matplotlib.dates as mdates
+
+    fig, axes = plt.subplot_mosaic([["map", "mat"]], sharex=True)
+    run.plot.forcing_adjustment(("map", "mat"), axes=axes, unit_system="english")
+    for target in axes.values():
+        target.xaxis.set_major_formatter(mdates.DateFormatter("%b"))
+
+Supplied axes keep their formatters.
+
+Comparing flow components
+-------------------------
+
+Use ``NwsrfsRun.plot.timeseries()`` to compare the local total, individual routed
+reaches, and final simulated discharge. The local total preserves the run's
+UH timing shift. The routed source draws one line per upstream reach.
+
+.. code-block:: python
+
+    run = NwsrfsRun.load_example("NRKW1")
+    ax = run.plot.timeseries(
+        ("local_flow", "lagk_route", "sim"), water_year=2011, unit_system="metric",
+    )
+    ax.set_ylabel("Discharge (cms)")
+
+When CHANLOSS or CONS_USE is active, compare ``unadjusted_flow`` with
+``sim`` to see the combined effect of the adjustments. Use separate calls
+to give each series its own legend label::
+
+    run = NwsrfsRun.load_example("SFLN2")
+    options = dict(water_year=2011, unit_system="metric")
+    ax = run.plot.timeseries("unadjusted_flow", label="Before adjustments", **options)
+    run.plot.timeseries("sim", ax=ax, label="Final simulation", **options)
+    ax.set_ylabel("Discharge (cms)")
+
+``chanloss_adj`` gives the realized input-minus-output discharge after limits.
+Positive values indicate removals. The ``adj_table`` lookup holds configured
+monthly multipliers or amounts. CONS_USE discharge sources such as
+``consuse_states.qdiv`` and ``consuse_states.qrf_out`` retain their day-start
+timestamps. Use ``resample="day"`` to compare them with daily summaries of
+instantaneous discharge using weighted endpoints.
+
+AdjustQ hydrograph
+------------------
+
+``AdjustQ.plot.hydrograph()`` overlays the available ``obs_daily``,
+``obs_inst``, and ``sim`` inputs with ``adjustq`` on one Axes. Daily
+observations use dashed steps spanning midnight to the following midnight,
+including the last plotted day. Missing daily values leave gaps.
+Instantaneous observations use points at their original sample times,
+and the input simulation uses a dash-dot line. Adjusted discharge stays on
+the output timestep grid. When simulation was supplied, the adjusted curve is labeled
+simulation-assisted. It is a preprocessing diagnostic and must not be used
+as an independent observed target for evaluating that simulation.
+
+Use ``sources`` to choose a subset. Explicitly requested inputs must be
+present in the selected period. The method returns the supplied ``ax``
+or creates one. It accepts date slices or ending water years, cfs/cms
+display, and call-wide Matplotlib line overrides. Existing labels and
+artists are retained. For example::
+
+    from nwsrfs_py.adjustq import AdjustQ
+
+    adjusted = AdjustQ.load_example()
+    fig, ax = plt.subplots()
+    adjusted.plot.hydrograph(time_slice=slice("2010-04-01", "2010-04-14"), ax=ax)
+
 .. autoclass:: nwsrfs_py.plots.PlotAccessor
-   :members: available, timeseries, unit_hydrograph, adc, lagk
+   :members: available, timeseries, unit_hydrograph, adc, lagk, forcing_adjustment, hydrograph

@@ -57,3 +57,9 @@ unresolved gaps remain NaN.
 
 ``dt_hours`` is available for observation-only calls without a grid.
 Supplying it with either a grid or simulation raises ValueError.
+
+The bundled NRKW1 example supplies its six-hour timestep when you omit the
+simulation. You can also pass your own ``dt_hours`` or ``grid``::
+
+   observed = AdjustQ.load_example(sim=False)
+   observed_flow = observed.adjustq

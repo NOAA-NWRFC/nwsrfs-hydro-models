@@ -1,8 +1,8 @@
-"""Prepare curves for unit hydrograph, ADC, and LAG-K plots.
+"""Prepare lookup curves and monthly forcing diagnostics for plotting.
 
-Select zones or reaches and turn lookup tables into plot coordinates and
-axis labels. For LAG-K, also prepare per-reach flow limits and optional
-upstream-flow density curves.
+Convert unit hydrograph, ADC, and LAG-K tables into plot coordinates,
+including per-reach flow limits and optional LAG-K density. Prepare forcing
+climatologies and effective adjustment bounds on an October–September axis.
 """
 
 from collections.abc import Sequence
@@ -14,6 +14,61 @@ from scipy.stats import gaussian_kde
 from ._plot_prepare import _convert, _select
 
 _DENSITY_GRID_SIZE = 256
+
+
+def _forcing_climatologies(climatology, factors, fields, unit_system, limits):
+    """Prepare baseline and adjusted forcing climatologies and bounds.
+
+    Add MAT temperature differences and multiply MAP, PET, and PTPS by their
+    monthly factors. Resolve the model's default bounds in native units before
+    converting the curves and bounds together.
+
+    Parameters
+    ----------
+    climatology, factors : tuple
+        Registered (descriptor, table) pairs for forcings_climo and fa_factors.
+    fields : sequence of str
+        Forcing columns in panel order.
+    unit_system : {None, "english", "metric"}
+        Display units for both curves, applied after adjustment in native units.
+    limits : dict of str to numpy.ndarray
+        Enabled forcing fields mapped to 12-by-2 arrays of lower and upper
+        bounds in native units, ordered January through December. A bound
+        of -999 selects the model's climatology-based default for that month.
+
+    Returns
+    -------
+    dict
+        Pairs of (frame, display unit) keyed by forcing field. The frames
+        contain ``baseline`` and ``adjusted`` columns and, for fields in
+        ``limits``, ``lower`` and ``upper`` columns. Rows are ordered
+        October through September. Missing or reversed bounds are masked.
+    """
+    source, baseline = climatology
+    factor_source, adjustments = factors
+    months = (10, 11, 12, 1, 2, 3, 4, 5, 6, 7, 8, 9)
+    output = {}
+    for field in fields:
+        original = _numeric(baseline.loc[list(months), [field]], f"{field} climatology")[field]
+        adjustment = _numeric(adjustments.loc[list(months), [field]], f"{field} adjustment")[field]
+        adjusted = (original + adjustment if factor_source.units[field] == "delta_degC"
+                    else original * adjustment)
+        values = pd.DataFrame({"baseline": original, "adjusted": adjusted})
+        if field in limits:
+            columns = ["lower", "upper"]
+            configured = pd.DataFrame(limits[field], index=range(1, 13), columns=columns)
+            configured = configured.loc[list(months)]
+            # FA resolves sentinel bounds against the native climatology. For
+            # negative MAT, the larger multiplier produces the lower bound.
+            multipliers = (0.75, 1.25) if field == "ptps" else (0.9, 1.1)
+            defaults = original.to_numpy()[:, None] * multipliers
+            if field == "mat":
+                defaults.sort(axis=1)
+            effective = configured.where(configured != -999.0, defaults)
+            values[columns] = effective.where(effective["lower"] <= effective["upper"], axis=0)
+        curves, units = _convert(values, source.units[field], unit_system)
+        output[field] = curves, units["baseline"]
+    return output
 
 
 def _selection(request, available, noun):
