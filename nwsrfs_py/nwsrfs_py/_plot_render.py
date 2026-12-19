@@ -1,7 +1,8 @@
 """Render prepared curves and comparisons with Matplotlib.
 
 Draw zone curves and stacks, forcing climatologies, AdjustQ hydrographs, and
-evaluation comparison panels. Share style validation, axis labels, and legends.
+evaluation comparison and rolling performance panels. Share style validation,
+axis labels, and legends.
 """
 
 
@@ -101,6 +102,55 @@ def _draw_comparison(ax, lines, ylabel):
     _curve_labels(ax, None, ylabel)
     _legend(ax)
     return ax
+
+
+def _draw_rolling_performance(axes, coordinates, lines, scores, *,
+                              flow_label, window_days, rolling_mode, created):
+    """Render rolling window means and unmodified scores as lines.
+
+    Parameters
+    ----------
+    axes : dict of str to matplotlib.axes.Axes
+        Flow destination followed by one destination per score column.
+    coordinates : pandas.DatetimeIndex
+        Artificial water-year dates for seasonal anchors or actual dates
+        for chronological anchors.
+    lines : iterable of tuple
+        Prepared (x, y, legend label, line properties) entries for the flow panel.
+    scores : pandas.DataFrame
+        Direct Evaluation scores, in the requested metric order.
+    flow_label : str
+        Flow axis label including known display units.
+    window_days : int
+        Reported trailing width, including the anchor day.
+    rolling_mode : {"seasonal", "chronological"}
+        Calendar mode used for the title and date labels.
+    created : bool
+        Whether the date formatter and limits can be set on the default axes.
+
+    Returns
+    -------
+    dict of str to matplotlib.axes.Axes
+        The destinations used for drawing.
+    """
+    flow = _draw_comparison(axes["flow"], lines, flow_label)
+    if not flow.get_title():
+        flow.set_title(f"{window_days}-day backward {rolling_mode} windows")
+    labels = {"pbias": "PBIAS (%)", "nse": "NSE", "r2": "R²", "kge": "KGE"}
+    colors = _curve_colors(scores.columns, exclude=("tab:blue",))
+    for name in scores:
+        axes[name].plot(coordinates, scores[name], color=colors[name])
+        _curve_labels(axes[name], None, labels.get(name, name))
+    bottom = axes[scores.columns[-1]]
+    seasonal = rolling_mode == "seasonal"
+    _curve_labels(bottom, "Seasonal window end (month/day)" if seasonal else "Window end date", None)
+    if created and seasonal:
+        from matplotlib.dates import DateFormatter, MonthLocator
+
+        bottom.xaxis.set_major_locator(MonthLocator())
+        bottom.xaxis.set_major_formatter(DateFormatter("%b"))
+        bottom.set_xlim(coordinates[0], coordinates[-1])
+    return axes
 
 
 def _draw_flow_bias(axes, coordinates, lines, bias, *, flow_label, monthly, created):
@@ -319,8 +369,8 @@ def _curve_labels(ax, xlabel, ylabel):
         ax.set_ylabel(ylabel)
 
 
-def _curve_colors(identities):
-    """Assign distinct colors in full table order, independent of selection order.
+def _curve_colors(identities, *, exclude=()):
+    """Assign distinct colors in the given order.
 
     Start with the active Matplotlib color cycle; extend it with unique hues for
     larger inventories. Read styles without changing global rcParams.
@@ -328,21 +378,24 @@ def _curve_colors(identities):
     Parameters
     ----------
     identities : sequence
-        All zone or reach keys in lookup-table order.
+        Keys in the order in which colors should be assigned.
+    exclude : sequence of color specifications, optional
+        Colors reserved for other series.
 
     Returns
     -------
     dict
-        Mapping from zone or reach keys to RGBA color tuples.
+        Mapping from keys to RGBA color tuples.
     """
     from matplotlib import rcParams
     from matplotlib.colors import to_rgba, hsv_to_rgb
-    palette = list(dict.fromkeys(to_rgba(color) for color in
-                                rcParams['axes.prop_cycle'].by_key().get('color', [])))
+    reserved = {to_rgba(color) for color in exclude}
+    cycle = rcParams['axes.prop_cycle'].by_key().get('color', [])
+    palette = [color for color in dict.fromkeys(map(to_rgba, cycle)) if color not in reserved]
     index = 0
     while len(palette) < len(identities):
         color = (*hsv_to_rgb(((index * .61803398875) % 1, .65, .8)), 1.)
-        if color not in palette:
+        if color not in palette and color not in reserved:
             palette.append(color)
         index += 1
     return dict(zip(identities, palette))

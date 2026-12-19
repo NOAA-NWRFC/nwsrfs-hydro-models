@@ -394,13 +394,16 @@ Use these keys when supplying axes for the evaluation performance recipes:
    * - ``annual_performance``
      - ``flow``, ``bias``
      - Water-year flow comparison and percent bias
+   * - ``rolling_performance``
+     - ``flow`` and each selected metric name
+     - Paired flow means and one score panel per metric
    * - ``cumulative``
      - ``volume``, ``error``
      - Cumulative observed and simulated volumes and signed volume error
 
-Omitting ``axes`` creates two vertical panels with shared x, independent y,
-and a 2:1 height ratio. A supplied
-mapping must contain distinct Matplotlib Axes under both required keys. The
+Omitting ``axes`` creates vertical panels with shared x and independent y.
+The top panel is twice as tall as each lower panel. A supplied
+mapping must contain distinct Matplotlib Axes under all required keys. The
 helpers return a new dictionary containing the required keys and the original
 Axes objects; extra mapping keys belong to unrelated caller panels and remain
 untouched. Existing layouts, sharing, artists, labels, limits and scales are
@@ -787,6 +790,57 @@ Line-style overrides apply to both flow lines.
     fig, axes = plt.subplot_mosaic([["flow"], ["bias"]], sharex=True)
     evaluation.plot.annual_performance(min_coverage=0.9, axes=axes)
 
+Rolling performance
+-------------------
+
+``Evaluation.plot.rolling_performance()`` defaults to ``rolling_mode="seasonal"``.
+Each window includes its labeled day and the preceding ``window_days - 1``
+calendar days, pooled across all years. For example, a 15-day window ending
+October 1 uses September 17 through October 1 across the record. The
+October–September axis displays seasonal window ends using the nonleap
+October 2098–September 2099 plotting calendar. February 29 is excluded.
+
+With ``rolling_mode="chronological"``, the x-axis shows actual window end dates
+from the first through the last date in the evaluation record, including leap
+days. Initial windows may span fewer days than the requested width. The evaluator
+computes scores for each day, which can take longer on multi-year records.
+Use ``time_slice`` or an ending ``water_year`` to limit the displayed window
+end dates in chronological mode. These options are mutually exclusive.
+The plot selects dates after evaluating the full record, so the first
+displayed window can include earlier records.
+
+The ``flow`` panel draws the evaluator's paired means. Each selected metric
+has its own panel keyed by the metric name, in the requested order. The
+defaults are ``pbias``, ``nse``, ``r2``, and ``kge``. Metrics are
+computed from the original valid pairs within each window. Missing means
+and undefined scores leave gaps. ``metric_options`` is forwarded to
+``Evaluation.evaluate()``. Display-unit conversion applies only to flow
+means with verified units. Metrics retain their original values and units.
+Line-style overrides apply to both flow lines.
+
+.. code-block:: python
+
+    axes = evaluation.plot.rolling_performance(window_days=15)
+
+    fig, axes = plt.subplot_mosaic([["flow"], ["r2"], ["kge"]], sharex=True)
+    evaluation.plot.rolling_performance(
+        window_days=30,
+        metrics=("r2", "kge"),
+        metric_options={"kge": {"method": "2012"}},
+        unit_system="metric",
+        axes=axes,
+    )
+    # Optional: label the supplied date axis with month names.
+    import matplotlib.dates as mdates
+    axes["kge"].xaxis.set_major_locator(mdates.MonthLocator())
+    axes["kge"].xaxis.set_major_formatter(mdates.DateFormatter("%b"))
+
+    # Use actual dates for trailing windows through the record.
+    axes = evaluation.plot.rolling_performance(
+        window_days=360, rolling_mode="chronological", metrics="nse",
+        time_slice=slice("1981-10-01", "2024-09-30"))
+    )
+
 Cumulative volume and error
 ---------------------------
 
@@ -812,4 +866,4 @@ The signed bias and error panels have a zero reference line. Supplied panels
 for these quantities must use a scale that can represent zero.
 
 .. autoclass:: nwsrfs_py.plots.PlotAccessor
-   :members: available, timeseries, scatter, monthly_performance, annual_performance, cumulative, unit_hydrograph, adc, lagk, forcing_adjustment, runoff_contribution, storage_percent_full, hydrograph
+   :members: available, timeseries, scatter, monthly_performance, annual_performance, rolling_performance, cumulative, unit_hydrograph, adc, lagk, forcing_adjustment, runoff_contribution, storage_percent_full, hydrograph

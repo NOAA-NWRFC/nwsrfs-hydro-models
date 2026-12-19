@@ -784,26 +784,28 @@ class Groupings:
             ``period_of_record`` yields all records; ``water_year`` yields each
             October–September year labeled by its ending year. ``month`` pools
             across years, labeled 10, 11, 12, 1, ..., 9. ``month_day`` pools by
-            MM-DD, ordered October–September. ``rolling`` yields those same
-            daily labels with pooled backward seasonal windows across all years.
-            With ``rolling_mode="chronological"``, ``rolling`` instead yields
-            one window per actual calendar day, labeled by local midnight.
+            MM-DD, ordered October–September. ``rolling`` groups records in
+            trailing day windows defined by ``window_days`` and ``rolling_mode``.
             ``flow_quantile`` pools records by flow percentile bands over the
             entire period of record, in increasing flow order.
         window_days : int, default 15
-            For ``rolling``, number of calendar days including the anchor date,
-            from 1 to 365, ending on the anchor date. For example, a 15-day
-            window ending October 1 covers September 17–October 1 inclusive.
-            Windows wrap across September–October and
-            December–January. February 29 is skipped, not counted as a day.
-            In chronological mode, windows instead retain February 29 and contain
-            original records in ``[anchor - (window_days - 1) days, anchor + 1 day)``.
+            Width of each rolling window in calendar days, from 1 to 365,
+            including the day that labels the window.
         rolling_mode : {"seasonal", "chronological"}, default "seasonal"
-            Only ``rolling`` accepts chronological mode. Its anchors span every
-            date from the first through last source date, including missing days.
-            Windows can be partial at the record start and can cross year or
-            water-year boundaries; they never pool separate years. Calendar-day
-            boundaries follow the index timezone, including DST transitions.
+            Controls which records belong to each window for ``grouping="rolling"``.
+
+            - ``"seasonal"`` yields one window per month and day in October–September
+              order. A 15-day window labeled ``"10-01"`` pools records from September
+              17 through October 1 across all years. Windows wrap across
+              September–October and December–January. They skip February 29.
+            - ``"chronological"`` yields one window per actual date from the first
+              through the last source date, including dates with no records. A
+              15-day window labeled October 1, 2025 uses records from September
+              17 through October 1, 2025. Windows can cross year and water-year
+              boundaries, retain leap days, and can be shorter at the start of
+              the record. Each label is local midnight, and each window includes
+              the full anchor day up to the next local midnight, including when
+              the clock changes for daylight saving time.
         flow_column : str, optional
             Required for ``flow_quantile``: numeric column defining the bands.
             Missing flows are excluded; infinite flows are rejected.

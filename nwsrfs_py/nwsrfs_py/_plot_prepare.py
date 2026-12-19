@@ -2,7 +2,7 @@
 
 Select columns and periods, aggregate with coverage checks, and organize
 values into chronological series, trailing windows, or seasonal cycles.
-Shared helpers also handle period selection and display-unit conversion.
+Shared helpers handle period selection, seasonal dates, and display-unit conversion.
 Native preparation can preserve irregular instantaneous observations for
 the AdjustQ hydrograph and report sources with no records in the selected period.
 """
@@ -340,6 +340,22 @@ def _periods(data, period, reducer, threshold):
     return values.where((coverage >= threshold) & (counts > 0)), counts, coverage
 
 
+def _seasonal_day(label):
+    """Map a calendar-day label to the artificial plotting water year.
+
+    Parameters
+    ----------
+    label : str
+        Nonleap calendar day in MM-DD format.
+
+    Returns
+    -------
+    pandas.Timestamp
+        Date in October 2098 through September 2099.
+    """
+    return pd.Timestamp(f"{2098 if label >= '10-01' else 2099}-{label}")
+
+
 def _cycle(data, cycle, window_days):
     """Average valid actual summaries into an October–September seasonal curve.
 
@@ -367,8 +383,7 @@ def _cycle(data, cycle, window_days):
         groups = list(Groupings(data).groups(
             "month_day" if window_days is None else "rolling",
             window_days=1 if window_days is None else window_days))
-        groups = [(pd.Timestamp(f"{2098 if label >= '10-01' else 2099}-{label}"), frame)
-                  for label, frame in groups]
+        groups = [(_seasonal_day(label), frame) for label, frame in groups]
     else:
         data = data.loc[~((data.index.month == 2) & (data.index.day == 29))]
         phase = data.index - data.index.normalize()

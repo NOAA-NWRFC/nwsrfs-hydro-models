@@ -310,6 +310,9 @@ groups use a 365-day calendar that skips February 29, with windows wrapping
 across year boundaries. Monthly, water-year and period-of-record groups retain
 February 29. Empty seasonal groups have zero pairs and NaN scores.
 
+Use :meth:`Evaluation.plot.rolling_performance() <nwsrfs_py.plots.PlotAccessor.rolling_performance>`
+to plot the flow means and selected scores against these seasonal window ends.
+
 Chronological rolling evaluation
 --------------------------------
 
@@ -343,8 +346,11 @@ scores or plotting summaries. ``cp`` is supported with its existing consecutive
 retained-pair semantics; gaps are not filled. Recurring ``date_slice`` remains
 unavailable for either rolling mode.
 
-Plotting trailing curves differ deliberately: they prepare source-specific daily
-summaries and then average those summaries. See :doc:`plot_sources`.
+Use :meth:`Evaluation.plot.rolling_performance() <nwsrfs_py.plots.PlotAccessor.rolling_performance>`
+with ``rolling_mode="chronological"`` to plot these paired flow means and scores
+against actual dates. The plot accepts ``time_slice`` or ``water_year`` to select
+displayed windows after evaluation. The generic ``timeseries()`` plot prepares source-specific
+daily summaries before averaging them over trailing windows. See :doc:`plot_sources`.
 
 Flow-quantile evaluation
 ~~~~~~~~~~~~~~~~~~~~~~~~

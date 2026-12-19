@@ -1,8 +1,8 @@
 """Resolve Matplotlib axes for the supported plot layouts.
 
 Validate caller-supplied axes or create default layouts for forcing,
-lookup curves, zone stacks, and evaluation scatter, performance, and volume
-panels. Return the actual Axes for drawing.
+lookup curves, zone stacks, and evaluation scatter, flow/bias, rolling
+performance, and volume panels. Return the actual Axes for drawing.
 """
 
 from collections.abc import Mapping
@@ -102,6 +102,38 @@ def _flow_bias_axes(*, axes=None, ax=None):
     import matplotlib.pyplot as plt
     _, panels = plt.subplots(2, 1, sharex=True, height_ratios=(2, 1))
     return {"flow": panels[0], "bias": panels[1]}
+
+
+def _rolling_axes(metrics, *, axes=None, ax=None):
+    """Resolve a flow panel and one panel for each rolling metric.
+
+    Parameters
+    ----------
+    metrics : sequence of str
+        Validated Evaluation metric names in requested order.
+    axes : mapping, optional
+        Destinations keyed by 'flow' and each selected metric. Omission
+        creates a vertical stack sharing x with independent y axes.
+    ax : object, optional
+        Single-panel selector, rejected for this multi-panel recipe.
+
+    Returns
+    -------
+    dict of str to matplotlib.axes.Axes
+        The flow panel followed by the metric panels, preserving the
+        identities of any supplied Axes.
+    """
+    keys = ("flow", *metrics)
+    selected = _validate_axes(axes, keys, ax=ax)
+    if selected is not None:
+        return selected
+    import matplotlib.pyplot as plt
+
+    _, panels = plt.subplots(
+        len(keys), 1, sharex=True, height_ratios=[2] + [1] * len(metrics),
+        figsize=(8, 3 + len(metrics)), layout="constrained",
+    )
+    return dict(zip(keys, panels))
 
 
 def _cumulative_axes(*, axes=None, ax=None):

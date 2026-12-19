@@ -1,7 +1,8 @@
 """Plot registered sources and model diagnostics through the ``.plot`` accessor.
 
 Build time-series overlays, run lookup curves, forcing climatologies, runoff
-and storage stacks, AdjustQ hydrographs, and evaluation comparison plots.
+and storage stacks, AdjustQ hydrographs, and evaluation diagnostics including
+seasonal and chronological rolling performance plots.
 Delegate preparation and layout to private helpers and import Matplotlib
 when drawing is requested.
 """
@@ -14,14 +15,17 @@ import pandas as pd
 
 from ._plot_sources import _adapters, _names
 from ._plot_sources import _resolve as resolve_sources
-from ._plot_prepare import _EmptyPeriod, _convert, _prepare, _scatter_pairs
-from ._plot_layout import _cumulative_axes, _flow_bias_axes, _forcing_axes, _scatter_axes, _single_axes
+from ._plot_prepare import _EmptyPeriod, _convert, _prepare, _scatter_pairs, _seasonal_day, _select
+from ._plot_layout import (
+    _cumulative_axes, _flow_bias_axes, _forcing_axes, _rolling_axes, _scatter_axes, _single_axes,
+)
 from ._plot_render import (
     _curve_colors,
     _curve_labels,
     _curve_style,
     _draw_comparison,
     _draw_flow_bias,
+    _draw_rolling_performance,
     _draw_scatter,
     _draw_zone_curves,
     _draw_zone_stacks,
@@ -534,6 +538,81 @@ class PlotAccessor:
             properties = _curve_style(catalog[name], style, defaults=defaults)
             lines.append((coordinates, values[column], name.capitalize(), properties))
         return lines
+
+    def rolling_performance(self, *, window_days=15, rolling_mode="seasonal",
+                            metrics=("pbias", "nse", "r2", "kge"),
+                            metric_options=None, time_slice=None, water_year=None,
+                            unit_system=None, axes=None, ax=None, **style):
+        """Plot paired flow means and scores over backward calendar-day windows.
+
+        Scores and means come directly from the corresponding rolling evaluation.
+        Period selection happens after evaluation so the first displayed
+        window can use earlier records.
+
+        Parameters
+        ----------
+        window_days : int, default 15
+            Width from 1 to 365 calendar days, including the day that labels
+            each window.
+        rolling_mode : {"seasonal", "chronological"}, default "seasonal"
+            Seasonal windows pool calendar positions across years and skip
+            February 29. Chronological windows use actual trailing dates and
+            retain leap days. Each plot uses the corresponding window end dates.
+        metrics : str or sequence of str, default ('pbias', 'nse', 'r2', 'kge')
+            Metric names accepted by the selected evaluation mode, in panel order.
+        metric_options : dict, optional
+            Per-metric keyword arguments forwarded to Evaluation.evaluate.
+        time_slice : slice, optional
+            Actual bounds on displayed window end dates. Date strings include
+            both endpoints. Requires chronological mode and excludes water_year.
+        water_year : int, optional
+            Ending year of the October–September period to display. Requires
+            chronological mode and excludes time_slice.
+        unit_system : {"english", "metric"}, optional
+            Display flow means in cfs or cms when native units are known.
+            Omission preserves native units. Scores always use evaluation units.
+        axes : mapping, optional
+            Destinations keyed by 'flow' and by each selected metric name.
+            Omission creates vertical panels with a shared date axis
+            and independent y-axes. The flow panel is twice as tall as a
+            metric panel.
+        ax : matplotlib.axes.Axes, optional
+            Single-panel selector, rejected for this multi-panel recipe.
+        **style : dict
+            Matplotlib line properties applied to both flow lines.
+
+        Returns
+        -------
+        dict of str to matplotlib.axes.Axes
+            Flow panel followed by the selected metric panels, retaining
+            any supplied Axes objects.
+        """
+        if self._kind != "evaluation":
+            raise ValueError("rolling_performance is only available for Evaluation")
+        select_period = time_slice is not None or water_year is not None
+        if select_period and rolling_mode != "chronological":
+            raise ValueError("time_slice and water_year require rolling_mode='chronological'")
+        summary = self._parent.evaluate(
+            grouping="rolling", rolling_mode=rolling_mode, window_days=window_days,
+            metrics=metrics, metric_options=metric_options,
+        )
+        if select_period:
+            summary = _select(summary, time_slice, water_year)
+        columns = ["mean_observed", "mean_simulated"]
+        scores = summary.drop(columns=["n", *columns])
+        source = _adapters(self._parent, self._kind)["data"]
+        flows, units = _convert(summary[columns], source.units, unit_system)
+        unit = units["mean_observed"]
+        coordinates = summary.index
+        if rolling_mode == "seasonal":
+            coordinates = pd.DatetimeIndex([_seasonal_day(day) for day in coordinates])
+        lines = self._evaluation_lines(coordinates, flows, style)
+        destinations = _rolling_axes(scores.columns, axes=axes, ax=ax)
+        return _draw_rolling_performance(
+            destinations, coordinates, lines, scores,
+            flow_label=f"Discharge ({unit})" if unit else "Discharge",
+            window_days=window_days, rolling_mode=rolling_mode, created=axes is None,
+        )
 
     def cumulative(self, *, time_slice=None, volume_unit="acre-ft", flow_semantics=None,
                    flow_unit=None, timestep=None, axes=None, ax=None, **style):
