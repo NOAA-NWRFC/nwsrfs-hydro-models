@@ -1,81 +1,48 @@
 Evaluate simulated streamflow
 =============================
 
-Use ``Metric`` to compare aligned observed and simulated streamflow:
+Compare a run with daily observations
+--------------------------------------
 
 .. code-block:: python
 
-   from nwsrfs_py.performance import Metric
+   from nwsrfs_py.simulation import NwsrfsRun
 
-   fit = Metric(observed=[1, 2, 4, 8], simulated=[1.1, 1.8, 4.5, 7])
-   print(fit.nse())
-   print(fit.kge(method="2012"))
-   print(fit.gof())  # pandas Series; use .to_frame() for a DataFrame
+   run = NwsrfsRun.load_example("NRKW1")
+   evaluation = run.evaluation(observations="daily_flow")
+   scores = evaluation.evaluate(grouping="water_year")
+   print(scores[["n", "pbias", "nse", "r2", "kge"]].tail())
 
-Inputs are paired by position, including pandas Series. Align timestamps first.
-Pairs containing a missing value are always removed. Undefined metrics return NaN; infinite
-inputs are rejected. No time aggregation or flow-unit conversion is performed.
+Each row evaluates one water year, labeled by its ending year. Check ``n``
+to see how many matched daily pairs contributed to the scores. Partial years
+can appear in the results. See :ref:`evaluation-observation-sources` for other
+observation sources and alignment rules.
 
-Metric method names use snake_case, such as ``ub_rmse``, ``r_sd``,
-``ws_nse``, and ``kge_lf``. The constructor takes observations first;
-keyword arguments help avoid reversing the series. Use ``weight`` to configure
-the weighting in ``ws_nse``. The summary uses conventional metric labels.
+Interpret metric values
+-----------------------
 
-See :doc:`performance` for individual metric definitions and options.
+Metrics use complete observed–simulated pairs. Undefined values are NaN.
+PBIAS is positive when simulated discharge exceeds observed discharge in total,
+assuming positive total observed flow. Some references use the opposite sign.
+NSE and KGE have an ideal value of one. RSR uses the observed sample standard
+deviation, which matters when comparing against published RSR thresholds.
 
-Metric conventions
-------------------
-
-``pbias()`` uses ``100 * sum(simulated - observed) / sum(observed)``.
-For positive total observed flow, positive PBIAS means net overprediction and
-negative PBIAS means net underprediction. This follows hydroGOF; Moriasi et al.
-(2007) use the opposite sign. Absolute PBIAS magnitudes are the same under
-either convention.
-
-``rsr()`` divides RMSE by the observed **sample** standard deviation
-(``ddof=1``). With ``n`` valid pairs, this equals
-``sqrt((n - 1) / n * (1 - NSE))`` when defined. Moriasi et al. (2007,
-equation 3) instead use ``sqrt(1 - NSE)``. Our hydroGOF-compatible value is
-smaller by ``sqrt((n - 1) / n)``. Account for this normalization difference
-when applying their RSR performance thresholds, particularly to small groups.
-
-``kge_km()`` substitutes knowable-moment dispersion for sample standard
-deviation. The 2009 variant uses dispersion ratios; the 2012 variant uses
-ratios of dispersion divided by the corresponding mean. Both use mean ratios
-for bias. The 2021 variant uses dispersion ratios and divides the mean
-difference by observed dispersion. Pearson correlation is retained throughout.
+See :doc:`performance` for formulas, options, and conventions, and
+:doc:`performance_references` for the underlying publications.
 
 Grouped evaluation
 ------------------
 
-``Evaluation`` composes ``Groupings`` with ``Metric``. Supply a DataFrame with a
-unique DatetimeIndex and select metric methods by their snake_case names.
-
-The default metrics are ``("pbias", "nse", "r2", "kge")``, in that order.
+Select metric methods by name. The defaults are ``("pbias", "nse", "r2", "kge")``.
 
 .. code-block:: python
 
-   from nwsrfs_py.performance import Evaluation
-
-   import pandas as pd
-
-   data = pd.DataFrame(
-       {"flow_cfs": [1., 2., 4., 8.], "sim_flow_cfs": [1.1, 1.8, 4.5, 7.]},
-       index=pd.date_range("2025-10-01", periods=4),
-   )
-   evaluation = Evaluation(data, observed="flow_cfs", simulated="sim_flow_cfs")
    results = evaluation.evaluate(
        grouping="water_year",
        metrics=["nse", "kge"],
-   )
-   print(results)              # n, mean_observed, mean_simulated, nse, kge
-   print(results["nse"])       # Series across water years
-   print(results.loc[2026, "nse"])
-
-   seasonal = evaluation.evaluate(
-       grouping="rolling", metrics=["nse", "kge"], window_days=15,
        metric_options={"kge": {"method": "2012"}},
    )
+   print(results.loc[2011, "nse"])
 
 Every call returns a DataFrame, including calls selecting one metric. ``n`` is
 the number of valid observation–simulation pairs. All groupings except
@@ -175,8 +142,7 @@ the selection. The missing day's contribution remains unknown.
 .. code-block:: python
 
    volumes = evaluation.cumulative_volume(
-       time_slice=slice("2025-10-01", "2025-10-03"),
-       flow_semantics="daily_mean", flow_unit="cfs", volume_unit="acre-ft",
+       time_slice=slice("2010-10-01", "2011-09-30"), volume_unit="acre-ft",
    )
    daily = volumes[["observed_volume", "simulated_volume", "volume_error"]]
    totals = volumes[["cumulative_observed", "cumulative_simulated", "cumulative_error"]]
@@ -234,23 +200,12 @@ It is supported only with ``period_of_record`` and ``water_year``. Persistence
 periods may be discontinuous. Omitting ``date_slice`` preserves the full-record
 behavior.
 
-Evaluating a simulation run
-~~~~~~~~~~~~~~~~~~~~~~~~~~~
+.. _evaluation-observation-sources:
 
-Create an evaluator directly from a ``NwsrfsRun``:
+Choose observations from a simulation run
+-----------------------------------------
 
 .. code-block:: python
-
-   from nwsrfs_py.simulation import NwsrfsRun
-   from nwsrfs_py.performance import Evaluation
-
-   run = NwsrfsRun.load_example("NRKW1")
-   evaluation = run.evaluation(observations="daily_flow")
-   results = evaluation.evaluate(grouping="water_year", metrics=["nse", "kge"])
-   pairs = evaluation.data  # Only observed and simulated columns, including NaNs.
-
-   # Equivalent explicit constructor:
-   evaluation = Evaluation.from_run(run, observations="daily_flow")
 
    instantaneous = run.evaluation(observations="inst_flow", tolerance="15min")
    adjusted = run.evaluation(
@@ -287,12 +242,32 @@ or flow inputs. ``evaluation.data`` returns a copy so inspecting or editing it
 does not change subsequent evaluations. For directly constructed evaluators,
 it returns only the two selected columns under their original names.
 
+Evaluate your own aligned data
+------------------------------
+
+Use ``Evaluation`` to group your own pairs, or ``Metric`` to score a single
+set of pairs. Inputs to ``Metric`` pair by position, including pandas Series.
+Align timestamps before passing values. Infinite inputs are rejected.
+
+.. code-block:: python
+
+   import pandas as pd
+   from nwsrfs_py.performance import Evaluation, Metric
+
+   data = pd.DataFrame(
+       {"observed": [1, 2, 4, 8], "simulated": [1.1, 1.8, 4.5, 7]},
+       index=pd.date_range("2025-10-01", periods=4),
+   )
+   paired = Evaluation(data, observed="observed", simulated="simulated")
+   print(paired.evaluate(grouping="water_year"))
+   print(Metric(observed=data["observed"], simulated=data["simulated"]).nse())
+
 Use ``evaluation.plot.scatter()`` to inspect matched pairs or compare the
 ordered distributions of those same values. See :ref:`evaluation-scatter`
 for panel layouts, units, and optional metric annotations.
 
 Rolling seasonal evaluation
-~~~~~~~~~~~~~~~~~~~~~~~~~~~
+---------------------------
 
 .. code-block:: python
 
@@ -353,7 +328,7 @@ displayed windows after evaluation. The generic ``timeseries()`` plot prepares s
 daily summaries before averaging them over trailing windows. See :doc:`plot_sources`.
 
 Flow-quantile evaluation
-~~~~~~~~~~~~~~~~~~~~~~~~
+------------------------
 
 .. code-block:: python
 

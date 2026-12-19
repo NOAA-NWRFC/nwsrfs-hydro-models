@@ -285,7 +285,8 @@ def _daily(data, source, reducer, hours, threshold):
             counts = data.notna().astype("int64")
             counts.index = values.index
         else:
-            # Reuse sample windows for both strict means and boundary-aware counts.
+            # Count samples in the same windows used for the means. Retain
+            # incomplete boundary rows for coverage without creating partial means.
             values, counts = _daily_mean(
                 data, return_counts=True, include_incomplete=True)
         # Midnight-aligned subdaily means require both endpoints of each day.

@@ -22,6 +22,9 @@ Key Features
   aligns observations and simulations and calculates grouped performance
   statistics using :class:`~nwsrfs_py.performance.Metric`. See
   :doc:`evaluate_flow` for water-year, seasonal, and flow-quantile evaluation.
+* **Plotting:** Draw time series, model diagnostics, and evaluation plots
+  through the ``.plot`` accessor using the optional Matplotlib dependency.
+  See :doc:`plot_sources` for installation and examples.
 * **Core Models:**
     * **SacSnow:** Combined wrapper for SAC-SMA and SNOW-17.
     * **ORDINATE UNIT-HG:** Ordinated provided Unit Hydrograph routing.

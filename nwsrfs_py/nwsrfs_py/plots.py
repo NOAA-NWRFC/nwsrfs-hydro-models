@@ -144,6 +144,9 @@ class PlotAccessor:
             October–September ending year; mutually exclusive with time_slice.
         resample : {"day", "month", "water_year"}, optional
             Actual-period aggregation, using source semantics by default.
+            Aggregation uses fixed 24-hour days. For sources with unknown
+            cadence, the shortest observed spacing supplies the grid; missing
+            intermediate samples can therefore obscure a finer cadence.
         cycle : {"day", "month", "timestep"}, optional
             Seasonal transformation after reference-period selection.
         window_days : int, optional
@@ -193,7 +196,7 @@ class PlotAccessor:
             from matplotlib.colors import is_color_like
             from matplotlib.cbook import normalize_kwargs
         except ImportError as exc:
-            raise ImportError("Install nwsrfspy[plot] to draw time series") from exc
+            raise ImportError("Plotting requires Matplotlib. Run: pip install matplotlib") from exc
 
         if kind not in ("line", "point", "bar"):
             raise ValueError("kind must be line, point, or bar")

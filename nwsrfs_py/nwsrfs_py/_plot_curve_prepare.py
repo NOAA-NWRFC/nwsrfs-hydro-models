@@ -13,6 +13,8 @@ from scipy.stats import gaussian_kde
 
 from ._plot_prepare import _convert, _select
 
+# Sample the KDE over the observed range for display while keeping its original
+# normalization, including probability outside that range.
 _DENSITY_GRID_SIZE = 256
 
 

@@ -1,30 +1,34 @@
 Time-series plots and source catalog
 ====================================
 
-``AdjustQ``, ``NwsrfsRun``, and ``Evaluation`` expose a thin ``.plot`` accessor.
-Use ``timeseries()`` to draw registered sources as lines, points or bars.
-Use the canned recipes for lookup curves, forcing comparisons, runoff and
-storage stacks, AdjustQ hydrographs, and evaluation plots.
-Source discovery works without Matplotlib. Install the optional dependency to
-draw plots::
+Plot simulated discharge
+------------------------
 
-    pip install 'nwsrfspy[plot]'
+Run ``pip install matplotlib`` if Matplotlib is missing, then try this example:
 
-Discover sources without computing model outputs::
+.. code-block:: python
 
+    import matplotlib.pyplot as plt
     from nwsrfs_py.simulation import NwsrfsRun
 
-    nwsrfsrun = NwsrfsRun.load_example("NRKW1")
-    catalog = nwsrfsrun.plot.available()
-    print(catalog[["identifier", "units", "temporal", "available", "reason"]])
+    run = NwsrfsRun.load_example("NRKW1")
+    ax = run.plot.timeseries("sim", water_year=2011, resample="day", unit_system="metric")
+    ax.set_ylabel("Daily mean discharge (cms)")
+    plt.show()
 
-``available()`` returns a fresh DataFrame with identifiers, descriptions, data and
-index kinds, native units, temporal semantics, timestamp convention, default
-reducer, label, style, known columns, availability/reason, and relevant planned
-recipes. Some recipe names describe intended future consumers.
-Unknown columns are ``None``. The catalog reads only explicit stored configuration
-and input-presence information; it does not calculate outputs to discover columns.
-Inactive model sources remain listed and raise an informative error when selected.
+``NwsrfsRun``, ``AdjustQ``, and ``Evaluation`` expose ``.plot``. Use
+``timeseries()`` for lines, points, and bars. Use the recipes below for model
+diagnostics and evaluation plots.
+See the :ref:`plotting-api-reference` for method signatures and options.
+
+Find sources for your object with ``available()``::
+
+    catalog = run.plot.available()
+    print(catalog[["identifier", "units", "available", "reason"]])
+
+The catalog also lists timestamps, reducers, styles, columns when known, and
+recipe names. It works without Matplotlib and lists inactive sources with the
+reason they are unavailable.
 
 Source names
 ------------
@@ -102,14 +106,14 @@ Method-derived sources have fixed, explicit options:
   CHANLOSS and CONS_USE.
 * ``uh`` uses the existing property at ``nwsrfsrun.dt_hours``. Arbitrary
   ``return_uh(tstep)`` and ``return_sf(tci)`` calls are not source identifiers.
-  Evaluation recipes will call ``evaluate()`` explicitly in later steps;
-  arbitrary method invocation is not supported by source resolution.
+  Evaluation recipes consume the aligned observations and simulation or call
+  the corresponding numerical evaluation method directly.
 
-Semantics and lifetime
-----------------------
+Source units and timing
+-----------------------
 
 Flow sources use cfs; CONS_USE's documented ``cfsd`` outputs are daily mean
-rates in cfs, not accumulated volumes. Daily flows use day-start calendar labels.
+rates in cfs. Daily flows use day-start calendar labels.
 Instantaneous flow uses sample timestamps and the existing weighted-endpoint
 mean convention for daily aggregation. Interval precipitation, evaporation,
 and runoff depths use mm and a sum reducer; SAC/SNOW stored depths use mm and a
@@ -119,28 +123,12 @@ with the midnight-to-previous-day forcing treatment in the simulation. CONS_USE
 Fractions use ``1``. Temperature adjustments are differences (``delta_degC``),
 not absolute temperatures. Lookup sources have no temporal reducer.
 
-An independently constructed Evaluation has unknown units and temporal meaning;
-column names and magnitudes never imply cfs. ``Evaluation.from_run()`` retains
-private plotting provenance for daily-mean or instantaneous cfs pairs. This does
-not introduce package-wide unit metadata or change evaluation calculations.
-Preparation rejects conversions or aggregations that require unknown
-metadata.
+For an ``Evaluation`` created from a run, discharge is in cfs. An evaluator
+constructed directly from arrays or a DataFrame has unknown flow units.
+Create a new evaluator after changing model parameters or flow inputs.
 
-An accessor retains its parent but caches no data. Saved run accessors therefore
-resolve updated parameters on every call, including after ``update_pars()``.
-Existing lazy properties keep their own cache behavior. Evaluation remains a
-snapshot; create a new Evaluation after updating a run. Catalog creation and
-source resolution import neither Matplotlib nor Pint.
-
-Internal preparation conventions
---------------------------------
-
-Preparation is private infrastructure consumed by ``timeseries()``, not a
-public analysis or data-export API. It operates on copies of registered sources
-and selects all real numeric columns by default. Explicit column selection
-preserves column order. Indexes are sorted on a copy; duplicate timestamps,
-NaT, duplicate columns, complex values, booleans and infinities are rejected
-when selected. Missing values remain gaps.
+Choose dates, aggregation, and units
+------------------------------------
 
 Actual ``time_slice`` and ending ``water_year`` selection are mutually exclusive.
 Date-only string endpoints include the entire last date, while timestamp
@@ -156,13 +144,6 @@ with relaxed coverage. Interval-end totals are assigned to the preceding
 interval before calendar aggregation. Precipitation, evaporation and runoff
 depths sum; temperatures, stores, fractions and daily flows average.
 
-The private daily-mean helper accepts ``return_counts=True`` to return matching
-means and nonmissing-sample counts, and ``include_incomplete=True`` to retain
-boundary days with NaN means and their available counts. Both flags default to
-False, preserving existing callers. Plot preparation requests both flags to
-calculate coverage from the same sample windows used for daily means, including
-shared midnight endpoints. Boundary retention never enables partial flow means.
-
 Coverage defaults to 1.0 and is calculated separately per column against the
 complete calendar period and native grid. Missing timestamps are represented by
 NaNs, never zeros. Explicit thresholds from 0 to 1 permit partial arithmetic
@@ -171,12 +152,8 @@ reduce prepared daily values and measure coverage against all calendar days in
 the actual month or water year, including February 29. Selection can therefore
 leave an incomplete edge month/year ineligible at full coverage.
 
-Daily sources use a 24-hour grid; other sources use the model timestep when
-available, otherwise the smallest observed spacing. Gaps must be multiples of
-an integer-hour divisor of 24. This inference cannot detect a finer grid when
-every intermediate sample is absent. Aggregation of a singleton needs known
-daily semantics or an internal timestep. Aggregation assumes fixed 24-hour days
-and rejects indexes spanning daylight-saving offset changes.
+Aggregation requires a regular sampling grid and fixed 24-hour days.
+See the ``resample`` and ``min_coverage`` options in the API reference below.
 
 Seasonal transformations are separate from reference-period selection. A daily
 cycle averages valid actual daily summaries, a monthly cycle averages valid
@@ -203,14 +180,9 @@ they must match: ``resample="day", cycle="day"`` or
 ``resample="month", cycle="month"``. Timestep cycles preserve within-day
 positions and require ``resample=None``.
 
-Private results retain values, contributor counts, coverage and display units.
-Daily counts describe native samples (including both endpoints for weighted
-means); larger-period counts describe valid days; cycle counts describe valid
-actual summaries. Chronological-window counts describe valid daily summaries; coverage is valid
-days divided by available calendar days, clipped at the actual record start.
-Cycle coverage describes valid contributors relative to
-selected calendar positions, including missing grid records. Eligibility is
-applied to actual summaries before seasonal averaging.
+For chronological trailing windows, coverage is based on the available
+calendar days at the actual start of the record. Seasonal averages use
+daily or monthly values that already meet the requested coverage threshold.
 
 Display conversion preserves native values when no unit system is requested.
 Verified pairs include cfs/cms, mm/in, m/ft, absolute degC/degF and temperature
@@ -218,8 +190,7 @@ differences delta_degC/delta_degF; differences use no temperature offset.
 Monthly depth and unit-hydrograph conversion preserve their dimensional
 denominators. Hours, fractions and percentages are unchanged. Mixed-unit frames
 use per-column metadata. Unknown units are preserved natively and raise an error
-when conversion is requested; names and magnitudes never imply units. No Pint
-dependency is required for preparation.
+when conversion is requested.
 
 Drawing and overlays
 --------------------
@@ -259,7 +230,7 @@ For mixed line/bar overlays, make separate calls with the same axes::
     )
     ax.set_ylabel("Water depth (in)")
 
-Lines, points and bars use the same P3 preparation, including ``cycle`` and
+Lines, points and bars use the same time-series preparation, including ``cycle`` and
 ``window_days``. Points default to circles without connecting lines. Bars use
 datetime coordinates and overlay columns without automatic grouping or stacking.
 Their default width is 80% of the smallest positive date spacing, or 0.8 day for
@@ -379,6 +350,9 @@ layout configuration schema.
 
 Known canned layout contract
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+Recipes label their known panel quantities and units. For generic overlays,
+set the y-axis label yourself after choosing compatible sources.
 
 Use these keys when supplying axes for the evaluation performance recipes:
 
@@ -524,8 +498,7 @@ Other supplied settings are preserved. Probabilities must be increasing within
 The limits do not change lookup values, KDE fitting samples or KDE normalization.
 
 Density is opt-in: ``density=False`` does not fit an estimator. Upstream
-observations are still read to calculate reach-specific discharge limits. ``density=True`` fits ``scipy.stats.gaussian_kde`` with default
-Scott bandwidth on equally weighted valid samples for each selected reach and
+observations are still read to calculate reach-specific discharge limits. ``density=True`` fits ``scipy.stats.gaussian_kde`` with Scott bandwidth on equally weighted valid samples for each selected reach and
 period. Missing values are omitted; infinities, fewer than two valid samples,
 nonfinite/nonpositive sample variance, or estimator failures raise a reach-specific
 error before any selected reach is drawn. No alternate estimator or silent
@@ -534,8 +507,7 @@ fallback is used. Irregular samples are not duration-weighted or interpolated.
 optional density, including when ``density=False``. Lookup coordinates remain
 unchanged; the shared limits control their visible range.
 
-Density uses a fixed internal **256-point grid** from the selected minimum to
-maximum flow, inclusive. Gaussian tails extend beyond that displayed range,
+The displayed density spans the minimum to maximum flow in the selected sample. Gaussian tails extend beyond that displayed range,
 possibly below zero near low flows. Their absence from the displayed curve does
 not mean the density is zero there. No boundary correction or cropped-curve
 renormalization is performed. Fitting in converted discharge units ensures the
@@ -865,5 +837,5 @@ complete paired day. A date slice starts a new accumulation.
 The signed bias and error panels have a zero reference line. Supplied panels
 for these quantities must use a scale that can represent zero.
 
-.. autoclass:: nwsrfs_py.plots.PlotAccessor
-   :members: available, timeseries, scatter, monthly_performance, annual_performance, rolling_performance, cumulative, unit_hydrograph, adc, lagk, forcing_adjustment, runoff_contribution, storage_percent_full, hydrograph
+See the :ref:`plotting-api-reference` in the NWSRFS Library API for more details on
+using ``.plot``.

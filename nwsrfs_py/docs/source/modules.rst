@@ -7,4 +7,5 @@ NWSRFS Library API
    adjustq
    nwsrfs
    performance
+   plotting
    simulation

@@ -1,6 +1,6 @@
 """Register plotting sources and resolve them against a model or evaluation.
 
-Source definitions describe names, units, labels, and plotting defaults.
+Source definitions describe names, units, labels, plotting defaults, and the recipes that use each source.
 Adapters report availability and retrieve the corresponding data on demand.
 Run adapters include local discharge from the existing unit-hydrograph
 output and the combined discharge before CHANLOSS and CONS_USE.
@@ -252,7 +252,7 @@ _RUN_SOURCES = (
     _SourceDefinition("pars", temporal="lookup", timestamp="not_applicable", index_kind="parameter",
         recipes=(), color=None),
     _SourceDefinition("uh", requirement="localflow", units="cfs/in", temporal="lookup",
-        timestamp="not_applicable", index_kind="elapsed_hours", recipes=("uh",), color=None),
+        timestamp="not_applicable", index_kind="elapsed_hours", recipes=("unit_hydrograph",), color=None),
     _SourceDefinition("adc_table", requirement="snow17", units="1", temporal="lookup",
         timestamp="not_applicable", index_kind="swe/ai", recipes=("adc",), color=None),
     _SourceDefinition("lagk_table", requirement="routing", units="hours", temporal="lookup",
@@ -267,7 +267,7 @@ _RUN_SOURCES = (
         timestamp="not_applicable", index_kind="month", recipes=("forcing_adjustment",),
         color=None),
     _SourceDefinition("peadj_table", requirement="localflow", units="1", temporal="lookup",
-        timestamp="not_applicable", index_kind="month", recipes=("forcing_adjust",), color=None),
+        timestamp="not_applicable", index_kind="month", recipes=(), color=None),
     _SourceDefinition("adj_table", requirement="chanloss", units="chanloss_units",
         temporal="lookup", timestamp="not_applicable", index_kind="month",
         recipes=(), color=None),
