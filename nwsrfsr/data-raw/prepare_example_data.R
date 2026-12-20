@@ -3,7 +3,7 @@
 # Stations: NRKW1, SFLN2, DSBT2, FSSO3, WCHW1, WGCM8 (plus SFLN2 area_elev_curve)
 # Run from repo root: Rscript nwsrfsr/data-raw/prepare_example_data.R
 
-py_data = file.path("nwsrfs_py", "nwsrfs_py", "data")
+py_data = file.path("nwsrfspy", "nwsrfspy", "data")
 r_data = file.path("nwsrfsr", "data")
 
 save_dataset = function(name, obj) {

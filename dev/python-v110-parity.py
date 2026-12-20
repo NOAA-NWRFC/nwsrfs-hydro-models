@@ -19,7 +19,7 @@ import sys
 
 import pandas as pd
 
-from nwsrfs_py import simulation, _utils
+from nwsrfspy import simulation, _utils
 
 
 def _copy_subset_autocalb(lid: str, run_subdir: str, dst: str, n_steps: int, step_stride: int = 1):

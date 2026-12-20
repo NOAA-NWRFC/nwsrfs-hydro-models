@@ -75,7 +75,7 @@ setup_*.sh
 *_response.md
 *-notes.md
 nwsrfsr/LICENSE.md
-nwsrfs_py/build/
+nwsrfspy/build/
 .pytest_cache/
 
 # R build arifacts
@@ -85,15 +85,15 @@ nwsrfs_py/build/
 *.html
 
 # python package docs
-/nwsrfs_py/docs/build/
-/nwsrfs_py/docs/_build/
+/nwsrfspy/docs/build/
+/nwsrfspy/docs/_build/
 
 # R pkgdown site output
 /nwsrfsr/docs/
 /nwsrfsr/docs/_pkgdown.yml
 
 #pypi distribution
-/nwsrfs_py/dist/*
+/nwsrfspy/dist/*
 
 # src/Makevars is generated from Makevars.in by nwsrfsr/configure
 model_source/Makevars

@@ -105,7 +105,7 @@ jobs:
   #
   # This runs R CMD check on the BUILT TARBALL (not a repo checkout) so it
   # reproduces CRAN's skip behaviour exactly. Four tests compare the simulation
-  # against Python baseline CSVs that live in the sibling nwsrfs_py/ directory,
+  # against Python baseline CSVs that live in the sibling nwsrfspy/ directory,
   # which is NOT part of the tarball: two are skip_on_cran(), and the two
   # adjustq ones use skip_if_not(file.exists(baseline)). From the tarball they
   # skip just as they do on CRAN (no NOT_CRAN, no baseline files), while the
@@ -157,14 +157,14 @@ jobs:
           R CMD build --no-build-vignettes nwsrfsr
           pkg=$(ls nwsrfsr_*.tar.gz)
 
-          # Check the tarball in an isolated directory that has NO nwsrfs_py/
+          # Check the tarball in an isolated directory that has NO nwsrfspy/
           # sibling. Four tests compare the simulation against Python baseline
           # CSVs that are not shipped in the tarball. To reproduce CRAN's skip
           # behaviour exactly:
           #   * NOT_CRAN=false makes the two skip_on_cran() tests skip.
           #     (r-lib/actions/setup-r exports NOT_CRAN=true via $GITHUB_ENV,
           #     which outranks a job-level env:, so override it inline here.)
-          #   * Running from $RUNNER_TEMP/check, where ../../../nwsrfs_py does not
+          #   * Running from $RUNNER_TEMP/check, where ../../../nwsrfspy does not
           #     exist, makes the two adjustq skip_if_not(file.exists()) tests skip.
           # The examples (including the rsnwelev one that segfaulted on CRAN) and
           # the structural tests still run under -fcheck=all.

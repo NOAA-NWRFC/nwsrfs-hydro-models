@@ -2,7 +2,7 @@
 # Cross-package R vs Python comparisons (dev only)
 #
 # These compare live R model output against Python-generated baselines
-# bundled in nwsrfs_py. They live outside the package test suite (rather than
+# bundled in nwsrfspy. They live outside the package test suite (rather than
 # nwsrfsr/tests/testthat/) because they depend on another package's example
 # data, and the simulation comparisons each run a full ~43-year simulation
 # that is too slow for routine `R CMD check`/CRAN runs.
@@ -19,7 +19,7 @@ library(testthat)
 library(nwsrfsr)
 
 repo_root = normalizePath(file.path(getwd(), ".."))
-py_data_dir = file.path(repo_root, "nwsrfs_py", "nwsrfs_py", "data")
+py_data_dir = file.path(repo_root, "nwsrfspy", "nwsrfspy", "data")
 
 if (!dir.exists(py_data_dir)) {
   stop(

@@ -14,7 +14,7 @@ Guidance for coding agents working in `nwsrfs-hydro-models`.
 
 - `model_source/`: Shared Fortran 77/90 source (`.f`, `.f90`), R's `Makevars.in` and `Makevars.win`, and `init.c`. Both packages symlink `src -> ../model_source`, so any Fortran change affects both R and Python.
 - `nwsrfsr/`: R package (`nwsrfsr`, on CRAN), maintained by Cameron Bracken. Calls Fortran via `.Fortran()`.
-- `nwsrfs_py/`: Python package (`nwsrfspy`, on PyPI), maintained by Geoffrey Walters. Built with `meson-python` and `f2py`. Ask before modifying `nwsrfs_py/` when working on R or repo-level tasks.
+- `nwsrfspy/`: Python package (`nwsrfspy`, on PyPI), maintained by Geoffrey Walters. Built with `meson-python` and `f2py`. Ask before modifying `nwsrfspy/` when working on R or repo-level tasks.
 - `dev/`: Maintainer scripts and developer documentation (`dev/README.md`, `dev/test-cross-package.R`, `dev/check-local.sh`, `dev/rhub-submit.sh`).
 - `pages/`: Landing page assets for the combined GitHub Pages documentation site.
 
@@ -65,10 +65,10 @@ cd nwsrfsr && Rscript -e 'roxygen2::roxygenize()'
 - `R/plots.R`: Daily gauge alignment (`sim_to_daily()`), validation metrics (`flow_metrics()`), `plot.nwsrfs_run()`, and `ggplot2` hydrological diagnostics (`plot_hydrograph()`, `plot_water_year()`, `plot_fdc()`, `plot_monthly_bias()`, `plot_cumulative()`, `plot_scatter()`, `plot_water_supply()`, `plot_states()`, `plot_runoff_regime()`, `plot_water_balance()`, `plot_forcing_adjust()`, `plot_uh()`, `plot_adc()`, `plot_lagk()`, `theme_nwsrfs()`).
 - `vignettes/nwsrfsr.qmd`: Introductory package vignette (Quarto).
 
-### Python Package (`nwsrfs_py/`)
-- `nwsrfs_py/wrapper/nwsrfs_f2py_wrapper.py`: Low-level classes wrapping compiled `nwsrfs_src` `f2py` routines.
-- `nwsrfs_py/simulation.py`: `NwsrfsRun` orchestration (`NwsrfsRun.load_example("NRKW1")`).
-- `nwsrfs_py/adjustq.py`: `AdjustQ` preprocessing class.
+### Python Package (`nwsrfspy/`)
+- `nwsrfspy/wrapper/nwsrfs_f2py_wrapper.py`: Low-level classes wrapping compiled `nwsrfs_src` `f2py` routines.
+- `nwsrfspy/simulation.py`: `NwsrfsRun` orchestration (`NwsrfsRun.load_example("NRKW1")`).
+- `nwsrfspy/adjustq.py`: `AdjustQ` preprocessing class.
 
 ### Shared Fortran (`model_source/`)
 - **Module order**: `types.f90` -> `sorting.f90` -> `stats.f90` -> `utilities.f90` must compile in order; explicit dependencies live in `Makevars.in` and `Makevars.win`.

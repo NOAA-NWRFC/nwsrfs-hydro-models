@@ -31,7 +31,7 @@ import csv
 import os
 import sys
 
-from nwsrfs_py import simulation
+from nwsrfspy import simulation
 
 # forcing_adj is True, False, or a list of forcing types; shift_sf is a boolean.
 # Note: Python removed return_inst from NwsrfsRun.__init__ in 1.1.0 (5fe118a),

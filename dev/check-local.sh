@@ -51,7 +51,7 @@ fi
 # Assemble a clean, self-contained package tree in a temp dir: turn the
 # committed symlinks (src -> ../model_source, NOTICE -> ../NOTICE) into real
 # copies and drop stale build artifacts and rv files. Deliberately does NOT
-# copy the sibling nwsrfs_py/, so the tarball checked below has no baseline CSVs
+# copy the sibling nwsrfspy/, so the tarball checked below has no baseline CSVs
 # -- exactly the isolation CRAN checks under (see the bounds notes below).
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
@@ -103,7 +103,7 @@ case "$check" in
       echo "BUILD FAILED"; tail -20 /tmp/build.log; exit 1
     fi
     pkg="$(ls nwsrfsr_*.tar.gz)"
-    # Isolated dir (no nwsrfs_py sibling) + NOT_CRAN=false so the four Python
+    # Isolated dir (no nwsrfspy sibling) + NOT_CRAN=false so the four Python
     # baseline-comparison tests skip exactly as they do on CRAN (the sibling
     # directory with the CSVs is absent there). Since -ffp-contract=off the
     # comparisons themselves hold on every platform; see "Cross-platform

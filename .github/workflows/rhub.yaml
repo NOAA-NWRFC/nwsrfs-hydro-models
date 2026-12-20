@@ -72,7 +72,7 @@ jobs:
           # R-hub checks the repository root, but the package is in nwsrfsr/.
           # Assemble a clean package tree (with symlinks turned into copies) in a
           # scratch dir, wipe the workspace, then restore only the package so
-          # R CMD build does not sweep in sibling dirs (nwsrfs_py/, pages/, ...).
+          # R CMD build does not sweep in sibling dirs (nwsrfspy/, pages/, ...).
           set -euxo pipefail
           pkg="$RUNNER_TEMP/pkg"
           rm -rf "$pkg" && mkdir -p "$pkg"
@@ -118,7 +118,7 @@ jobs:
           # R-hub checks the repository root, but the package is in nwsrfsr/.
           # Assemble a clean package tree (with symlinks turned into copies) in a
           # scratch dir, wipe the workspace, then restore only the package so
-          # R CMD build does not sweep in sibling dirs (nwsrfs_py/, pages/, ...).
+          # R CMD build does not sweep in sibling dirs (nwsrfspy/, pages/, ...).
           set -euxo pipefail
           pkg="$RUNNER_TEMP/pkg"
           rm -rf "$pkg" && mkdir -p "$pkg"

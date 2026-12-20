@@ -15,7 +15,7 @@ pixi run -e py313 test-py
 pixi run -e py314 test-py
 ```
 
-When changing support, keep `nwsrfs_py/pyproject.toml`, `nwsrfs_py/meson.build`,
+When changing support, keep `nwsrfspy/pyproject.toml`, `nwsrfspy/meson.build`,
 `pixi.toml`, the Python test and wheel workflows, and installation docs aligned.
 The package metadata has no Python upper bound; add newer versions to CI and
 wheel builds after validating dependency and compiler compatibility.
@@ -28,7 +28,7 @@ read. The `install-py` tasks already perform this cleanup.
 
 ```bash
 pixi run clean-py-src-artifacts
-pixi run python -m pip wheel ./nwsrfs_py --no-build-isolation --no-deps --wheel-dir /tmp/nwsrfs-wheels
+pixi run python -m pip wheel ./nwsrfspy --no-build-isolation --no-deps --wheel-dir /tmp/nwsrfs-wheels
 ```
 
 On macOS, if Meson's compiler check fails and the linker reports an unknown
@@ -37,7 +37,7 @@ Pixi linker supports. Select a compatible installed SDK for the command. For
 example, this SDK works with the current local toolchain:
 
 ```bash
-SDKROOT=/Library/Developer/CommandLineTools/SDKs/MacOSX26.5.sdk pixi run python -m pip wheel ./nwsrfs_py --no-build-isolation --no-deps --wheel-dir /tmp/nwsrfs-wheels
+SDKROOT=/Library/Developer/CommandLineTools/SDKs/MacOSX26.5.sdk pixi run python -m pip wheel ./nwsrfspy --no-build-isolation --no-deps --wheel-dir /tmp/nwsrfs-wheels
 ```
 
 Use an SDK path present on your machine; this override does not change the
@@ -82,7 +82,7 @@ library; only the Python/docs toolchain comes from conda-forge.
   `pixi run test-cross` (installs both packages first). These only make sense
   in the monorepo, so they are not part of the CRAN package tests.
 - `dev/regenerate-adjustq-baselines.py` regenerates
-  `nwsrfs_py/nwsrfs_py/data/Adjustq_check/*.csv` from the current Python
+  `nwsrfspy/nwsrfspy/data/Adjustq_check/*.csv` from the current Python
   build (`pixi run 'python dev/regenerate-adjustq-baselines.py'`).
 - `dev/python-sim-matrix.py` generates the Python side of the argument matrix
   into a temporary directory. `test-cross-package.R` invokes it; there is no
@@ -136,7 +136,7 @@ emulation they take 30-60 min and many hours. Run those in CI
 
 `check-local.sh` checks the tarball in isolation, so the R package's own
 tests must be self-contained: none of them depend on the sibling
-`nwsrfs_py/` directory being present. The R vs Python comparisons live
+`nwsrfspy/` directory being present. The R vs Python comparisons live
 outside the package, in `dev/test-cross-package.R` (see "Cross-package test
 suite" above), and only run when invoked directly with `pixi run
 test-cross`.

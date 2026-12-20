@@ -26,8 +26,8 @@ import warnings
 import numpy as np
 import pandas as pd
 
-from nwsrfs_py import simulation
-from nwsrfs_py.adjustq import AdjustQ
+from nwsrfspy import simulation
+from nwsrfspy.adjustq import AdjustQ
 
 
 def _fmt_dt(idx: pd.DatetimeIndex) -> list[str]:

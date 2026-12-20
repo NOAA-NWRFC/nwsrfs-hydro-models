@@ -79,13 +79,13 @@ jobs:
           # Required because src/LICENSE/NOTICE are symlinked in repo; wheel/sdist contexts may not preserve links.
           # If repository layout changes, update these copy paths.
           set -euxo pipefail
-          rm -rf nwsrfs_py/src
-          cp -R model_source nwsrfs_py/src
-          rm -f nwsrfs_py/LICENSE
-          cp LICENSE nwsrfs_py/LICENSE
-          rm -f nwsrfs_py/NOTICE
-          cp NOTICE nwsrfs_py/NOTICE
-          find nwsrfs_py/src -type f \( -name '*.o' -o -name '*.so' -o -name '*.dylib' -o -name '*.a' -o -name '*.mod' -o -name '*.smod' \) -delete
+          rm -rf nwsrfspy/src
+          cp -R model_source nwsrfspy/src
+          rm -f nwsrfspy/LICENSE
+          cp LICENSE nwsrfspy/LICENSE
+          rm -f nwsrfspy/NOTICE
+          cp NOTICE nwsrfspy/NOTICE
+          find nwsrfspy/src -type f \( -name '*.o' -o -name '*.so' -o -name '*.dylib' -o -name '*.a' -o -name '*.mod' -o -name '*.smod' \) -delete
 
       - name: Install cibuildwheel
         run: |
@@ -122,7 +122,7 @@ jobs:
           timeout_minutes: 120
           max_attempts: 3
           retry_wait_seconds: 30
-          command: python -m cibuildwheel nwsrfs_py --output-dir wheelhouse
+          command: python -m cibuildwheel nwsrfspy --output-dir wheelhouse
 
       - name: Validate wheel metadata
         run: |
@@ -170,7 +170,7 @@ jobs:
           python -m pip install --upgrade pip
           python -m pip install --only-binary=:all: numpy pandas scipy
           # Change working directory and sys.path[0] to tempdir to avoid source-tree import shadowing
-          python -c "import glob, os, sys, subprocess, tempfile; tag = f'cp{sys.version_info.major}{sys.version_info.minor}'; wheels = [w for w in glob.glob('wheelhouse/*.whl') if tag in w]; assert wheels, f'No wheel found for {tag} in wheelhouse'; wheel = sorted(wheels)[0]; print(f'Installing {wheel}'); subprocess.check_call([sys.executable, '-m', 'pip', 'install', '--force-reinstall', '--no-deps', wheel]); os.chdir(tempfile.mkdtemp()); sys.path[0] = os.getcwd(); import nwsrfs_py; from nwsrfs_py import simulation, adjustq; print('artifact install smoke test ok')"
+          python -c "import glob, os, sys, subprocess, tempfile; tag = f'cp{sys.version_info.major}{sys.version_info.minor}'; wheels = [w for w in glob.glob('wheelhouse/*.whl') if tag in w]; assert wheels, f'No wheel found for {tag} in wheelhouse'; wheel = sorted(wheels)[0]; print(f'Installing {wheel}'); subprocess.check_call([sys.executable, '-m', 'pip', 'install', '--force-reinstall', '--no-deps', wheel]); os.chdir(tempfile.mkdtemp()); sys.path[0] = os.getcwd(); import nwsrfspy; from nwsrfspy import simulation, adjustq; print('artifact install smoke test ok')"
 
       - name: Upload wheel artifacts
         uses: actions/upload-artifact@v5
