@@ -1,47 +1,18 @@
-"""Check period, rolling, and cumulative plots against Evaluation outputs."""
-
-import matplotlib
-
-matplotlib.use("Agg")
+"""Evaluation plots, rolling metrics and scatter diagnostics."""
 import matplotlib.dates as mdates
 import matplotlib.pyplot as plt
+from matplotlib.colors import to_rgba
 from matplotlib.ticker import MaxNLocator
 import numpy as np
 import pandas as pd
 import pytest
 
+from nwsrfs_py._plotting.prepare import _scatter_pairs
 from nwsrfs_py.performance import Evaluation
 
 
-@pytest.fixture(autouse=True)
-def close_figures():
-    """Close figures after each performance recipe test.
-
-    Yields
-    ------
-    None
-        Control to the test before closing figures.
-    """
-    yield
-    plt.close("all")
-
-
 def _assert_bias_bars(ax, coordinates, bias):
-    """Check that finite bias values produce signed bars at their period centers.
-
-    Parameters
-    ----------
-    ax : matplotlib.axes.Axes
-        Bias panel containing bars and the zero reference line.
-    coordinates : pandas.Index
-        Period locations of the source bias values.
-    bias : pandas.Series
-        Numeric bias, including gaps.
-
-    Returns
-    -------
-    None
-    """
+    """Check that finite bias values produce signed bars at their period centers."""
     keep = bias.notna()
     centers = coordinates[keep]
     if isinstance(centers, pd.DatetimeIndex):
@@ -53,19 +24,7 @@ def _assert_bias_bars(ax, coordinates, bias):
 
 @pytest.mark.parametrize("recipe", ["monthly_performance", "annual_performance"])
 def test_performance_renders_s3_values_and_converts_only_flow(nrkw1_model, recipe):
-    """Compare default panels to S3 with cfs-to-cms conversion and unchanged bias.
-
-    Parameters
-    ----------
-    nrkw1_model : NwsrfsRun
-        Bundled run providing aligned daily observations and cfs metadata.
-    recipe : str
-        Monthly or annual performance method under test.
-
-    Returns
-    -------
-    None
-    """
+    """Compare default panels to S3 with cfs-to-cms conversion and unchanged bias."""
     evaluation = nrkw1_model.evaluation()
     snapshot = evaluation.data
     if recipe == "monthly_performance":
@@ -94,12 +53,7 @@ def test_performance_renders_s3_values_and_converts_only_flow(nrkw1_model, recip
 
 
 def test_monthly_plot_preserves_zero_denominator_and_signed_bias():
-    """Leave unavailable months and undefined bias as gaps without dropping valid flows.
-
-    Returns
-    -------
-    None
-    """
+    """Leave unavailable months and undefined bias as gaps without dropping valid flows."""
     dates = pd.to_datetime(["2020-10-01", "2020-11-01", "2021-01-01"])
     data = pd.DataFrame({"observed": [0., 10., 10.], "simulated": [5., 8., 13.]}, index=dates)
     evaluation = Evaluation(data, "observed", "simulated")
@@ -116,12 +70,7 @@ def test_monthly_plot_preserves_zero_denominator_and_signed_bias():
 
 
 def test_rolling_plot_preserves_seasonal_means_scores_and_gaps():
-    """Compare plots to the evaluator and check wrap, leap day, and missing pairs.
-
-    Returns
-    -------
-    None
-    """
+    """Compare plots to the evaluator and check wrap, leap day, and missing pairs."""
     dates = pd.to_datetime([
         "2019-09-30", "2019-10-01", "2020-02-29", "2020-09-30", "2020-10-01",
     ])
@@ -162,17 +111,7 @@ def test_rolling_plot_preserves_seasonal_means_scores_and_gaps():
 
 
 def test_rolling_default_metrics_and_flow_conversion(nrkw1_model):
-    """Check default metrics and convert only the known run-based flow units.
-
-    Parameters
-    ----------
-    nrkw1_model : NwsrfsRun
-        Bundled run providing cfs provenance and aligned flow data.
-
-    Returns
-    -------
-    None
-    """
+    """Check default metrics and convert only the known run-based flow units."""
     evaluation = nrkw1_model.evaluation()
     options = {"kge": {"method": "2012"}}
     expected = evaluation.evaluate("rolling", metric_options=options)
@@ -213,13 +152,7 @@ def test_rolling_chronological_plots_actual_dates_and_evaluation_values():
     {"time_slice": slice("2023-10-01", "2024-09-30")},
 ])
 def test_rolling_chronological_selects_window_ends_after_evaluation(period):
-    """Keep pre-period samples in the first displayed chronological window.
-
-    Parameters
-    ----------
-    period : dict
-        Selector for the October 2023–September 2024 water year.
-    """
+    """Keep pre-period samples in the first displayed chronological window."""
     dates = pd.to_datetime(["2023-09-30", "2023-10-01", "2024-09-30", "2024-10-01"])
     evaluation = Evaluation(
         pd.DataFrame({"o": [2., 4., 7., 8.], "s": [5., 4., 2., 6.]}, index=dates), "o", "s",
@@ -244,15 +177,7 @@ def test_rolling_chronological_selects_window_ends_after_evaluation(period):
     ({"rolling_mode": "chronological", "water_year": 2020}, "contains no records"),
 ])
 def test_rolling_rejects_invalid_period_selection(options, message):
-    """Reject invalid period selectors before creating a figure.
-
-    Parameters
-    ----------
-    options : dict
-        Rolling mode and period selector arguments under test.
-    message : str
-        Expected validation message fragment.
-    """
+    """Reject invalid period selectors before creating a figure."""
     dates = pd.date_range("2024-01-01", periods=2)
     evaluation = Evaluation(pd.DataFrame({"o": [2., 4.], "s": [5., 4.]}, index=dates), "o", "s")
     before = plt.get_fignums()
@@ -263,17 +188,7 @@ def test_rolling_rejects_invalid_period_selection(options, message):
 
 @pytest.mark.parametrize("rolling_mode", ["seasonal", "chronological"])
 def test_rolling_supplied_axes_and_invalid_options(rolling_mode):
-    """Preserve caller panels and reject invalid destinations and evaluation options.
-
-    Parameters
-    ----------
-    rolling_mode : str
-        Rolling calendar mode under test.
-
-    Returns
-    -------
-    None
-    """
+    """Preserve caller panels and reject invalid destinations and evaluation options."""
     dates = pd.date_range("2024-01-01", periods=3)
     evaluation = Evaluation(pd.DataFrame({"o": [2., 4., 7.], "s": [5., 4., 2.]}, index=dates),
                             "o", "s")
@@ -310,12 +225,7 @@ def test_rolling_supplied_axes_and_invalid_options(rolling_mode):
 
 
 def test_cumulative_plot_passes_date_slice_and_unit_to_s4():
-    """Render S4 daily coordinates, signed error and resumed totals in volume units.
-
-    Returns
-    -------
-    None
-    """
+    """Render S4 daily coordinates, signed error and resumed totals in volume units."""
     index = pd.date_range("2024-02-27", periods=5)
     data = pd.DataFrame({"o": [7., 10., np.nan, 8., 9.], "s": [8., 12., 100., 11., 8.]},
                         index=index)
@@ -347,21 +257,7 @@ def test_cumulative_plot_passes_date_slice_and_unit_to_s4():
     ("cumulative", ("volume", "error")),
 ])
 def test_recipes_preserve_supplied_axes_and_reject_layout_conflicts(nrkw1_model, recipe, keys):
-    """Validate panel identity and preserve limits, scales, labels, and artists.
-
-    Parameters
-    ----------
-    nrkw1_model : NwsrfsRun
-        Bundled run supplying numerical results for each recipe.
-    recipe : str
-        Evaluation recipe under test.
-    keys : tuple of str
-        The documented panel keys.
-
-    Returns
-    -------
-    None
-    """
+    """Validate panel identity and preserve limits, scales, labels, and artists."""
     evaluation = nrkw1_model.evaluation()
     plot = getattr(evaluation.plot, recipe)
     _, (top, bottom, other) = plt.subplots(1, 3)
@@ -396,12 +292,7 @@ def test_recipes_preserve_supplied_axes_and_reject_layout_conflicts(nrkw1_model,
 
 
 def test_bad_units_and_log_bias_fail_before_drawing():
-    """Reject unverified flow conversion and log scale for signed bias.
-
-    Returns
-    -------
-    None
-    """
+    """Reject unverified flow conversion and log scale for signed bias."""
     dates = pd.date_range("2020-01-01", periods=31)
     data = pd.DataFrame({"observed": 10., "simulated": 8.}, index=dates)
     evaluation = Evaluation(data, "observed", "simulated")
@@ -415,3 +306,159 @@ def test_bad_units_and_log_bias_fail_before_drawing():
     with pytest.raises(ValueError, match="signed bias"):
         evaluation.plot.monthly_performance(axes={"flow": flow, "bias": bias})
     assert not flow.has_data() and not bias.has_data()
+
+
+@pytest.fixture
+def evaluation():
+    """Create an evaluation with disjoint gaps and distinct ranks."""
+    data = pd.DataFrame(
+        {"gauge": [9., 1., 5., np.nan, 100., 4.], "model": [1., 7., 5., 100., np.nan, 2.]},
+        index=pd.date_range("2020-10-01", periods=6),
+    )
+    return Evaluation(data, "gauge", "model")
+
+
+def test_scatter_preparation_only_builds_ordered_points_on_request(evaluation):
+    """Check that ordered preparation preserves the original matched pairs."""
+    source, data = evaluation.plot._resolve("data")[0]
+    pairs, points, _ = _scatter_pairs(source, data)
+    assert list(points) == ["paired"]
+    ordered_pairs, ordered_points, _ = _scatter_pairs(source, data, ordered=True)
+    pd.testing.assert_frame_equal(ordered_pairs, pairs)
+    np.testing.assert_array_equal(ordered_points["paired"], points["paired"])
+    np.testing.assert_array_equal(ordered_points["ordered"], [[1, 1], [4, 2], [5, 5], [9, 7]])
+
+
+def test_paired_and_ordered_scatter_share_the_complete_sample(evaluation):
+    """Check pairing, independent ranks, and matched ranges in the default layout."""
+    snapshot = evaluation.data
+    axes = evaluation.plot.scatter("both", color="coral", marker="s", s=23, alpha=0.7)
+    assert list(axes) == ["paired", "ordered"]
+    paired, ordered = axes.values()
+    assert paired.get_shared_x_axes().joined(paired, ordered)
+    assert paired.get_shared_y_axes().joined(paired, ordered)
+    np.testing.assert_array_equal(paired.collections[0].get_offsets(), [[9, 1], [1, 7], [5, 5], [4, 2]])
+    np.testing.assert_array_equal(ordered.collections[0].get_offsets(), [[1, 1], [4, 2], [5, 5], [9, 7]])
+    for ax in axes.values():
+        assert ax.get_xlim() == ax.get_ylim() == paired.get_xlim()
+        np.testing.assert_array_equal(ax.lines[0].get_xdata(), ax.get_xlim())
+        np.testing.assert_array_equal(ax.lines[0].get_ydata(), ax.get_ylim())
+        np.testing.assert_allclose(ax.collections[0].get_facecolor()[0], to_rgba("coral", 0.7))
+        np.testing.assert_array_equal(ax.collections[0].get_sizes(), [23])
+    assert paired.get_xlabel() == "Observed" and paired.get_ylabel() == "Simulated"
+    assert "distributional" in ordered.get_title().lower()
+    assert ordered.get_xlabel() == "Ordered observed"
+    assert len(plt.get_fignums()) == 1
+    pd.testing.assert_frame_equal(evaluation.data, snapshot)
+
+
+def test_single_panel_preserves_supplied_axis_settings(evaluation):
+    """Retain caller artists and match the automatic y axis to fixed x limits."""
+    fig, ax = plt.subplots()
+    prior, = ax.plot([1, 3], [2, 4])
+    ax.set_xlim(-2, 12)
+    ax.set_title("Caller title")
+    ax.set_xlabel("Caller label")
+    ax.set_aspect("auto")
+    figures = plt.get_fignums()
+    result = evaluation.plot.scatter("ordered", ax=ax)
+    assert result is ax and plt.get_fignums() == figures
+    assert ax.lines[0] is prior
+    assert ax.get_xlim() == ax.get_ylim() == (-2, 12)
+    assert ax.get_title() == "Caller title" and ax.get_xlabel() == "Caller label"
+    assert ax.get_aspect() == "auto" and ax.get_autoscaley_on()
+
+
+def test_both_preserves_supplied_mapping_and_detects_conflicts(evaluation):
+    """Validate required panel keys and fixed limits before adding artists."""
+    fig, axes = plt.subplot_mosaic([["ordered", "paired", "extra"]])
+    paired, ordered, extra = (axes[key] for key in ("paired", "ordered", "extra"))
+    figures = plt.get_fignums()
+    for kwargs, message in (
+        ({"ax": paired}, "axes mapping"),
+        ({"ax": paired, "axes": axes}, "mutually exclusive"),
+        ({"axes": {"paired": paired}}, "missing.*ordered"),
+        ({"axes": {"paired": paired, "ordered": paired}}, "distinct"),
+    ):
+        with pytest.raises(ValueError, match=message):
+            evaluation.plot.scatter("both", **kwargs)
+    with pytest.raises(ValueError, match="single-panel"):
+        evaluation.plot.scatter(axes=axes)
+    paired.set_xlim(0, 10)
+    ordered.set_ylim(0, 8)
+    with pytest.raises(ValueError, match="matching fixed limits"):
+        evaluation.plot.scatter("both", axes=axes)
+    assert all(not ax.collections and not ax.lines for ax in axes.values())
+    ordered.set_ylim(0, 10)
+    result = evaluation.plot.scatter("both", axes=axes)
+    assert list(result) == ["paired", "ordered"]
+    assert result["paired"] is paired and result["ordered"] is ordered
+    assert not paired.get_shared_x_axes().joined(paired, ordered)
+    assert not extra.collections and not extra.lines
+    assert plt.get_fignums() == figures
+
+
+@pytest.mark.parametrize("nrkw1_evaluation", ["adjustq"], indirect=True)
+def test_run_scatter_converts_the_existing_adjustq_pairs(nrkw1_evaluation):
+    """Convert observation-only AdjustQ pairs from cfs to cms without realignment."""
+    _, evaluation = nrkw1_evaluation
+    pairs = evaluation.data
+    dates = slice("2011-04-01", "2011-04-02")
+    expected = pairs.loc[dates].dropna().to_numpy() * 0.028316846592
+    ax = evaluation.plot.scatter(time_slice=dates, unit_system="metric", metrics="mae")
+    np.testing.assert_allclose(ax.collections[0].get_offsets(), expected)
+    assert ax.get_xlabel() == "Observed (cms)" and ax.get_ylabel() == "Simulated (cms)"
+    mae = np.abs(expected[:, 0] - expected[:, 1]).mean()
+    assert ax.texts[0].get_text() == f"mae = {mae:.3g}"
+    pd.testing.assert_frame_equal(evaluation.data, pairs)
+
+
+def test_metrics_use_corrected_definitions_on_paired_panel_only(evaluation):
+    """Verify R² and metric options on the selected unsorted paired values."""
+    axes = evaluation.plot.scatter(
+        mode="both", water_year=2021, metrics=("r2", "pbias"),
+        metric_options={"pbias": {"dec": None}},
+    )
+    expected = evaluation.data.dropna()
+    r2 = np.corrcoef(expected["gauge"], expected["model"])[0, 1] ** 2
+    pbias = 100 * (expected["model"] - expected["gauge"]).sum() / expected["gauge"].sum()
+    assert axes["paired"].texts[0].get_text().splitlines() == [
+        f"r2 = {r2:.3g}", f"pbias = {pbias:.3g}"]
+    assert not axes["ordered"].texts
+    point = evaluation.plot.scatter(
+        time_slice=slice("2020-10-02", "2020-10-02"), metrics="r2")
+    assert point.texts[0].get_text() == "r2 = undefined"
+    assert point.get_xlim() == point.get_ylim()
+
+
+@pytest.mark.parametrize(("options", "message"), [
+    ({"mode": "ranks"}, "mode"),
+    ({"mode": "ordered", "metrics": "r2"}, "paired scatter panel"),
+    ({"metric_options": {"r2": {}}}, "requires metrics"),
+    ({"metrics": "gof"}, "metrics must contain"),
+    ({"unit_system": "metric"}, "No verified display conversion"),
+    ({"time_slice": slice("2020-10-04", "2020-10-05")}, "complete.*pair"),
+    ({"time_slice": slice("2021-01", "2021-02")}, "contains no records"),
+    ({"time_slice": slice(None), "water_year": 2021}, "mutually exclusive"),
+    ({"s": -1}, "marker area"),
+    ({"alpha": np.nan}, "alpha"),
+])
+def test_scatter_rejects_invalid_requests_without_creating_figures(evaluation, options, message):
+    """Reject unsupported data and options before opening a figure."""
+    figures = plt.get_fignums()
+    with pytest.raises(ValueError, match=message):
+        evaluation.plot.scatter(**options)
+    assert plt.get_fignums() == figures
+
+
+def test_scatter_handles_constant_pairs_and_requires_linear_axes(evaluation):
+    """Give a constant sample a nonzero range and reject log axes before drawing."""
+    data = pd.DataFrame({"observed": [2.], "simulated": [2.]}, index=pd.date_range("2020-01-01", periods=1))
+    ax = Evaluation(data, "observed", "simulated").plot.scatter()
+    assert ax.get_xlim() == ax.get_ylim()
+    assert ax.get_xlim()[0] < 2 < ax.get_xlim()[1]
+    _, supplied = plt.subplots()
+    supplied.set_xscale("log")
+    with pytest.raises(ValueError, match="linear axes"):
+        evaluation.plot.scatter(ax=supplied)
+    assert supplied.get_xscale() == "log" and not supplied.collections and not supplied.lines

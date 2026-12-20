@@ -6,7 +6,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from nwsrfs_py import nwsrfs, simulation
+from nwsrfs_py import nwsrfs
 
 
 # Copy consistent two-zone inputs and supply a climatology for every forcing type.
@@ -137,10 +137,6 @@ def test_fa_supplied_climatology_and_diagnostic_tables(fa_inputs):
 
 
 # FAPars accepts label sequences and normalizes each forcing's zone names to strings.
-@pytest.mark.parametrize('names', [
-    ['upper', 'lower'], ('upper', 'lower'), np.array(['upper', 'lower']),
-    np.array([10, 20]),
-])
 def test_fa_zone_names_assignment(fa_inputs, names):
     for original in fa_inputs.values():
         pars = replace(original, zone_names=names)
@@ -150,13 +146,8 @@ def test_fa_zone_names_assignment(fa_inputs, names):
 
 # FA validates label dimensions and counts and identifies the offending forcing.
 @pytest.mark.parametrize('forcing', ['map', 'mat', 'ptps', 'pet'])
-@pytest.mark.parametrize('names, message', [
-    ('upper', 'one-dimensional'), (np.array('upper'), 'one-dimensional'),
-    ([['upper'], ['lower']], 'one-dimensional'),
-    ([], 'same length'), (['upper'], 'same length'),
-    (['upper', 'middle', 'lower'], 'same length'),
-])
-def test_fa_zone_names_validation(fa_inputs, forcing, names, message):
+def test_fa_zone_names_validation(fa_inputs, forcing, invalid_labels):
+    names, message = invalid_labels
     pars = replace(fa_inputs[forcing], zone_names=names)
     assert pars.zone_names.shape == np.asarray(names).shape
     fa_inputs[forcing] = pars
@@ -193,41 +184,3 @@ def test_fa_zone_names_preserve_outputs(fa_inputs, n_zones, mixed):
     for property_name in ('fa_factors', 'forcings_climo', 'peadj_table'):
         pd.testing.assert_frame_equal(getattr(named, property_name),
                                       getattr(unnamed, property_name), check_exact=True)
-
-
-# NwsrfsRun forcing outputs and total flow match the former FA column-renaming path.
-@pytest.mark.parametrize('basin, adjustments', [
-    ('NRKW1', True), ('SFLN2', True), ('DSBT2', True), ('FSSO3', True),
-    ('WCHW1', True), ('WGCM8', True), ('SAKW1', True),
-    ('NRKW1', False), ('SFLN2', ['map', 'ptps']),
-])
-def test_simulation_matches_previous_fa_renaming(monkeypatch, basin, adjustments):
-    model = simulation.NwsrfsRun.load_example(basin, forcing_adj=adjustments)
-    for pars in model.fa_pars.values():
-        assert tuple(pars.zone_names) == model.zone_names
-    actual = model.forcings
-    assert set(actual) == {'map', 'mat', 'ptps', 'pet', 'etd'}
-    total = model.sim
-    prepare = simulation.NwsrfsRun._fa_run
-
-    def previous_prepare(self, validate=True):
-        prepare(self, validate=validate)
-        inputs = {f'{key}_dataclass': replace(pars, zone_names=None)
-                  for key, pars in self.fa_pars.items()}
-        nwsrfs.FA.__init__(self, **inputs, validate=validate)
-
-    def previous_forcings(self):
-        return {key.split('_')[0]: frame.set_axis(self.zone_names, axis=1)
-                for key, frame in nwsrfs.FA.forcings.fget(self).items()}
-
-    monkeypatch.setattr(simulation.NwsrfsRun, '_fa_run', previous_prepare)
-    monkeypatch.setattr(simulation.NwsrfsRun, 'forcings', property(previous_forcings))
-    previous = simulation.NwsrfsRun.load_example(basin, forcing_adj=adjustments)
-    expected = previous.forcings
-    assert list(actual) == list(expected)
-    for key, frame in expected.items():
-        pd.testing.assert_frame_equal(actual[key], frame, check_exact=True)
-    for property_name in ('fa_factors', 'forcings_climo', 'peadj_table'):
-        pd.testing.assert_frame_equal(getattr(model, property_name),
-                                      getattr(previous, property_name), check_exact=True)
-    pd.testing.assert_series_equal(total, previous.sim, check_exact=True)

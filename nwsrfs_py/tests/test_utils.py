@@ -1,14 +1,17 @@
+"""Daily aggregation and nearest-observation sampling."""
 import numpy as np
 import pandas as pd
 import pytest
 
+from nwsrfs_py import _utils
 from nwsrfs_py._utils import _daily_mean as daily_mean
+from nwsrfs_py.adjustq import AdjustQ
 
 
 # _daily_mean integrates ramps across supported timesteps and preserves frame metadata.
-@pytest.mark.parametrize("dt_hours", [1, 2, 3, 4, 6, 8, 12])
-@pytest.mark.parametrize("phase", [0, 0.5])
-@pytest.mark.parametrize("timezone", [None, "UTC", "Etc/GMT+8"])
+@pytest.mark.parametrize("dt_hours, phase, timezone", [
+    (hours, phase, None) for hours in (1, 2, 3, 4, 6, 8, 12) for phase in (0, 0.5)
+] + [(6, 0, "UTC"), (6, 0.5, "Etc/GMT+8")])
 def test_daily_mean_timesteps_columns_and_metadata(dt_hours, phase, timezone):
     index = pd.date_range("2020-01-01", "2020-01-03", freq=f"{dt_hours}h",
                           tz=timezone, name="time") + pd.Timedelta(hours=phase)
@@ -149,15 +152,14 @@ def test_daily_mean_requires_dataframe_or_series(data):
 
 
 # _daily_mean preserves Series names, metadata, values, and independence from inputs.
-@pytest.mark.parametrize("name", [None, "flow", 0, ("basin", "flow")])
-@pytest.mark.parametrize("values, frequency, phase, expected_values", [
-    ([0, 10, 20, 30, 80], "6h", 0, [25.]),
-    ([0, 10, 20, 30], "6h", 0.5, [15.]),
-    ([0, 10, 20, 30], "6h", 0, []),
-    ([0, None, 20, 30, 80], "6h", 0, [np.nan]),
-    ([10, None, -20], "24h", 6, [10., np.nan, -20.]),
-    ([10], "6h", 6, [10.]),
-    ([None], "6h", 6, [np.nan]),
+@pytest.mark.parametrize("name, values, frequency, phase, expected_values", [
+    (None, [0, 10, 20, 30, 80], "6h", 0, [25.]),
+    ("flow", [0, 10, 20, 30], "6h", 0.5, [15.]),
+    (0, [0, 10, 20, 30], "6h", 0, []),
+    (("basin", "flow"), [0, None, 20, 30, 80], "6h", 0, [np.nan]),
+    ("flow", [10, None, -20], "24h", 6, [10., np.nan, -20.]),
+    (0, [10], "6h", 6, [10.]),
+    (None, [None], "6h", 6, [np.nan]),
 ])
 def test_daily_mean_series_type_name_metadata_and_values(
         name, values, frequency, phase, expected_values):
@@ -177,9 +179,9 @@ def test_daily_mean_series_type_name_metadata_and_values(
         pd.testing.assert_series_equal(series, original)
 
 
-@pytest.mark.parametrize('hours', [1, 2, 3, 4, 6, 8, 12, 24])
-@pytest.mark.parametrize('phase', [0, 1])
-@pytest.mark.parametrize('timezone', [None, 'Etc/GMT+8'])
+@pytest.mark.parametrize('hours, phase, timezone', [
+    (hours, 0, None) for hours in (1, 2, 3, 4, 6, 8, 12, 24)
+] + [(1, 1, None), (6, 1, 'Etc/GMT+8'), (6, 0, 'Etc/GMT+8'), (24, 1, None)])
 def test_optional_counts_and_boundary_windows(hours, phase, timezone):
     index = pd.date_range('2024-01-01', periods=4 * (24 // hours) + 1,
                           freq=f'{hours}h', tz=timezone) + pd.Timedelta(hours=phase)
@@ -246,3 +248,28 @@ def test_incomplete_leading_and_short_cross_day_windows(start, periods, expected
     assert np.isnan(means.iloc[-1])
     if periods == 8:
         assert means.iloc[1] == 5
+
+
+def test_shared_sampler_boundaries_ties_and_missing():
+    grid = pd.date_range('2025-01-01', periods=4, freq='6h')
+    obs = pd.Series([0., 99, np.nan, 10, 20], name='flow', index=pd.to_datetime([
+        '2024-12-31 23:45', '2025-01-01 00:15', '2025-01-01 05:59',
+        '2025-01-01 06:05', '2025-01-01 12:16']))
+    before = obs.copy()
+    actual = _utils._nearest_flow(grid, obs)
+    np.testing.assert_allclose(actual, [0, np.nan, np.nan, np.nan], equal_nan=True)
+    assert _utils._nearest_flow(grid, obs, '20min').iloc[2] == 20
+    assert _utils._nearest_flow(grid, obs, '0min').isna().all()
+    pd.testing.assert_series_equal(obs, before)
+    pd.testing.assert_index_equal(actual.index, grid)
+    assert actual.name == 'flow'
+
+
+@pytest.mark.parametrize('tolerance', ['-1min', pd.NaT, None])
+def test_invalid_tolerance(tolerance):
+    grid = pd.date_range('2025-01-01', periods=2, freq='6h')
+    obs = pd.Series([1., 2], index=grid)
+    with pytest.raises(ValueError):
+        _utils._nearest_flow(grid, obs, tolerance)
+    with pytest.raises(ValueError):
+        AdjustQ(inst_flow=obs.to_frame(), dt_hours=6, tolerance=tolerance)

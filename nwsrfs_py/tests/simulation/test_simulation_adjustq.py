@@ -1,4 +1,5 @@
 import copy
+from contextlib import nullcontext
 from itertools import product
 import shutil
 
@@ -107,17 +108,24 @@ def test_load_and_adjustq_without_daily_observations(request, tmp_path, basin, w
 def test_adjustq_source_selection(nrkw1_model, daily, inst, sim):
     """Every nonempty selection matches standalone AdjustQ with those sources."""
     model = nrkw1_model
-    expected = AdjustQ(
-        daily_flow=model.daily_flow if daily else None,
-        inst_flow=model.inst_flow if inst else None,
-        nwsrfs_sim=model.sim.to_frame() if sim else None,
-        dt_hours=None if sim else model.dt_hours,
-    ).adjustq
+    # Instantaneous observations alone leave gaps in the bundled record.
+    gaps = inst and not (daily or sim)
+    expected_warning = pytest.warns(UserWarning, match="contains 762 missing timestep")
+    with expected_warning if gaps else nullcontext() as caught:
+        expected = AdjustQ(
+            daily_flow=model.daily_flow if daily else None,
+            inst_flow=model.inst_flow if inst else None,
+            nwsrfs_sim=model.sim.to_frame() if sim else None,
+            dt_hours=None if sim else model.dt_hours,
+        ).adjustq
 
-    actual = model.adjustq(
-        include_daily_flow=daily, include_inst_flow=inst, include_sim=sim,
-    )
+        actual = model.adjustq(
+            include_daily_flow=daily, include_inst_flow=inst, include_sim=sim,
+        )
 
+    if gaps:
+        assert len(caught) == 2
+        assert actual.isna().sum() == 762
     pd.testing.assert_series_equal(actual, expected)
 
 

@@ -2,9 +2,6 @@
 
 import copy
 
-import matplotlib
-
-matplotlib.use("Agg")
 import matplotlib.dates as mdates
 import matplotlib.pyplot as plt
 from matplotlib.colors import to_rgba_array
@@ -21,34 +18,10 @@ from nwsrfs_py._plotting.stack_prepare import (
 )
 
 
-@pytest.fixture(autouse=True)
-def close_figures():
-    """Close figures opened during a plotting test.
-
-    Yields
-    ------
-    None
-        Control to the test before cleanup.
-    """
-    yield
-    plt.close("all")
 
 
 def _runoff_sources(index, impervious, primary):
-    """Construct interval-total sources with hand-calculable runoff components.
-
-    Parameters
-    ----------
-    index : pandas.DatetimeIndex
-        Interval-end timestamps.
-    impervious, primary : array-like
-        Native impervious and primary baseflow depths for one zone.
-
-    Returns
-    -------
-    list of tuple
-        The six (source, frame) pairs using zero for the other components.
-    """
+    """Construct interval-total sources with hand-calculable runoff components."""
     components = {"roimp": impervious, "bfp": primary}
     return [
         (_Source(key, None, label=key, units="mm", temporal="interval_total",
@@ -59,32 +32,14 @@ def _runoff_sources(index, impervious, primary):
 
 
 def _top_at(artist, timestamp):
-    """Read the upper polygon edge at a sampled coordinate.
-
-    Parameters
-    ----------
-    artist : matplotlib.collections.Collection
-        One layer of the rendered stack.
-    timestamp : pandas.Timestamp
-        Sampled x-coordinate.
-
-    Returns
-    -------
-    float
-        Highest vertex at the coordinate in display units.
-    """
+    """Read the upper polygon edge at a sampled coordinate."""
     x = mdates.date2num(timestamp)
     return max(y for path in artist.get_paths()
                for date, y in path.vertices if date == x)
 
 
 def test_runoff_cycle_normalizes_summaries_and_preserves_zero_totals():
-    """Calculate the ratio of seasonal component means and preserve known zeros.
-
-    Returns
-    -------
-    None
-    """
+    """Calculate the ratio of seasonal component means and preserve known zeros."""
     dates = pd.date_range("2000-10-01 06:00", periods=8, freq="6h").append(
         pd.date_range("2001-10-01 06:00", periods=4, freq="6h"))
     resolved = _runoff_sources(dates, [1] * 4 + [0] * 4 + [9] * 4,
@@ -112,12 +67,7 @@ def test_runoff_cycle_normalizes_summaries_and_preserves_zero_totals():
 
 
 def test_runoff_coverage_is_joint_before_aggregation():
-    """Exclude disjoint component samples even when each meets coverage alone.
-
-    Returns
-    -------
-    None
-    """
+    """Exclude disjoint component samples even when each meets coverage alone."""
     dates = pd.date_range("2020-01-01 06:00", periods=4, freq="6h")
     resolved = _runoff_sources(dates, [np.nan, 99, 2, 3], [99, np.nan, 4, 5])
     end = pd.Timestamp("2020-01-01")
@@ -133,17 +83,7 @@ def test_runoff_coverage_is_joint_before_aggregation():
 
 
 def test_runoff_stacks_use_zone_keys_and_plot_converted_depths(nrkw1_model):
-    """Compare stack heights with native runoff for both caller-owned panels.
-
-    Parameters
-    ----------
-    nrkw1_model : NwsrfsRun
-        Two-zone bundled run with registered SAC runoff states.
-
-    Returns
-    -------
-    None
-    """
+    """Compare stack heights with native runoff for both caller-owned panels."""
     run = nrkw1_model
     first, second = run.zone_names
     fig, (left, right, other) = plt.subplots(1, 3, sharex=True)
@@ -185,17 +125,7 @@ def test_runoff_stacks_use_zone_keys_and_plot_converted_depths(nrkw1_model):
 
 
 def test_normalized_runoff_seasonal_stack(nrkw1_model):
-    """Check the daily runoff stack and reject other seasonal cycles.
-
-    Parameters
-    ----------
-    nrkw1_model : NwsrfsRun
-        Bundled run supplying a complete reference period for seasonal summaries.
-
-    Returns
-    -------
-    None
-    """
+    """Check the daily runoff stack and reject other seasonal cycles."""
     _, ax = plt.subplots()
     run = nrkw1_model
     for cycle in ("month", "timestep"):
@@ -214,19 +144,7 @@ def test_normalized_runoff_seasonal_stack(nrkw1_model):
     ("lzfsc", "lzfsm"), ("lzfpc", "lzfpm"),
 ])
 def test_storage_uses_explicit_same_zone_capacity(nrkw1_model, state, capacity):
-    """Check both storage layers against the matching zone and capacity.
-
-    Parameters
-    ----------
-    nrkw1_model : NwsrfsRun
-        Bundled run with SAC parameters and states for two zones.
-    state, capacity : str
-        Independently specified storage state and its SAC capacity parameter.
-
-    Returns
-    -------
-    None
-    """
+    """Check both storage layers against the matching zone and capacity."""
     run = copy.copy(nrkw1_model)
     run.pars = run.pars.iloc[::-1]
     first, second = run.zone_names
@@ -246,12 +164,7 @@ def test_storage_uses_explicit_same_zone_capacity(nrkw1_model, state, capacity):
 
 
 def test_storage_retains_raw_roundoff_and_masks_missing_values():
-    """Snap small positive and negative roundoff only in the displayed layers.
-
-    Returns
-    -------
-    None
-    """
+    """Snap small positive and negative roundoff only in the displayed layers."""
     source = _Source("uztwc", None, label="uztwc", units="mm", temporal="state",
                      timestamp="interval_end", reducer="mean")
     dates = pd.date_range("2020-01-01", periods=5)
@@ -269,21 +182,7 @@ def test_storage_retains_raw_roundoff_and_masks_missing_values():
 
 @pytest.mark.parametrize("depth", [-0.001, 100.001, 110.0])
 def test_storage_rejects_material_violations_before_drawing(nrkw1_model, monkeypatch, depth):
-    """Fail the entire rendering request when one selected zone is out of range.
-
-    Parameters
-    ----------
-    nrkw1_model : NwsrfsRun
-        Bundled model used for capacity lookup and panel destinations.
-    monkeypatch : pytest.MonkeyPatch
-        Fixture replacing the registered storage values for the test.
-    depth : float
-        Materially negative or above-capacity storage to reject.
-
-    Returns
-    -------
-    None
-    """
+    """Fail the entire rendering request when one selected zone is out of range."""
     run = copy.copy(nrkw1_model)
     first, second = run.zone_names
     table = run.pars.copy()
@@ -303,19 +202,7 @@ def test_storage_rejects_material_violations_before_drawing(nrkw1_model, monkeyp
 
 @pytest.mark.parametrize("capacity", [None, 0.0, -1.0, np.inf])
 def test_storage_rejects_missing_or_invalid_capacity(nrkw1_model, capacity):
-    """Reject missing, nonpositive, and nonfinite SAC capacity parameters.
-
-    Parameters
-    ----------
-    nrkw1_model : NwsrfsRun
-        Bundled model with an identifiable zone capacity to perturb.
-    capacity : float or None
-        Invalid capacity, or None to remove the capacity row.
-
-    Returns
-    -------
-    None
-    """
+    """Reject missing, nonpositive, and nonfinite SAC capacity parameters."""
     run = copy.copy(nrkw1_model)
     zone = run.zone_names[0]
     table = run.pars.copy()
@@ -334,17 +221,7 @@ def test_storage_rejects_missing_or_invalid_capacity(nrkw1_model, capacity):
 
 
 def test_storage_seasonal_reuses_single_supplied_axes(nrkw1_model):
-    """Check daily percentage display and rejection of other cycles.
-
-    Parameters
-    ----------
-    nrkw1_model : NwsrfsRun
-        Bundled model supplying seasonal storage values.
-
-    Returns
-    -------
-    None
-    """
+    """Check daily percentage display and rejection of other cycles."""
     _, ax = plt.subplots()
     run = nrkw1_model
     zone = run.zone_names[-1]

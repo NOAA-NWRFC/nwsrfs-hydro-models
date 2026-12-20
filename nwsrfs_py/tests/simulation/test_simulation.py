@@ -106,6 +106,29 @@ def sfln2_fa_baseline():
     return fac.rename(columns=lambda name: name.removesuffix('_fac'))
 
 
+# Mean and peak discharge (cfs) from the bundled default runs before consolidation.
+# These complement the full shifted-flow reference series for NRKW1 and SFLN2.
+FLOW_SUMMARIES = {
+    'NRKW1': (3590.294156, 49823.085937),
+    'SFLN2': (141.327819, 1720.560075),
+    'DSBT2': (41.505350, 11839.693359),
+    'FSSO3': (2593.487433, 89009.270325),
+    'WCHW1': (1111.720974, 37455.804977),
+    'WGCM8': (2843.386809, 29196.033203),
+    'SAKW1': (4388.178602, 116008.604839),
+    'SNAI1': (4645.761882, 45366.917887),
+}
+
+
+def assert_forcing_labels(model):
+    for pars in model.fa_pars.values():
+        assert tuple(pars.zone_names) == model.zone_names
+    forcings = model.forcings
+    assert set(forcings) == {'map', 'mat', 'ptps', 'pet', 'etd'}
+    for frame in forcings.values():
+        assert tuple(frame.columns) == model.zone_names
+
+
 # Check that each bundled example selects its expected model components and hydrograph,
 # propagates its timestep, and returns finite flow aligned with the forcing dates.
 @pytest.mark.parametrize(
@@ -133,10 +156,21 @@ def test_example_configuration(request, lid, dt_hours, n_zones, uh_type,
     assert components == local_components | extra_components
     assert model.dt_hours == dt_hours
     assert (model.dates[1:] - model.dates[:-1] == pd.Timedelta(hours=dt_hours)).all()
-    assert model.sim.index.equals(model.dates)
-    assert len(model.sim) > 0
-    assert np.isfinite(model.sim).all()
+    flow = model.sim
+    assert flow.index.equals(model.dates)
+    assert np.isfinite(flow).all()
+    np.testing.assert_allclose([flow.mean(), flow.max()], FLOW_SUMMARIES[lid], rtol=1e-5)
+    if model.lagk_pars is not None:
+        assert tuple(model.lagk_pars.reach_names) == model.upflow_names
+        assert tuple(model.lagk_route.columns) == model.upflow_names
+        for frame in model.lagk_states.values():
+            assert tuple(frame.columns) == model.upflow_names
+    if model.rsnwelev_pars is not None:
+        assert tuple(model.rsnwelev_pars.zone_names) == model.zone_names
+        assert tuple(model.forcing_ptps.columns) == model.zone_names
+        assert tuple(model.area_elev_table.columns) == model.zone_names
     if n_zones:
+        assert_forcing_labels(model)
         expected_uh = nwsrfs.GammaUh if uh_type == 'gamma' else nwsrfs.OrdinatesUh
         assert isinstance(model._uh, expected_uh)
         assert model.sacsnow_pars.dt_seconds == dt_hours * 3600
@@ -156,6 +190,7 @@ def test_fa(sfln2_model,sfln2_fa_baseline):
     pd.testing.assert_frame_equal(sfln2_model_fa, sfln2_fa_baseline, check_dtype=True, atol=1e-4)
 
 def test_nofa(nrkw1_nofa_model):
+    assert_forcing_labels(nrkw1_nofa_model)
 
     nofa_compare = pd.Series({'map':1.0,'mat':0.0,'pet':1.0,'ptps':1.0}).to_frame()
 
@@ -163,6 +198,7 @@ def test_nofa(nrkw1_nofa_model):
     pd.testing.assert_frame_equal(nofa_compare, nofa_return, check_dtype=True, atol=1e-5)
 
 def test_nomatpet(sfln2_nomatpet_model,sfln2_fa_baseline):
+    assert_forcing_labels(sfln2_nomatpet_model)
 
     nofa_compare = pd.Series({'mat':0.0,'pet':1.0}).to_frame()
 
@@ -196,10 +232,10 @@ def test_nrkw1_sim(nrkw1_shifted_model,nrkw1_sim_baseline):
     #Check for compiler drift
     pd.testing.assert_frame_equal(
         nrkw1_shifted_model.sim.to_frame(),
-        nrkw1_sim_baseline.rename('sqin').to_frame(), 
+        nrkw1_sim_baseline.rename('sqin').to_frame(),
         check_names=False
     )
- 
+
 def test_sfln2_sim(sfln2_shifted_model,sfln2_sim_baseline):
 
     #The historical baseline averages the final incomplete day. Daily means now

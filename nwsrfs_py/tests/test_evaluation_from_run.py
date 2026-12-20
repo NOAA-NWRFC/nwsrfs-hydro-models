@@ -164,7 +164,8 @@ def test_invalid_options(kwargs):
 def test_adjustq_grid_phase_and_daily_timestamp_validation():
     run = make_run()
     run.sim.index += pd.Timedelta(hours=1)
-    result = Evaluation.from_run(run, "adjustq")
+    with pytest.warns(UserWarning, match="contains 1 missing timestep"):
+        result = Evaluation.from_run(run, "adjustq")
     pd.testing.assert_index_equal(result.data.index, run.sim.index.as_unit("ns"))
     run = make_run()
     run.daily_flow.index += pd.Timedelta(hours=1)
@@ -180,9 +181,9 @@ def test_short_daily_grid_returns_empty_evaluator():
     assert result.evaluate().loc["all", "n"] == 0
 
 
-@pytest.mark.parametrize("source", ["daily_flow", "inst_flow", "adjustq"])
-def test_real_run_convenience_method(nrkw1_model, source):
-    evaluation = nrkw1_model.evaluation(observations=source)
+@pytest.mark.parametrize("nrkw1_evaluation", ["daily_flow", "inst_flow", "adjustq"], indirect=True)
+def test_real_run_convenience_method(nrkw1_model, nrkw1_evaluation):
+    source, evaluation = nrkw1_evaluation
     assert isinstance(evaluation, Evaluation)
     assert evaluation.data.columns.tolist() == ["observed", "simulated"]
     result = evaluation.evaluate("water_year", ["nse", "kge"])

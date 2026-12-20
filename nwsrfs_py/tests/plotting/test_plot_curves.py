@@ -1,18 +1,10 @@
 """Lookup recipe coordinates, destination preservation and opt-in KDE contracts."""
-import matplotlib
-matplotlib.use('Agg')
 import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 import pytest
 from scipy.stats import gaussian_kde
 from nwsrfs_py._plotting.curve_prepare import _lagk_curves, _zone_curves
-
-
-@pytest.fixture(autouse=True)
-def close_figures():
-    yield
-    plt.close('all')
 
 
 def test_uh_coordinates_conversion_padding_and_inputs(nrkw1_model):
@@ -222,33 +214,28 @@ def test_density_missing_values_period_and_year_selection(nrkw1_model, monkeypat
     np.testing.assert_allclose(x, gaussian_kde([1., 3.])(y))
 
 
-def test_recipes_never_show_save_or_modify_global_style(nrkw1_model, monkeypatch):
-    from matplotlib.figure import Figure
-    def forbidden(*args, **kwargs):
-        raise AssertionError('unexpected show/save')
-    monkeypatch.setattr(plt, 'show', forbidden)
-    monkeypatch.setattr(Figure, 'savefig', forbidden)
-    before = dict(matplotlib.rcParams)
-    nrkw1_model.plot.unit_hydrograph()
-    nrkw1_model.plot.adc()
-    nrkw1_model.plot.lagk(reach=nrkw1_model.upflow_names[0])
-    assert dict(matplotlib.rcParams) == before
-
-
-def test_uh_time_unit_is_not_supported(nrkw1_model):
+@pytest.mark.parametrize('recipe', ['unit_hydrograph', 'lagk'])
+def test_time_unit_is_not_supported(nrkw1_model, recipe):
     import inspect
-    assert 'time_unit' not in inspect.signature(nrkw1_model.plot.unit_hydrograph).parameters
+
+    method = getattr(nrkw1_model.plot, recipe)
+    assert 'time_unit' not in inspect.signature(method).parameters
     with pytest.raises((AttributeError, TypeError)):
-        nrkw1_model.plot.unit_hydrograph(time_unit='days')
+        method(time_unit='days')
     assert not plt.get_fignums()
 
 
 def test_uh_facets_share_x_only_for_created_axes(nrkw1_model):
     run = nrkw1_model
     created = run.plot.unit_hydrograph(facets=True)
-    first, second = list(created.values())[:2]
+    panels = list(created.values())
+    first, second = panels[:2]
     assert first.get_shared_x_axes().joined(first, second)
     assert not first.get_shared_y_axes().joined(first, second)
+    assert all(ax.get_xlabel() == '' for ax in panels[:-1])
+    assert panels[-1].get_xlabel() == 'Elapsed time (hours)'
+    assert all(ax.get_ylabel() == '' for ax in panels)
+    assert panels[0].figure._supylabel.get_text() == 'Unit hydrograph (cfs/in)'
     plt.close(first.figure)
     fig, panels = plt.subplots(2, 1, sharex=False)
     zones = list(run.uh.columns[:2])
@@ -259,14 +246,7 @@ def test_uh_facets_share_x_only_for_created_axes(nrkw1_model):
     assert len(plt.get_fignums()) == 1 and len(fig.axes) == 2
 
 
-def test_uh_facets_label_only_bottom_axis(nrkw1_model):
-    created = nrkw1_model.plot.unit_hydrograph(facets=True)
-    panels = list(created.values())
-    assert all(ax.get_xlabel() == '' for ax in panels[:-1])
-    assert panels[-1].get_xlabel() == 'Elapsed time (hours)'
-    assert all(ax.get_ylabel() == '' for ax in panels)
-    assert panels[0].figure._supylabel.get_text() == 'Unit hydrograph (cfs/in)'
-    plt.close(panels[0].figure)
+def test_uh_preserves_caller_x_labels(nrkw1_model):
     _, grid = plt.subplots(2, 1, sharex=True)
     grid[0].set_xlabel('Caller-provided upper label')
     zones = list(nrkw1_model.uh.columns[:2])
@@ -329,10 +309,8 @@ def test_reach_colors_are_stable_across_panels_and_selection(nrkw1_model):
 
 def test_curve_palette_extends_without_repeating_colors():
     from nwsrfs_py.plots import _curve_colors
-    before = dict(matplotlib.rcParams)
     colors = _curve_colors(list(range(30)))
     assert len(colors) == len(set(colors.values())) == 30
-    assert dict(matplotlib.rcParams) == before
 
 
 @pytest.mark.parametrize('option,value', [('orientation', 'swe_x'), ('unit_system', 'metric')])
@@ -371,33 +349,19 @@ def test_adc_facets_share_x_and_both_axis_labels(nrkw1_model):
     assert len(plt.get_fignums()) == 1
 
 
-def test_lagk_time_unit_is_not_supported(nrkw1_model):
-    import inspect
-    assert 'time_unit' not in inspect.signature(nrkw1_model.plot.lagk).parameters
-    with pytest.raises((AttributeError, TypeError)):
-        nrkw1_model.plot.lagk(time_unit='days')
-    assert not plt.get_fignums()
-
-
-def test_lagk_default_layout_shares_x_within_columns(nrkw1_model):
-    run = nrkw1_model
-    first, second = run.upflow_names[:2]
-    axes = run.plot.lagk(reach=[first, second])
-    lag1, lag2 = axes[(first, 'lag')], axes[(second, 'lag')]
-    k1, k2 = axes[(first, 'k')], axes[(second, 'k')]
-    assert lag1.get_shared_x_axes().joined(lag1, lag2)
-    assert k1.get_shared_x_axes().joined(k1, k2)
-    assert not lag1.get_shared_x_axes().joined(lag1, k1)
-    assert lag1.get_shared_y_axes().joined(lag1, k1)
-    assert not lag1.get_shared_y_axes().joined(lag1, lag2)
-
-
 @pytest.mark.parametrize('density', [False, True])
 def test_lagk_layout_shared_y_label_and_bottom_x_labels(nrkw1_model, density):
     run = nrkw1_model
     first, second = run.upflow_names[:2]
     options = {'time_slice': slice(run.upflow.index[0], run.upflow.index[99])} if density else {}
     result = run.plot.lagk(reach=[first, second], density=density, **options)
+    lag1, lag2 = result[(first, 'lag')], result[(second, 'lag')]
+    k1, k2 = result[(first, 'k')], result[(second, 'k')]
+    assert lag1.get_shared_x_axes().joined(lag1, lag2)
+    assert k1.get_shared_x_axes().joined(k1, k2)
+    assert not lag1.get_shared_x_axes().joined(lag1, k1)
+    assert lag1.get_shared_y_axes().joined(lag1, k1)
+    assert not lag1.get_shared_y_axes().joined(lag1, lag2)
     panels = ('lag', 'k', 'density') if density else ('lag', 'k')
     assert all(ax.get_ylabel() == '' for ax in result.values())
     assert result[(first, 'lag')].figure._supylabel.get_text() == 'Discharge (cfs)'

@@ -49,3 +49,13 @@ def sakw1_model():
 @pytest.fixture(scope="session")
 def snai1_model():
     return simulation.NwsrfsRun.load_example('SNAI1')
+
+
+@pytest.fixture(scope="session")
+def nrkw1_evaluation(request, nrkw1_model):
+    """Share aligned pairs across read-only evaluation and plotting tests."""
+    source = request.param
+    if source == "adjustq":
+        with pytest.warns(UserWarning, match="contains 1 missing timestep"):
+            return source, nrkw1_model.evaluation(observations=source)
+    return source, nrkw1_model.evaluation(observations=source)

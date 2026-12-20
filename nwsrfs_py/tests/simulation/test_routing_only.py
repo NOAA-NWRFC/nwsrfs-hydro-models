@@ -15,7 +15,7 @@ from nwsrfs_py.simulation import NwsrfsRun
 # and daily observations.
 @pytest.fixture
 def routing_dir(tmp_path):
-    source = Path(__file__).parents[1] / 'nwsrfs_py/data/NRKW1'
+    source = Path(__file__).parents[2] / 'nwsrfs_py/data/NRKW1'
     results = tmp_path / 'results_test'
     results.mkdir()
     pars = pd.read_csv(source / 'results_por_02/pars_optimal.csv')

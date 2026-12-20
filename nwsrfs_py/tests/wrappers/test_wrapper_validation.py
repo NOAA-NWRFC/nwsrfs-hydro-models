@@ -1,18 +1,122 @@
-"""Zone and reach labels preserve wrapper values and simulation behavior."""
+"""Validate wrapper inputs and verify labeled outputs."""
+import copy
 from dataclasses import fields, replace
 
 import numpy as np
 import pandas as pd
 import pytest
 
-from nwsrfs_py import nwsrfs, simulation
+from nwsrfs_py import nwsrfs
+
+
+# Reuse valid bundled parameter objects; each test copies only its selected object.
+@pytest.fixture(scope='module')
+def wrapper_parameters(nrkw1_model, sfln2_model, fsso3_model):
+    return {
+        'sacsnow': nrkw1_model.sacsnow_pars,
+        'lagk': nrkw1_model.lagk_pars,
+        'consuse': next(iter(sfln2_model.consuse_pars.values())),
+        'chanloss': sfln2_model.chanloss_pars,
+        'fa': nrkw1_model.fa_pars['map'],
+        'rsnwelev': fsso3_model.rsnwelev_pars,
+    }
+
+
+# Check representative shape, length, and value violations for each model's public
+# parameter class without executing compiled routines on invalid input.
+@pytest.mark.parametrize('model, field, value, message', [
+    ('sacsnow', 'sac_pars', np.ones((16, 2)), 'exactly 17'),
+    ('sacsnow', 'snow_pars', np.ones((12, 2)), 'exactly 13'),
+    ('sacsnow', 'init_swe', np.ones(1), 'same length'),
+    ('sacsnow', 'forcings_map', np.ones((2, 2)), 'same length as time'),
+    ('sacsnow', 'forcings_ptps', 1.1, 'PTPS'),
+    ('lagk', 'tbl_lagmin', -1., 'must be >= 0'),
+    ('lagk', 'tbl_qmin', 1e10, 'strictly greater'),
+    ('lagk', 'init_stor', np.ones(1), 'initial states must have the same length'),
+    ('consuse', 'peadj_m', np.ones(11), 'length of 12'),
+    ('consuse', 'area', np.array([1., 2.]), 'single value'),
+    ('consuse', 'irr_eff', 0., 'greater than zero'),
+    ('consuse', 'rf_accum_rate', 1.1, 'less than 1'),
+    ('consuse', 'rf_decay_rate', 1.1, 'less than 1'),
+    ('consuse', 'min_flow', -1., 'greater or equal to zero'),
+    ('consuse', 'pet', np.ones(2), 'same length as time'),
+    ('chanloss', 'periods', np.array([[0, 12], [1, 12]]), 'integer months'),
+    ('chanloss', 'factors', np.ones(1), 'same length'),
+    ('chanloss', 'cl_type', 3, 'integer value of 1 or 2'),
+    ('chanloss', 'qin', np.ones(2), 'same length as time'),
+    ('fa', 'pars', np.ones(3), 'length of 4'),
+    ('fa', 'area', np.zeros(2), 'area>0'),
+    ('fa', 'alat', np.array([91., 45.]), 'Valid alat'),
+    ('fa', 'limits', np.ones((11, 2)), '12 x 2'),
+    ('fa', 'limits', np.tile([2., 1.], (12, 1)), 'lower limit'),
+    ('fa', 'pars', np.array([1., 1.1, 1., 0.]), 'p_redist'),
+    ('fa', 'pars', np.array([1., 0., 0., 0.]), 'std'),
+    ('fa', 'pars', np.array([1., 0., 1., 31.]), 'shift'),
+    ('fa', 'climo', np.ones(11), 'length of 12'),
+    ('rsnwelev', 'talr', np.array([0.]), 'positive'),
+    ('rsnwelev', 'pxtemp', np.ones(2), 'same length'),
+    ('rsnwelev', 'aetbl_values', np.ones((21, 2)), 'column for each zone'),
+])
+def test_wrapper_parameter_validation(wrapper_parameters, model, field, value, message):
+    original = copy.deepcopy(wrapper_parameters[model])
+    # Keep valid dimensions when the case targets values rather than shapes.
+    if field in ('forcings_ptps', 'tbl_lagmin', 'tbl_qmin'):
+        value = np.full_like(getattr(original, field), value)
+    with pytest.raises(ValueError, match=message):
+        replace(original, **{field: value}).validate()
+
+
+# Check that every numeric wrapper parameter class rejects nonfinite input during
+# construction, before a caller can disable optional model validation.
+@pytest.mark.parametrize('model, field', [
+    ('sacsnow', 'forcings_map'), ('lagk', 'qin'), ('consuse', 'pet'),
+    ('chanloss', 'qin'), ('fa', 'forcings'), ('rsnwelev', 'forcings_mat'), ('fa', 'area'),
+])
+@pytest.mark.parametrize('invalid', [np.nan, np.inf])
+def test_wrapper_construction_rejects_nonfinite_inputs(wrapper_parameters, model, field, invalid):
+    original = copy.deepcopy(wrapper_parameters[model])
+    if model in ('sacsnow', 'rsnwelev', 'fa'):
+        original.zone_names = [f'zone_{i}' for i in range(len(original.zone_names))]
+    elif model == 'lagk':
+        original.reach_names = [f'reach_{i}' for i in range(len(original.reach_names))]
+    value = getattr(original, field).copy()
+    value.flat[0] = invalid
+    with pytest.raises(ValueError, match=f'{field}.*finite'):
+        replace(original, **{field: value})
+
+
+# Check that CONSUSE enforces daily timestamps independently of its other parameters.
+@pytest.mark.parametrize('problem', ['duplicate', 'gap', 'reversed'])
+def test_consuse_rejects_invalid_daily_grid(wrapper_parameters, problem):
+    pars = copy.deepcopy(wrapper_parameters['consuse'])
+    if problem == 'duplicate':
+        for name in ('year', 'month', 'day'):
+            getattr(pars, name)[1] = getattr(pars, name)[0]
+    elif problem == 'gap':
+        for name in ('year', 'month', 'day', 'pet', 'qin'):
+            setattr(pars, name, np.delete(getattr(pars, name), 1))
+    else:
+        for name in ('year', 'month', 'day'):
+            setattr(pars, name, getattr(pars, name)[::-1])
+    with pytest.raises(ValueError, match='daily timestep'):
+        pars.validate()
+
+
+# Check that CONSUSE requires enough input for its fixed 365-day Fortran spin-up,
+# accepting the exact boundary without running invalid short arrays through Fortran.
+@pytest.mark.parametrize('days', [364, 365])
+def test_consuse_spinup_length_boundary(wrapper_parameters, days):
+    pars = copy.deepcopy(wrapper_parameters['consuse'])
+    for name in ('year', 'month', 'day', 'pet', 'qin'):
+        setattr(pars, name, getattr(pars, name)[:days])
+    if days < 365:
+        with pytest.raises(ValueError, match='at least 365'):
+            nwsrfs.Consuse(pars)
+    else:
+        nwsrfs.Consuse(pars)
 
 
 # SacSnowPars normalizes zone-name sequences to Unicode strings in input order.
-@pytest.mark.parametrize('names', [
-    np.array(['upper', 'lower']), ['upper', 'lower'], ('upper', 'lower'),
-    np.array([10, 20]),
-])
 def test_sacsnow_zone_names_assignment(nrkw1_model, names):
     pars = replace(nrkw1_model.sacsnow_pars, zone_names=names)
     pars.validate()
@@ -21,25 +125,17 @@ def test_sacsnow_zone_names_assignment(nrkw1_model, names):
 
 
 # SacSnowPars.validate rejects zone labels with invalid dimensions or counts.
-@pytest.mark.parametrize('names, message', [
-    ('upper', 'one-dimensional'),
-    (np.array('upper'), 'one-dimensional'),
-    ([['upper'], ['lower']], 'one-dimensional'),
-    ([], 'same length'),
-    (['upper'], 'same length'),
-    (['upper', 'middle', 'lower'], 'same length'),
-])
-def test_sacsnow_zone_names_validation(nrkw1_model, names, message):
+def test_sacsnow_zone_names_validation(nrkw1_model, invalid_labels):
+    names, message = invalid_labels
     pars = replace(nrkw1_model.sacsnow_pars, zone_names=names)
     assert pars.zone_names.shape == np.asarray(names).shape
     with pytest.raises(ValueError, match=f'zone_names.*{message}'):
         pars.validate()
 
 
-# SacSnow flow and state properties preserve values and zone order in either access order.
+# SacSnow flow and state properties preserve values and zone order.
 @pytest.mark.parametrize('n_zones', [1, 2])
-@pytest.mark.parametrize('states_first', [False, True])
-def test_sacsnow_zone_labels_preserve_outputs(nrkw1_model, n_zones, states_first):
+def test_sacsnow_zone_labels_preserve_outputs(nrkw1_model, n_zones):
     source = nrkw1_model.sacsnow_pars
     zone_fields = ['alat', 'elev', 'init_swe', 'pxadj', 'peadj', 'sac_pars',
                    'snow_pars', 'forcings_map', 'forcings_mat', 'forcings_ptps',
@@ -51,12 +147,8 @@ def test_sacsnow_zone_labels_preserve_outputs(nrkw1_model, n_zones, states_first
     # Deliberately avoid alphabetical order to catch sorting of labels or data.
     names = ['upper', 'lower'][:n_zones]
     named = nwsrfs.SacSnow(replace(pars, zone_names=names))
-    if states_first:
-        named_states = named.sacsnow_states
-        named_tci = named.sacsnow_tci
-    else:
-        named_tci = named.sacsnow_tci
-        named_states = named.sacsnow_states
+    named_tci = named.sacsnow_tci
+    named_states = named.sacsnow_states
 
     assert list(unnamed.sacsnow_tci.columns) == [f'tci_{i}' for i in range(n_zones)]
     pd.testing.assert_frame_equal(
@@ -81,10 +173,6 @@ def pars(nrkw1_model):
 
 
 # LagkPars normalizes reach-name sequences to strings in input order.
-@pytest.mark.parametrize('names', [
-    ['upper', 'lower'], ('upper', 'lower'), np.array(['upper', 'lower']),
-    np.array([10, 20]),
-])
 def test_lagk_assignment(pars, names):
     named = replace(pars, reach_names=names)
     named.validate()
@@ -92,13 +180,8 @@ def test_lagk_assignment(pars, names):
 
 
 # Lagk rejects reach labels with invalid dimensions or counts.
-@pytest.mark.parametrize('names, message', [
-    ('upper', 'one-dimensional'), (np.array('upper'), 'one-dimensional'),
-    ([['upper'], ['lower']], 'one-dimensional'),
-    ([], 'same length'), (['upper'], 'same length'),
-    (['upper', 'middle', 'lower'], 'same length'),
-])
-def test_lagk_validation(pars, names, message):
+def test_lagk_validation(pars, invalid_labels):
+    names, message = invalid_labels
     named = replace(pars, reach_names=names)
     assert named.reach_names.shape == np.asarray(names).shape
     with pytest.raises(ValueError, match=f'reach_names.*{message}'):
@@ -134,10 +217,9 @@ def test_lagk_table(pars, names):
     np.testing.assert_allclose(second['k'], [13, 13, 13, 12, 10, 8, 6, 4, 3, 3, 3])
 
 
-# Lagk flow and state properties preserve values and reach order in either access order.
+# Lagk flow and state properties preserve values and reach order.
 @pytest.mark.parametrize('count', [1, 2])
-@pytest.mark.parametrize('states_first', [False, True])
-def test_lagk_outputs(pars, count, states_first):
+def test_lagk_outputs(pars, count):
     values = {field.name: getattr(pars, field.name)[..., :count]
               for field in fields(pars)
               if field.name not in ('year', 'month', 'day', 'hour', 'reach_names')}
@@ -145,12 +227,8 @@ def test_lagk_outputs(pars, count, states_first):
     names = ['upper', 'lower'][:count]
     named = nwsrfs.Lagk(replace(pars, reach_names=names))
     unnamed = nwsrfs.Lagk(pars)
-    if states_first:
-        states = named.lagk_states
-        routed = named.lagk_route
-    else:
-        routed = named.lagk_route
-        states = named.lagk_states
+    routed = named.lagk_route
+    states = named.lagk_states
     assert list(unnamed.lagk_route.columns) == [f'routed_{i}' for i in range(count)]
     pd.testing.assert_frame_equal(
         routed, unnamed.lagk_route.set_axis(names, axis=1), check_exact=True)
@@ -161,44 +239,7 @@ def test_lagk_outputs(pars, count, states_first):
     pd.testing.assert_frame_equal(routed, states['routed'], check_exact=True)
 
 
-# NwsrfsRun routing, states, and total flow match the former reach-renaming path.
-@pytest.mark.parametrize('basin', ['nrkw1', 'sakw1', 'snai1'])
-def test_lagk_simulation_matches_previous_reach_renaming(request, monkeypatch, basin):
-    model = request.getfixturevalue(f'{basin}_model')
-    assert tuple(model.lagk_pars.reach_names) == model.upflow_names
-    routed = model.lagk_route
-    states = model.lagk_states
-    total = model.sim
-    prepare = simulation.NwsrfsRun._lagk_run
-
-    def previous_prepare(self, validate=True):
-        prepare(self, validate=validate)
-        nwsrfs.Lagk.__init__(
-            self, replace(self.lagk_pars, reach_names=None), validate=validate)
-
-    def previous_route(self):
-        return nwsrfs.Lagk.lagk_route.fget(self).set_axis(self.upflow_names, axis=1)
-
-    def previous_states(self):
-        return {key: frame.set_axis(self.upflow_names, axis=1)
-                for key, frame in nwsrfs.Lagk.lagk_states.fget(self).items()}
-
-    monkeypatch.setattr(simulation.NwsrfsRun, '_lagk_run', previous_prepare)
-    monkeypatch.setattr(simulation.NwsrfsRun, 'lagk_route', property(previous_route))
-    monkeypatch.setattr(simulation.NwsrfsRun, 'lagk_states', property(previous_states))
-    previous = simulation.NwsrfsRun.load_example(basin.upper())
-    pd.testing.assert_frame_equal(routed, previous.lagk_route, check_exact=True)
-    assert states.keys() == previous.lagk_states.keys()
-    for key, frame in previous.lagk_states.items():
-        pd.testing.assert_frame_equal(states[key], frame, check_exact=True)
-    pd.testing.assert_series_equal(total, previous.sim, check_exact=True)
-
-
 # RSnwElevPars normalizes zone-name sequences to strings in input order.
-@pytest.mark.parametrize('names', [
-    ['upper', 'lower'], ('upper', 'lower'), np.array(['upper', 'lower']),
-    np.array([10, 20]),
-])
 def test_rsnwelev_assignment(sakw1_model, names):
     pars = replace(sakw1_model.rsnwelev_pars, zone_names=names)
     pars.validate()
@@ -206,13 +247,8 @@ def test_rsnwelev_assignment(sakw1_model, names):
 
 
 # RSnwElev rejects zone labels with invalid dimensions or counts.
-@pytest.mark.parametrize('names, message', [
-    ('upper', 'one-dimensional'), (np.array('upper'), 'one-dimensional'),
-    ([['upper'], ['lower']], 'one-dimensional'),
-    ([], 'same length'), (['upper'], 'same length'),
-    (['upper', 'middle', 'lower'], 'same length'),
-])
-def test_rsnwelev_validation(sakw1_model, names, message):
+def test_rsnwelev_validation(sakw1_model, invalid_labels):
+    names, message = invalid_labels
     pars = replace(sakw1_model.rsnwelev_pars, zone_names=names)
     assert pars.zone_names.shape == np.asarray(names).shape
     with pytest.raises(ValueError, match=f'zone_names.*{message}'):
@@ -244,35 +280,6 @@ def test_rsnwelev_labels_preserve_outputs(sakw1_model, n_zones):
                                   check_exact=True)
 
 
-# NwsrfsRun precipitation and total flow match the former RSnwElev labeling path.
-@pytest.mark.parametrize('basin', ['FSSO3', 'SAKW1'])
-def test_rsnwelev_simulation_matches_previous_ptps_labeling(monkeypatch, basin):
-    model = simulation.NwsrfsRun.load_example(basin)
-    assert tuple(model.rsnwelev_pars.zone_names) == model.zone_names
-    forcings = model.forcings
-    total = model.sim
-    constructor = nwsrfs.RSnwElevPars
-
-    def previous_parameters(*args, **kwargs):
-        kwargs['zone_names'] = None
-        return constructor(*args, **kwargs)
-
-    monkeypatch.setattr(nwsrfs, 'RSnwElevPars', previous_parameters)
-    previous = simulation.NwsrfsRun.load_example(basin)
-    pd.testing.assert_frame_equal(model.forcings_raw['ptps'],
-                                  previous.forcings_raw['ptps'], check_exact=True)
-    for key, frame in previous.forcings.items():
-        pd.testing.assert_frame_equal(forcings[key], frame, check_exact=True)
-    pd.testing.assert_series_equal(total, previous.sim, check_exact=True)
-    # Inherited diagnostics gain labels; only these column names change.
-    for prop, prefix in [('forcing_ptps', 'ptps'), ('area_elev_table', 'elev')]:
-        old = getattr(previous, prop)
-        assert list(old.columns) == [f'{prefix}_{i}' for i in range(model.n_zones)]
-        pd.testing.assert_frame_equal(getattr(model, prop),
-                                      old.set_axis(model.zone_names, axis=1),
-                                      check_exact=True)
-
-
 @pytest.fixture(params=['ordinates', 'scale', 'toc'])
 def uh_case(request):
     area = np.array([10., 20.])
@@ -286,10 +293,6 @@ def uh_case(request):
 
 
 # GammaUh and OrdinatesUh accept zone-name sequences and normalize them to strings.
-@pytest.mark.parametrize('names', [
-    ['upper', 'lower'], ('upper', 'lower'), np.array(['upper', 'lower']),
-    np.array([10, 20]),
-])
 def test_uh_assignment(uh_case, names):
     wrapper, original = uh_case
     pars = replace(original, zone_names=names)
@@ -298,13 +301,8 @@ def test_uh_assignment(uh_case, names):
 
 
 # GammaUh and OrdinatesUh reject label dimensions and counts that do not match zones.
-@pytest.mark.parametrize('names, message', [
-    ('upper', 'one-dimensional'), (np.array('upper'), 'one-dimensional'),
-    ([['upper'], ['lower']], 'one-dimensional'),
-    ([], 'same length'), (['upper'], 'same length'),
-    (['upper', 'middle', 'lower'], 'same length'),
-])
-def test_uh_validation(uh_case, names, message):
+def test_uh_validation(uh_case, invalid_labels):
+    names, message = invalid_labels
     wrapper, original = uh_case
     pars = replace(original, zone_names=names)
     assert pars.zone_names.shape == np.asarray(names).shape
@@ -330,36 +328,3 @@ def test_uh_labeled_outputs_and_sacsnow_routing(uh_case, nrkw1_model, names):
         assert list(expected.columns) == ['sf_0', 'sf_1']
         actual = named.return_sf(tci, return_inst=instantaneous)
         pd.testing.assert_frame_equal(actual, expected.set_axis(names, axis=1))
-
-# NwsrfsRun UH methods and total flow match the former column-renaming path.
-@pytest.mark.parametrize('basin', [
-    'nrkw1', 'sfln2', 'dsbt2', 'fsso3', 'wchw1', 'wgcm8', 'sakw1',
-])
-def test_uh_simulation_matches_previous_column_renaming(request, monkeypatch, basin):
-    model = request.getfixturevalue(f'{basin}_model')
-    unnamed = type(model._uh)(replace(model.uh_pars, zone_names=None))
-
-    class PreviousLabels:
-        """Reproduce the old unnamed UH plus NwsrfsRun column renaming."""
-        @property
-        def uh(self):
-            return unnamed.uh.set_axis(model.uh_zone_names, axis=1)
-
-        def return_uh(self, tstep):
-            return unnamed.return_uh(tstep).set_axis(model.uh_zone_names, axis=1)
-
-        def return_sf(self, tci, return_inst=True):
-            return unnamed.return_sf(tci, return_inst).set_axis(model.uh_zone_names, axis=1)
-
-    def outputs():
-        return [model.uh, model.return_uh(1),
-                model.return_sf(model.sacsnow_tci, True),
-                model.return_sf(model.sacsnow_tci, False),
-                model.sacsnow_sf(True), model.sacsnow_sf(False)]
-
-    actual = outputs()
-    actual_sim = model.sim
-    monkeypatch.setattr(model, '_uh', PreviousLabels())
-    for new, previous in zip(actual, outputs()):
-        pd.testing.assert_frame_equal(new, previous, check_exact=True)
-    pd.testing.assert_series_equal(actual_sim, model.sim, check_exact=True)

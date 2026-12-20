@@ -6,9 +6,6 @@ and preservation of caller-supplied axes using bundled and synthetic inputs.
 
 import copy
 
-import matplotlib
-
-matplotlib.use("Agg")
 import matplotlib.dates as mdates
 import matplotlib.pyplot as plt
 import numpy as np
@@ -20,33 +17,10 @@ from nwsrfs_py.adjustq import AdjustQ
 from nwsrfs_py._plotting.curve_prepare import _forcing_climatologies
 
 
-@pytest.fixture(autouse=True)
-def close_figures():
-    """Close Matplotlib figures after each comparison test.
-
-    Yields
-    ------
-    None
-        Control to the test before closing its figures.
-    """
-    yield
-    plt.close("all")
 
 
 def _assert_forcing_band(ax, expected):
-    """Check both limits at each plotted month and layering below the lines.
-
-    Parameters
-    ----------
-    ax : matplotlib.axes.Axes
-        Axes holding the forcing lines and their limit band.
-    expected : array-like
-        Lower and upper bounds for each month, in plotted order and units.
-
-    Returns
-    -------
-    None
-    """
+    """Check both limits at each plotted month and layering below the lines."""
     band, = ax.collections
     assert band.get_label() == "FA limits"
     assert all(band.get_zorder() < line.get_zorder() for line in ax.lines)
@@ -57,17 +31,7 @@ def _assert_forcing_band(ax, expected):
 
 
 def test_forcing_climatologies_and_display_units(nrkw1_model):
-    """Compare plotted climatologies and explicit FA limits in English units.
-
-    Parameters
-    ----------
-    nrkw1_model : NwsrfsRun
-        Bundled example with local and routed discharge and explicit FA bounds.
-
-    Returns
-    -------
-    None
-    """
+    """Compare plotted climatologies and explicit FA limits in English units."""
     run = nrkw1_model
     climo = run.forcings_climo.copy(deep=True)
     factors = run.fa_factors.copy(deep=True)
@@ -101,19 +65,7 @@ def test_forcing_climatologies_and_display_units(nrkw1_model):
 
 
 def test_default_forcing_bounds_and_custom_line_order(dsbt2_model, fsso3_model):
-    """Check default limits, band layering, and omission for disabled adjustments.
-
-    Parameters
-    ----------
-    dsbt2_model : NwsrfsRun
-        Bundled rain-only run with climatology-based FA bounds.
-    fsso3_model : NwsrfsRun
-        Bundled run with elevation-derived snow fractions and PTPS adjustment disabled.
-
-    Returns
-    -------
-    None
-    """
+    """Check default limits, band layering, and omission for disabled adjustments."""
     run = dsbt2_model
     ax = run.plot.forcing_adjustment("pet", zorder=-2)["pet"]
     months = pd.DatetimeIndex(ax.lines[0].get_xdata()).month
@@ -127,17 +79,7 @@ def test_default_forcing_bounds_and_custom_line_order(dsbt2_model, fsso3_model):
 
 
 def test_default_temperature_bounds_are_ordered_below_freezing(dsbt2_model):
-    """Check the ordering of climatology-based bounds for negative MAT.
-
-    Parameters
-    ----------
-    dsbt2_model : NwsrfsRun
-        Bundled rain-only run with climatology-based FA bounds.
-
-    Returns
-    -------
-    None
-    """
+    """Check the ordering of climatology-based bounds for negative MAT."""
     climo, factors = dsbt2_model.plot._resolve(("forcings_climo", "fa_factors"))
     baseline = climo[1].assign(mat=-10.0)
     prepared, _ = _forcing_climatologies(
@@ -148,19 +90,7 @@ def test_default_temperature_bounds_are_ordered_below_freezing(dsbt2_model):
 
 
 def test_forcing_axes_and_inactive_selection(dsbt2_model, snai1_model):
-    """Check supplied panel identity and reject unavailable forcing selections.
-
-    Parameters
-    ----------
-    dsbt2_model : NwsrfsRun
-        Bundled rain-only run with climatology-based FA bounds.
-    snai1_model : NwsrfsRun
-        Bundled routing-only run without local forcing diagnostics.
-
-    Returns
-    -------
-    None
-    """
+    """Check supplied panel identity and reject unavailable forcing selections."""
     run = dsbt2_model
     assert tuple(run.plot.forcing_adjustment()) == ("map", "mat", "pet")
     fig, panels = plt.subplot_mosaic([["mat", "map", "other"]], sharex=True)
@@ -189,38 +119,14 @@ def test_forcing_axes_and_inactive_selection(dsbt2_model, snai1_model):
 
 
 def _assert_flow(line, values, factor=1):
-    """Check plotted timestamps and discharge against an expected series.
-
-    Parameters
-    ----------
-    line : matplotlib.lines.Line2D
-        Artist whose native timestamps and values are checked.
-    values : pandas.Series
-        Expected discharge indexed by native timestamps.
-    factor : float, default 1
-        Display conversion multiplier for the expected discharge.
-
-    Returns
-    -------
-    None
-    """
+    """Check plotted timestamps and discharge against an expected series."""
     pd.testing.assert_index_equal(pd.DatetimeIndex(line.get_xdata()).as_unit("ns"),
                                   values.index.as_unit("ns"), check_names=False)
     np.testing.assert_allclose(line.get_ydata(), values * factor, equal_nan=True)
 
 
 def test_local_and_routed_flow_preserve_model_times(nrkw1_model):
-    """Compare time-series overlays against shifted local and routed discharge.
-
-    Parameters
-    ----------
-    nrkw1_model : NwsrfsRun
-        Bundled example with local and routed discharge and explicit FA bounds.
-
-    Returns
-    -------
-    None
-    """
+    """Compare time-series overlays against shifted local and routed discharge."""
     run = copy.copy(nrkw1_model)
     run.shift_sf = True
     dates = slice(run.dates[20], run.dates[52])
@@ -241,17 +147,7 @@ def test_local_and_routed_flow_preserve_model_times(nrkw1_model):
 
 
 def test_adjustment_flows_keep_native_daily_and_timestep_meanings(sfln2_model):
-    """Check native adjustment timestamps and shared daily aggregation.
-
-    Parameters
-    ----------
-    sfln2_model : NwsrfsRun
-        Bundled run with channel loss and daily consumptive use.
-
-    Returns
-    -------
-    None
-    """
+    """Check native adjustment timestamps and shared daily aggregation."""
     run = sfln2_model
     diversion = run.consuse_states["qdiv"].iloc[:, 0]
     returns = run.consuse_states["qrf_out"].iloc[:, 0]
@@ -281,19 +177,7 @@ def test_adjustment_flows_keep_native_daily_and_timestep_meanings(sfln2_model):
 
 def test_timeseries_rejects_configured_or_inactive_components_before_drawing(
         dsbt2_model, sfln2_model):
-    """Reject inactive sources and monthly lookup tables before drawing.
-
-    Parameters
-    ----------
-    dsbt2_model : NwsrfsRun
-        Bundled rain-only run with climatology-based FA bounds.
-    sfln2_model : NwsrfsRun
-        Bundled run with channel loss and daily consumptive use.
-
-    Returns
-    -------
-    None
-    """
+    """Reject inactive sources and monthly lookup tables before drawing."""
     fig, ax = plt.subplots()
     with pytest.raises(ValueError, match="chanloss_adj.*unavailable"):
         dsbt2_model.plot.timeseries(("sim", "chanloss_adj"), ax=ax)
@@ -303,12 +187,7 @@ def test_timeseries_rejects_configured_or_inactive_components_before_drawing(
 
 
 def test_adjustq_hydrograph_preserves_irregular_samples_and_raw_inputs():
-    """Check native sampling, units, and style on the AdjustQ hydrograph.
-
-    Returns
-    -------
-    None
-    """
+    """Check native sampling, units, and style on the AdjustQ hydrograph."""
     grid = pd.date_range("2000-10-01", periods=13, freq="6h")
     daily = pd.Series([20., 22., 24.], index=grid[::4][:3])
     observations = pd.Series([18., 28., 24.], index=grid[[0, 4, 8]] + pd.to_timedelta(
@@ -338,12 +217,7 @@ def test_adjustq_hydrograph_preserves_irregular_samples_and_raw_inputs():
 
 
 def test_adjustq_daily_steps_preserve_gaps_and_cover_a_single_selected_day():
-    """Check that daily steps span full days and preserve gaps.
-
-    Returns
-    -------
-    None
-    """
+    """Check that daily steps span full days and preserve gaps."""
     dates = pd.to_datetime(["2000-10-01", "2000-10-03"])
     daily = pd.Series([20., 24.], index=dates)
     obj = AdjustQ(daily_flow=daily, dt_hours=6)
@@ -356,12 +230,7 @@ def test_adjustq_daily_steps_preserve_gaps_and_cover_a_single_selected_day():
 
 
 def test_adjustq_omits_missing_defaults_and_requires_explicit_inputs():
-    """Omit missing optional inputs and reject explicit requests for them.
-
-    Returns
-    -------
-    None
-    """
+    """Omit missing optional inputs and reject explicit requests for them."""
     daily = pd.Series([20., 22., 24.], index=pd.date_range("2000-10-01", periods=3))
     obj = AdjustQ(daily_flow=daily, dt_hours=6)
     ax = obj.plot.hydrograph(water_year=2001, color="purple")
