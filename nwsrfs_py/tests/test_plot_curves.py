@@ -6,7 +6,7 @@ import numpy as np
 import pandas as pd
 import pytest
 from scipy.stats import gaussian_kde
-from nwsrfs_py._plot_curve_prepare import _lagk_curves, _zone_curves
+from nwsrfs_py._plotting.curve_prepare import _lagk_curves, _zone_curves
 
 
 @pytest.fixture(autouse=True)
@@ -133,7 +133,7 @@ def test_density_opt_in_without_kde(nrkw1_model, monkeypatch):
     def forbidden(*args, **kwargs):
         raise AssertionError('unrequested density')
     monkeypatch.setattr(plot, '_resolve', resolve)
-    monkeypatch.setattr('nwsrfs_py._plot_curve_prepare.gaussian_kde', forbidden)
+    monkeypatch.setattr('nwsrfs_py._plotting.curve_prepare.gaussian_kde', forbidden)
     assert set(plot.lagk(reach=run.upflow_names[0])) == {'lag', 'k'}
     assert calls == [['lagk_table', 'upflow']]
 
@@ -187,7 +187,7 @@ def test_missing_sources_invalid_options_before_creation(snai1_model, sfln2_mode
 def test_requested_density_estimator_failure_is_explicit(nrkw1_model, monkeypatch):
     def fail(*args, **kwargs):
         raise np.linalg.LinAlgError('singular test covariance')
-    monkeypatch.setattr('nwsrfs_py._plot_curve_prepare.gaussian_kde', fail)
+    monkeypatch.setattr('nwsrfs_py._plotting.curve_prepare.gaussian_kde', fail)
     reach = nrkw1_model.upflow_names[0]
     with pytest.raises(ValueError, match=f'{reach}.*density estimation failed'):
         nrkw1_model.plot.lagk(reach=reach, density=True)

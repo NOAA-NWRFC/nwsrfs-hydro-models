@@ -8,7 +8,7 @@ matplotlib.use('Agg')
 import matplotlib.pyplot as plt
 import pytest
 
-from nwsrfs_py._plot_layout import _single_axes, _flow_bias_axes
+from nwsrfs_py._plotting.layout import _single_axes, _flow_bias_axes
 from nwsrfs_py.performance import Evaluation
 import pandas as pd
 
@@ -143,7 +143,7 @@ def test_layout_helpers_do_not_show_save_or_modify_rc(monkeypatch):
 def test_layout_module_import_is_lazy():
     subprocess.run([sys.executable, '-c', '''
 import sys
-import nwsrfs_py._plot_layout
+import nwsrfs_py._plotting.layout
 assert 'matplotlib' not in sys.modules
 assert 'matplotlib.pyplot' not in sys.modules
 '''], check=True)

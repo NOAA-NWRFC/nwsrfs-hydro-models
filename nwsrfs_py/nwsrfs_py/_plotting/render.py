@@ -320,7 +320,7 @@ def _draw_zone_stacks(stacks, ylabel, *, seasonal, ax=None, axes=None, colors=No
     """
     from matplotlib.dates import DateFormatter, MonthLocator
 
-    from ._plot_layout import _zone_curve_axes
+    from .layout import _zone_curve_axes
 
     destinations, faceted = _zone_curve_axes(
         list(stacks), ax=ax, axes=axes, facets=len(stacks) > 1, sharex=True)
@@ -453,7 +453,7 @@ def _draw_zone_curves(source, prepared, *, ax, axes, facets, style, identities,
     matplotlib.axes.Axes or dict
         Overlay axes, or the mapping from selected zones to their actual Axes.
     """
-    from ._plot_layout import _zone_curve_axes
+    from .layout import _zone_curve_axes
     curves, xlabel, ylabel = prepared
     properties = _curve_style(source, style)
     colors = _curve_colors(identities)

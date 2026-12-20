@@ -9,7 +9,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from nwsrfs_py._plot_prepare import _scatter_pairs
+from nwsrfs_py._plotting.prepare import _scatter_pairs
 from nwsrfs_py.performance import Evaluation
 
 

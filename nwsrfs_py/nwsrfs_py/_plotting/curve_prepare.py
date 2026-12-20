@@ -5,13 +5,11 @@ including per-reach flow limits and optional LAG-K density. Prepare forcing
 climatologies and effective adjustment bounds on an October–September axis.
 """
 
-from collections.abc import Sequence
-
 import numpy as np
 import pandas as pd
 from scipy.stats import gaussian_kde
 
-from ._plot_prepare import _convert, _select
+from .prepare import _convert, _select, _selection
 
 # Sample the KDE over the observed range for display while keeping its original
 # normalization, including probability outside that range.
@@ -71,40 +69,6 @@ def _forcing_climatologies(climatology, factors, fields, unit_system, limits):
         curves, units = _convert(values, source.units[field], unit_system)
         output[field] = curves, units["baseline"]
     return output
-
-
-def _selection(request, available, noun):
-    """Select existing zone or reach identifiers in order.
-
-    Parameters
-    ----------
-    request : str, int, sequence or None
-        One identifier or a nonempty sequence of distinct identifiers. None
-        selects every available identifier.
-    available : sequence
-        Valid identifiers in lookup-table order.
-    noun : str
-        Entity name used in errors, such as "zone" or "reach".
-
-    Returns
-    -------
-    list
-        Validated identifiers in request order, or lookup-table order for None.
-    """
-    if request is None:
-        selected = list(available)
-    elif isinstance(request, (str, int, np.integer)):
-        selected = [request]
-    elif isinstance(request, Sequence):
-        selected = list(request)
-    else:
-        raise TypeError(f"{noun} must be an identifier or sequence")
-    if not selected or len(set(selected)) != len(selected):
-        raise ValueError(f"{noun} selection must be nonempty and unique")
-    for key in selected:
-        if key not in available:
-            raise ValueError(f"Unknown {noun} {key!r}; available: {list(available)}")
-    return selected
 
 
 def _numeric(data, context):

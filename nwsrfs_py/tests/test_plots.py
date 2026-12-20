@@ -12,8 +12,8 @@ import pytest
 
 from nwsrfs_py.performance import Evaluation
 from nwsrfs_py.plots import PlotAccessor
-from nwsrfs_py._plot_sources import _Source
-from nwsrfs_py._plot_prepare import _prepare
+from nwsrfs_py._plotting.sources import _Source
+from nwsrfs_py._plotting.prepare import _prepare
 
 
 @pytest.fixture(autouse=True)

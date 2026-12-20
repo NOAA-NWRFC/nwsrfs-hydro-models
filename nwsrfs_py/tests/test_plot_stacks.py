@@ -12,8 +12,8 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from nwsrfs_py._plot_sources import _Source
-from nwsrfs_py._plot_stack_prepare import (
+from nwsrfs_py._plotting.sources import _Source
+from nwsrfs_py._plotting.stack_prepare import (
     _RUNOFF_COMPONENTS,
     _runoff_contributions,
     _storage_fractions,

@@ -8,7 +8,7 @@ the layers used for rendering.
 import numpy as np
 import pandas as pd
 
-from ._plot_prepare import _prepare
+from .prepare import _prepare
 
 # In bottom-to-top stack order.
 _RUNOFF_COMPONENTS = {

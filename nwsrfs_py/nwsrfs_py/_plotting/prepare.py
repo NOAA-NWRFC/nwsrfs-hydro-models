@@ -7,6 +7,7 @@ Native preparation can preserve irregular instantaneous observations for
 the AdjustQ hydrograph and report sources with no records in the selected period.
 """
 
+from collections.abc import Sequence
 from dataclasses import dataclass
 from numbers import Integral
 
@@ -14,8 +15,8 @@ import numpy as np
 import pandas as pd
 from pandas.api.indexers import BaseIndexer
 
-from ._utils import _daily_mean
-from .performance import Groupings
+from .._utils import _daily_mean
+from ..performance import Groupings
 
 
 @dataclass(frozen=True)
@@ -112,6 +113,40 @@ class _EmptyPeriod(ValueError):
         Exception identifying an empty period so callers can handle optional
         sources separately from other invalid plot requests.
     """
+
+
+def _selection(request, available, noun):
+    """Select existing zone or reach identifiers in order.
+
+    Parameters
+    ----------
+    request : str, int, sequence or None
+        One identifier or a nonempty sequence of distinct identifiers. None
+        selects every available identifier.
+    available : sequence
+        Valid identifiers in lookup-table order.
+    noun : str
+        Entity name used in errors, such as "zone" or "reach".
+
+    Returns
+    -------
+    list
+        Validated identifiers in request order, or lookup-table order for None.
+    """
+    if request is None:
+        selected = list(available)
+    elif isinstance(request, (str, int, np.integer)):
+        selected = [request]
+    elif isinstance(request, Sequence):
+        selected = list(request)
+    else:
+        raise TypeError(f"{noun} must be an identifier or sequence")
+    if not selected or len(set(selected)) != len(selected):
+        raise ValueError(f"{noun} selection must be nonempty and unique")
+    for key in selected:
+        if key not in available:
+            raise ValueError(f"Unknown {noun} {key!r}; available: {list(available)}")
+    return selected
 
 
 def _select(data, time_slice=None, water_year=None):
@@ -605,7 +640,7 @@ def _prepare_sources(parent, kind, sources, **options):
     list of tuple
         Ordered (source descriptor, _Prepared result) pairs, with each registered source prepared independently using the supplied options.
     """
-    from ._plot_sources import _resolve
+    from .sources import _resolve
     options.setdefault("timestep_hours", getattr(parent, "dt_hours", None))
     return [(source, _prepare(source, data, **options))
             for source, data in _resolve(parent, kind, sources)]

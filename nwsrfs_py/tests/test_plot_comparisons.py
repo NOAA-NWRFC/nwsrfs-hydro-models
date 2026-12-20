@@ -17,7 +17,7 @@ import pytest
 
 from nwsrfs_py._utils import _daily_mean
 from nwsrfs_py.adjustq import AdjustQ
-from nwsrfs_py._plot_curve_prepare import _forcing_climatologies
+from nwsrfs_py._plotting.curve_prepare import _forcing_climatologies
 
 
 @pytest.fixture(autouse=True)

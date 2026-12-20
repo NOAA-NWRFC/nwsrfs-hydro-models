@@ -13,13 +13,15 @@ from numbers import Real
 import numpy as np
 import pandas as pd
 
-from ._plot_sources import _adapters, _names
-from ._plot_sources import _resolve as resolve_sources
-from ._plot_prepare import _EmptyPeriod, _convert, _prepare, _scatter_pairs, _seasonal_day, _select
-from ._plot_layout import (
+from ._plotting.sources import _adapters, _names
+from ._plotting.sources import _resolve as resolve_sources
+from ._plotting.prepare import (
+    _EmptyPeriod, _convert, _prepare, _scatter_pairs, _seasonal_day, _select, _selection,
+)
+from ._plotting.layout import (
     _cumulative_axes, _flow_bias_axes, _forcing_axes, _rolling_axes, _scatter_axes, _single_axes,
 )
-from ._plot_render import (
+from ._plotting.render import (
     _curve_colors,
     _curve_labels,
     _curve_style,
@@ -722,7 +724,7 @@ class PlotAccessor:
             raise ValueError("forcing sources must be unique")
 
         from matplotlib.dates import DateFormatter, MonthLocator
-        from ._plot_curve_prepare import _forcing_climatologies
+        from ._plotting.curve_prepare import _forcing_climatologies
 
         climatology, factors = self._resolve(("forcings_climo", "fa_factors"))
         limits = {field: self._parent.fa_pars[field].limits for field in fields
@@ -788,8 +790,7 @@ class PlotAccessor:
             The Axes for one zone, or a zone-keyed mapping when multiple
             zones or an axes mapping are requested.
         """
-        from ._plot_curve_prepare import _selection
-        from ._plot_stack_prepare import _RUNOFF_COMPONENTS, _runoff_contributions
+        from ._plotting.stack_prepare import _RUNOFF_COMPONENTS, _runoff_contributions
 
         self._require_run_recipe()
         if not self._parent.localflow_logic:
@@ -846,8 +847,7 @@ class PlotAccessor:
             The Axes for one zone, or a zone-keyed mapping when multiple
             zones or an axes mapping are requested.
         """
-        from ._plot_curve_prepare import _selection
-        from ._plot_stack_prepare import _STORAGE_CAPACITIES, _storage_fractions, _storage_layers
+        from ._plotting.stack_prepare import _STORAGE_CAPACITIES, _storage_fractions, _storage_layers
 
         self._require_run_recipe()
         if not self._parent.localflow_logic:
@@ -980,7 +980,7 @@ class PlotAccessor:
         Axes or dict
             Actual overlay axes or selected zone-to-Axes mapping.
         """
-        from ._plot_curve_prepare import _zone_curves
+        from ._plotting.curve_prepare import _zone_curves
         self._require_run_recipe()
         source, table = self._resolve('uh')[0]
         prepared = _zone_curves(source, table, zone, unit_system)
@@ -1007,7 +1007,7 @@ class PlotAccessor:
         Axes or dict
             Actual overlay axes or selected zone-to-Axes mapping.
         """
-        from ._plot_curve_prepare import _zone_curves
+        from ._plotting.curve_prepare import _zone_curves
         self._require_run_recipe()
         source, table = self._resolve('adc_table')[0]
         prepared = _zone_curves(source, table, zone)
@@ -1056,8 +1056,8 @@ class PlotAccessor:
             Required keys mapped to actual Axes objects; supplied layout and artists
             remain intact. Invalid density samples fail before drawing any reach.
         """
-        from ._plot_curve_prepare import _lagk_curves, _flow_limits
-        from ._plot_layout import _lagk_axes
+        from ._plotting.curve_prepare import _lagk_curves, _flow_limits
+        from ._plotting.layout import _lagk_axes
         self._require_run_recipe()
         if not isinstance(density, bool):
             raise TypeError('density must be bool')

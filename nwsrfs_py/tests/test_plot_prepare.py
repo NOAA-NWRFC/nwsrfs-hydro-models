@@ -5,8 +5,8 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from nwsrfs_py._plot_prepare import _prepare, _convert, _prepare_sources
-from nwsrfs_py._plot_sources import _Source
+from nwsrfs_py._plotting.prepare import _prepare, _convert, _prepare_sources
+from nwsrfs_py._plotting.sources import _Source
 from nwsrfs_py.performance import Evaluation, Groupings
 
 
@@ -256,7 +256,7 @@ def test_chronological_window_rejects_nondaily_resampling(resample):
 @pytest.mark.parametrize('width', [1, 2, 30, 365])
 @pytest.mark.parametrize('timezone', [None, 'Etc/GMT+8'])
 def test_compiled_trailing_matches_grouped_reductions(width, timezone):
-    from nwsrfs_py._plot_prepare import _trailing
+    from nwsrfs_py._plotting.prepare import _trailing
     rng = np.random.default_rng(428)
     values = rng.normal(size=(90, 3))
     values[rng.random(values.shape) < .2] = np.nan
