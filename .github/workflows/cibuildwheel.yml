@@ -5,6 +5,20 @@ on:
   push:
     branches: ["main"]
     tags: ["v*"]
+  pull_request:
+    # Run the full wheel matrix only when the build or its inputs change.
+    paths:
+      - ".github/workflows/cibuildwheel.yml"
+      - "model_source/**/*.f"
+      - "model_source/**/*.f90"
+      - "nwsrfspy/*"  # Meson, pyproject.toml, README, and package links
+      - "nwsrfspy/nwsrfspy/**"
+      - "nwsrfspy/nwsrfs_py/**"
+      - "LICENSE"
+      - "NOTICE"
+
+permissions:
+  contents: read
 
 jobs:
   build_wheels:
@@ -59,17 +73,21 @@ jobs:
       # Windows compiler setup
       - name: Install Windows Fortran compiler
         if: runner.os == 'Windows'
+        id: msys2
         uses: msys2/setup-msys2@v2
         with:
           update: true
           install: mingw-w64-x86_64-gcc-fortran
 
-      - name: Add Windows MinGW to PATH
+      - name: Select Windows Fortran compiler
         if: runner.os == 'Windows'
-        shell: bash
+        shell: pwsh
+        env:
+          MSYS2_ROOT: ${{ steps.msys2.outputs.msys2-location }}
         run: |
-          echo "C:/msys64/mingw64/bin" >> "$GITHUB_PATH"
-          gfortran --version
+          $bin = Join-Path $env:MSYS2_ROOT 'mingw64\bin'
+          & (Join-Path $bin 'gfortran.exe') --version
+          $bin >> $env:GITHUB_PATH
 
       # --- Package Preparation ---
 
@@ -110,11 +128,8 @@ jobs:
             assert len(flow) and flow.notna().all() and flow.max() > 0"
           # Linux: Install gfortran inside the manylinux Docker container
           CIBW_BEFORE_ALL_LINUX: "yum install -y gcc-gfortran || dnf install -y gcc-gfortran || (apt-get update && apt-get install -y gfortran)"
-          CIBW_BEFORE_BUILD: "python -m pip install --upgrade pip"
-          # Keep delvewheel pinned via pip resolver behavior in this environment; if Windows import fails again,
-          # re-check bundled DLLs and this repair command.
-          CIBW_BEFORE_BUILD_WINDOWS: "python -m pip install --upgrade pip delvewheel"
-          CIBW_REPAIR_WHEEL_COMMAND_WINDOWS: "delvewheel repair --add-path C:/msys64/mingw64/bin -w {dest_dir} {wheel}"
+          # cibuildwheel manages pip and delvewheel. On Windows, delvewheel
+          # finds the Fortran runtime DLLs on the PATH set above.
           # macOS: Set base deployment target for Apple Silicon compatibility (macOS 11.0+).
           # FC is pinned so meson uses the CRAN toolchain rather than any gfortran that happens
           # to be on PATH. CC is left alone so the C sources keep building with Apple clang.
@@ -126,6 +141,52 @@ jobs:
           max_attempts: 3
           retry_wait_seconds: 30
           command: python -m cibuildwheel nwsrfspy --output-dir wheelhouse
+
+      - name: Verify wheel completeness
+        shell: python
+        run: |
+          import tomllib
+          from pathlib import Path
+
+          from packaging.tags import platform_tags
+          from packaging.utils import canonicalize_name, parse_wheel_filename
+          from packaging.version import Version
+
+          # Check advertised versions independently of cibuildwheel's build selector.
+          with open("nwsrfspy/pyproject.toml", "rb") as metadata:
+              project = tomllib.load(metadata)["project"]
+          prefix = "Programming Language :: Python :: 3."
+          expected = {
+              "cp3" + label.removeprefix(prefix)
+              for label in project["classifiers"] if label.startswith(prefix)
+          }
+          if not expected:
+              raise SystemExit("No Python minor versions declared in pyproject.toml")
+
+          platforms = set(platform_tags())
+          found = set()
+          for wheel in sorted(Path("wheelhouse").glob("*.whl")):
+              name, version, _, tags = parse_wheel_filename(wheel.name)
+              if name != canonicalize_name(project["name"]) or version != Version(project["version"]):
+                  raise SystemExit(f"Unexpected distribution or version: {wheel.name}")
+              # A single manylinux wheel can carry multiple compatible platform tags.
+              interpreters = {
+                  tag.interpreter for tag in tags
+                  if tag.platform in platforms and tag.abi == tag.interpreter
+              }
+              if len(interpreters) != 1:
+                  raise SystemExit(f"Unexpected platform or ABI: {wheel.name}")
+              interpreter = interpreters.pop()
+              if interpreter in found:
+                  raise SystemExit(f"Duplicate wheel for {interpreter}: {wheel.name}")
+              found.add(interpreter)
+
+          if found != expected:
+              raise SystemExit(
+                  f"Missing wheels: {sorted(expected - found)}. "
+                  f"Unexpected wheels: {sorted(found - expected)}."
+              )
+          print("Verified wheels for", ", ".join(sorted(found)))
 
       - name: Validate wheel metadata
         run: |
@@ -173,3 +234,4 @@ jobs:
         with:
           name: wheels-${{ matrix.os }}
           path: wheelhouse/*.whl
+          if-no-files-found: error

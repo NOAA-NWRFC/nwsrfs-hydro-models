@@ -58,7 +58,7 @@ jobs:
         uses: prefix-dev/setup-pixi@v0.10.0
 
       - name: Build Sphinx docs (Python package)
-        run: pixi run sphinx-build -b html nwsrfspy/docs/source _site/python
+        run: pixi run sphinx-build -W -b html nwsrfspy/docs/source _site/python
 
       - name: Build pkgdown site (R package)
         working-directory: nwsrfsr
