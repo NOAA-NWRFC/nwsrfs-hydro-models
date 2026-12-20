@@ -14,7 +14,7 @@ Compatibility and installation
   The repository directory is now ``nwsrfspy/``. Run ``pixi run install-py``
   to refresh an existing editable installation.
 * Require Python 3.11 or newer, dropping Python 3.10 support. Extend CI and
-  wheel builds through Python 3.14.
+  wheel builds through Python 3.15.
 * Build macOS wheels with static Fortran runtime libraries from a macOS 11
   toolchain to match their deployment target. Add checks that the compiled
   extension targets macOS 11 and does not depend on Fortran runtime dylibs.

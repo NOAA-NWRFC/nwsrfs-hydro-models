@@ -60,7 +60,7 @@ Complete Release Workflow:
        pixi run publish-py-pypi
 
 Arguments:
-  PIXI_ENV    Optional pixi environment name (default, py311, py312, py313, py314).
+  PIXI_ENV    Optional pixi environment name (default, py311, py312, py313, py314, py315).
               Default: default
   STAGE_DIR   Optional destination directory.
               Default: $HOME/tmp/nwsrfspy_release

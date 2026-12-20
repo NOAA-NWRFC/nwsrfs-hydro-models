@@ -5,14 +5,19 @@ build.
 
 ## Python support
 
+We aim to support CPython versions receiving bug fixes or security updates
+when compatible dependencies and compiled wheels are available. We recommend
+Python 3.14 for new installations.
+
 The package requires Python 3.11 or newer. CI and wheel builds cover Python
-3.11–3.14 on Linux, macOS, and Windows. Pixi provides matching environments:
+3.11–3.15 on Linux, macOS, and Windows. Pixi provides matching environments:
 
 ```bash
 pixi run -e py311 test-py
 pixi run -e py312 test-py
 pixi run -e py313 test-py
 pixi run -e py314 test-py
+pixi run -e py315 test-py
 ```
 
 When changing support, keep `nwsrfspy/pyproject.toml`, `nwsrfspy/meson.build`,

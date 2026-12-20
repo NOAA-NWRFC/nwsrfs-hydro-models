@@ -41,7 +41,7 @@ pixi run build-docs-r          # pkgdown site (nwsrfsr/docs/)
 
 # Python package
 pixi run install-py            # editable pip install (--no-build-isolation)
-pixi run test-py               # pytest suite (use -e py311..py314 for matrix versions)
+pixi run test-py               # pytest suite (use -e py311..py315 for matrix versions)
 pixi run build-docs-py         # Sphinx HTML docs
 
 # Cross-package and pre-CRAN checks

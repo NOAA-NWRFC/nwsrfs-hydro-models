@@ -38,8 +38,8 @@ Key Features
 Installation
 ------------
 
-Requires Python 3.11 or newer. CI and wheel builds cover Python 3.11–3.14
-on Linux, macOS, and Windows. Newer Python versions are not yet validated.
+Requires Python 3.11 or newer. CI and wheel builds cover Python 3.11–3.15
+on Linux, macOS, and Windows. We recommend Python 3.14 for new installations.
 
 Install from `PyPI <https://pypi.org/project/nwsrfspy/>`_:
 

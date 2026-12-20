@@ -79,7 +79,7 @@ pixi run publish-py-pypi
 
 * **Purpose**: Prepares a clean staging folder, materializes symlinks, cleans binary artifacts, and builds the source distribution (`.tar.gz`).
 * **Arguments**:
-  * `PIXI_ENV` *(Optional)*: Pixi environment name (`default`, `py310`, `py311`, `py312`). Default: `default`.
+  * `PIXI_ENV` *(Optional)*: Pixi environment name (`default`, `py311` through `py315`). Default: `default`.
   * `STAGE_DIR` *(Optional)*: Destination path. Default: `$HOME/tmp/nwsrfspy_release`.
 
 ### `publish_pypi.sh`

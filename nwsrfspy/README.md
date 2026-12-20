@@ -6,8 +6,8 @@ It is designed to support [NWRFC autocalibration](https://github.com/NOAA-NWRFC/
 
 ## Install (PyPI)
 
-Requires Python 3.11 or newer. CI and wheel builds cover Python 3.11–3.14
-on Linux, macOS, and Windows. Newer Python versions are not yet validated.
+Requires Python 3.11 or newer. CI and wheel builds cover Python 3.11–3.15
+on Linux, macOS, and Windows. We recommend Python 3.14 for new installations.
 
 ```bash
 pip install nwsrfspy
@@ -73,7 +73,7 @@ pixi run install-py
 ### Using conda
 
 ```bash
-conda create -n nwsrfs_env python=3.11
+conda create -n nwsrfs_env python=3.14
 conda activate nwsrfs_env
 conda install -c conda-forge fortran-compiler meson meson-python ninja
 ```

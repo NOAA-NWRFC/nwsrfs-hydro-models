@@ -31,7 +31,7 @@ install.packages('nwsrfsr')
 ```
 ### Python (nwsrfspy)
 
-Requires Python 3.11 or newer; CI and wheel builds cover Python 3.11–3.14.
+Requires Python 3.11 or newer. CI and wheel builds cover Python 3.11–3.15.
 
 Install from [PyPI](https://pypi.org/project/nwsrfspy/):
 
