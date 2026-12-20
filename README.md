@@ -80,7 +80,7 @@ pixi run build-docs-r         # build R pkgdown docs only
 
 Please cite both the software and the associated publication.
 
-Walters, G., and C. Bracken. *NWSRFS Operational Hydrology Models (nwsrfs-hydro-models)* [Software]. Zenodo. DOI for all versions [10.5281/zenodo.18807584](https://doi.org/10.5281/zenodo.18807584)
+Walters, G., and C. Bracken. *NWSRFS Operational Hydrology Models (nwsrfs-hydro-models)* [Software]. Zenodo. **All versions**: [![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.18807584.svg)](https://doi.org/10.5281/zenodo.18807584)
 
 For reproducibility, cite the DOI of the specific release you used when available.
 
