@@ -78,7 +78,11 @@ pixi run build-docs-r         # build R pkgdown docs only
 
 ## Credits and References
 
-Please cite:
+Please cite both the software and the associated publication.
+
+Walters, G., and C. Bracken. *NWSRFS Operational Hydrology Models (nwsrfs-hydro-models)* [Software]. Zenodo. DOI for all versions [10.5281/zenodo.18807584](https://doi.org/10.5281/zenodo.18807584)
+
+For reproducibility, cite the DOI of the specific release you used when available.
 
 Walters, G., C. Bracken, B. Gillies, et al. 2026. “A Comprehensive Calibration Framework for the Northwest River Forecast Center.” *JAWRA Journal of the American Water Resources Association* 62, no. 2: e70112. [https://doi.org/10.1111/1752-1688.70112](https://doi.org/10.1111/1752-1688.70112)
 
