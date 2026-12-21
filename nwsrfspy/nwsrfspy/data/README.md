@@ -46,6 +46,34 @@ sim = NwsrfsRun.load_example("NRKW1")
 adj = AdjustQ.load_example(sim=True)
 ```
 
+## Historical NWRFC streamflow
+
+`NwsrfsRun.load_example()` computes a new simulation with `shift_sf=False` by
+default. Two basins also include historical simulations that use the NWRFC
+autocalibration timing convention. To compare against their `sim_flow_cfs`
+columns, pass `shift_sf=True` to move local unit hydrograph output forward
+one model timestep.
+
+| Basin | Reference file relative to `nwsrfspy.data` |
+|---|---|
+| NRKW1 | `NRKW1/results_por_02/optimal_6hr_inst.csv` |
+| SFLN2 | `SFLN2/results_por_01/optimal_6hr_inst.csv` |
+
+```python
+from importlib.resources import files
+
+import pandas as pd
+from nwsrfspy.simulation import NwsrfsRun
+
+run = NwsrfsRun.load_example("NRKW1", shift_sf=True)
+path = files("nwsrfspy.data") / "NRKW1" / "results_por_02" / "optimal_6hr_inst.csv"
+with path.open("r") as stream:
+    reference = pd.read_csv(stream)
+```
+
+For SFLN2, compare through the last midnight because the historical CONS_USE
+calculation treated the final incomplete day differently.
+
 ## `Adjustq_check` Directory
 
 Contains baseline time series used by pytest:

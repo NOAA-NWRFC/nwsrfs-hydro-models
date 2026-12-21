@@ -29,6 +29,16 @@ omitted sources remain ``None``.
 Accepted model time steps are 1, 2, 3, 4, 6, 8, 12, or 24 hours.
 Validation is at a 6-hour simulation timestep.
 
+Streamflow timing
+-----------------
+
+Both ``NwsrfsRun`` and ``NwsrfsRun.load_example()`` leave local unit hydrograph
+output unshifted by default (``shift_sf=False``). Set ``shift_sf=True`` only
+when reproducing the NWRFC autocalibration timing convention. This moves
+local flow forward one model timestep and repeats the first value at the
+start of the record. It leaves upstream routing and observation timestamps
+unchanged. See :doc:`example_basins` for a reference comparison.
+
 Local-runoff forcing requirements
 ---------------------------------
 

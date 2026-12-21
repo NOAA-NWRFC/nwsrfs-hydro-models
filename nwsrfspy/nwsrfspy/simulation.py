@@ -479,8 +479,9 @@ class NwsrfsRun(_NwrfcAcPrep,
     forcing_adj : bool | list[str]
         If ``True`` monthly climatological forcing adjustments will be applied to all forcings.  Alternatively, a list with
         specific forcings to apply climatological forcing adjustments can be supplied: ``'map'``, ``'mat'``, ``'ptps'``, ``'pet'``. Default: ``True``.
-    shift_sf : bool
-        Shifts streamflow from the selected UH model forward by one timestep.  Requirement for NWRFC calibrations. Default: ``False``.
+    shift_sf : bool, default False
+        Shift local unit hydrograph output forward by one model timestep.
+        Set to ``True`` to reproduce the NWRFC autocalibration timing convention.
 
     Attributes
     ----------
@@ -1661,8 +1662,9 @@ class NwsrfsRun(_NwrfcAcPrep,
 
                 * **forcing_adj** (bool | list[str]): Apply monthly
                   climatological forcing adjustments. Defaults to ``True``.
-                * **shift_sf** (bool): Shift streamflow forward one timestep.
-                  Defaults to ``True``.
+                * **shift_sf** (bool): Shift local unit hydrograph output forward
+                  by one model timestep for NWRFC autocalibration. Defaults to
+                  ``False``.
 
         Returns:
             NwsrfsRun: Initialized model with the example simulation completed.

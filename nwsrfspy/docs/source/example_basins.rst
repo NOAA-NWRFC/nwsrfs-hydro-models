@@ -60,3 +60,32 @@ adjustments even when ``forcing_adj=True``. Optional arguments to
 
 
 See :meth:`~nwsrfspy.simulation.NwsrfsRun.load_example` for loading options.
+
+Comparing with historical NWRFC streamflow
+------------------------------------------
+
+``load_example()`` runs the model with ``shift_sf=False`` by default. Only
+**NRKW1** and **SFLN2** include historical six-hour streamflow CSVs. Both
+use the NWRFC autocalibration convention, so pass ``shift_sf=True`` when
+comparing a new simulation with those files. Read the stored values separately
+using Python's package resources.
+
+.. code-block:: python
+
+   from importlib.resources import files
+
+   import pandas as pd
+   from nwsrfspy.simulation import NwsrfsRun
+
+   run = NwsrfsRun.load_example("NRKW1", shift_sf=True)
+   path = files("nwsrfspy.data") / "NRKW1" / "results_por_02" / "optimal_6hr_inst.csv"
+   with path.open("r") as stream:
+       reference = pd.read_csv(stream)
+   reference.index = pd.to_datetime(reference[["year", "month", "day", "hour"]])
+   comparison = pd.DataFrame({"historical": reference["sim_flow_cfs"], "current": run.sim})
+   print(comparison.head())
+
+For **SFLN2**, use ``SFLN2`` in both places and ``results_por_01`` as the
+results directory. Compare through the last midnight. The historical
+CONS_USE calculation averaged the final incomplete day, while the current
+model carries forward the last complete day's adjustment.
