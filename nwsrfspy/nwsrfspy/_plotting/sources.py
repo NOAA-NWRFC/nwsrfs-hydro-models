@@ -11,6 +11,8 @@ from collections.abc import Sequence
 from dataclasses import asdict, dataclass, field
 from typing import Callable
 
+from .._utils import _after_spinup
+
 
 # Static records describe sources; runtime adapters supply availability and data.
 @dataclass(frozen=True)
@@ -582,7 +584,8 @@ def _resolve(parent, kind, sources):
     Returns
     -------
     list of tuple
-        Ordered (source descriptor, resolved data) pairs. Data are existing parent outputs and are not copied here.
+        Ordered (source descriptor, resolved data) pairs. Run time series
+        exclude the configured spin-up period.
     """
     names = _names(sources)
     entries = _adapters(parent, kind)
@@ -598,5 +601,8 @@ def _resolve(parent, kind, sources):
         data = source.getter(parent)
         if data is None:
             raise ValueError(f"Source {name!r} is unavailable")
+        # Evaluation snapshots already exclude spin-up. Keep lookup tables intact.
+        if kind == "nwsrfsrun" and source.index_kind == "datetime" and parent.spinup_years:
+            data = _after_spinup(data, parent.dates[0], parent.spinup_years)
         resolved.append((source, data))
     return resolved

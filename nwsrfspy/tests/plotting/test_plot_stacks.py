@@ -92,7 +92,7 @@ def test_runoff_stacks_use_zone_keys_and_plot_converted_depths(nrkw1_model):
     left.set_ylabel("Caller depth")
     right.set_title("Caller panel")
     figures = plt.get_fignums()
-    period = slice(run.dates[20], run.dates[28])
+    period = slice(run.dates[-28], run.dates[-20])
     result = run.plot.runoff_contribution(
         zone=(second, first), normalize=False, unit_system="english", axes=axes, time_slice=period)
     assert list(result) == [second, first]
@@ -109,7 +109,7 @@ def test_runoff_stacks_use_zone_keys_and_plot_converted_depths(nrkw1_model):
     colors = to_rgba_array(
         ["orangered", "mediumblue", "yellow", "green", "deepskyblue", "darkorange"])
     for zone, ax in result.items():
-        at = run.dates[24]
+        at = run.dates[-24]
         expected = np.cumsum([states[key].at[at, zone] for key in order]) / 25.4
         np.testing.assert_allclose([_top_at(layer, at) for layer in ax.collections], expected)
         assert [layer.get_label() for layer in ax.collections] == labels
@@ -148,12 +148,12 @@ def test_storage_uses_explicit_same_zone_capacity(nrkw1_model, state, capacity):
     run = copy.copy(nrkw1_model)
     run.pars = run.pars.iloc[::-1]
     first, second = run.zone_names
-    period = slice(run.dates[20], run.dates[28])
+    period = slice(run.dates[-28], run.dates[-20])
     result = run.plot.storage_percent_full(
         state=state, zone=(second, first), time_slice=period)
     assert list(result) == [second, first]
     assert result[first].get_shared_x_axes().joined(result[first], result[second])
-    at = run.dates[24]
+    at = run.dates[-24]
     depths = run.sacsnow_states[state]
     capacities = run.pars.loc[(run.pars.type == "sac") & (run.pars.name == capacity)]
     for zone, ax in result.items():

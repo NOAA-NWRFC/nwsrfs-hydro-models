@@ -21,6 +21,13 @@ Run ``pip install matplotlib`` if Matplotlib is missing, then try this example:
 diagnostics and evaluation plots.
 See the :ref:`plotting-api-reference` for method signatures and options.
 
+Time-based run plots omit the first October–September water year by
+default, including a partial first year. Set ``run.spinup_years = 0`` to
+include all dates. The cutoff applies before date selection, aggregation
+and rolling windows. Model lookup tables and standalone AdjustQ plots
+are unaffected. Evaluation plots use the dates already retained by their
+evaluation. See :doc:`evaluate_flow` for overrides.
+
 Find sources for your object with ``available()``::
 
     catalog = run.plot.available()

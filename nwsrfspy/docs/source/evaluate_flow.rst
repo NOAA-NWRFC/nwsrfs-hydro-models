@@ -13,6 +13,27 @@ Compare a run with daily observations
    scores = evaluation.evaluate(grouping="water_year")
    print(scores[["n", "pbias", "nse", "r2", "kge"]].tail())
 
+By default, a run excludes its first water year from evaluation. Water
+years begin October 1. A simulation starting September 30 excludes just
+that first day, while one starting October 1 excludes a whole water year.
+The simulation start determines the cutoff even if the first observation
+or complete daily mean occurs later.
+
+Use ``spinup_years=0`` for the full record, or a larger nonnegative integer
+to exclude more water years. Set the option on the run for both evaluation
+and plotting, or override it for one evaluation.
+
+.. code-block:: python
+
+   full_run = NwsrfsRun.load_example("NRKW1", spinup_years=0)
+   full_scores = full_run.evaluation().evaluate()
+   later = full_run.evaluation(spinup_years=2)
+
+Daily, instantaneous and AdjustQ evaluations align observations before
+applying the cutoff. All summaries, metrics and evaluation plots use the
+retained pairs. Recreate the evaluator after changing ``run.spinup_years``.
+An ``Evaluation`` built directly from a DataFrame uses all supplied rows.
+
 Each row evaluates one water year, labeled by its ending year. Check ``n``
 to see how many matched daily pairs contributed to the scores. Partial years
 can appear in the results. See :ref:`evaluation-observation-sources` for other

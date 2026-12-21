@@ -128,6 +128,7 @@ def _assert_flow(line, values, factor=1):
 def test_local_and_routed_flow_preserve_model_times(nrkw1_model):
     """Compare time-series overlays against shifted local and routed discharge."""
     run = copy.copy(nrkw1_model)
+    run.spinup_years = 0
     run.shift_sf = True
     dates = slice(run.dates[20], run.dates[52])
     local = run.sacsnow_sf()
@@ -148,7 +149,8 @@ def test_local_and_routed_flow_preserve_model_times(nrkw1_model):
 
 def test_adjustment_flows_keep_native_daily_and_timestep_meanings(sfln2_model):
     """Check native adjustment timestamps and shared daily aggregation."""
-    run = sfln2_model
+    run = copy.copy(sfln2_model)
+    run.spinup_years = 0
     diversion = run.consuse_states["qdiv"].iloc[:, 0]
     returns = run.consuse_states["qrf_out"].iloc[:, 0]
     dates = slice(diversion.index[10], diversion.index[14])
@@ -248,3 +250,19 @@ def test_adjustq_omits_missing_defaults_and_requires_explicit_inputs():
     assert len(obj.plot.hydrograph(time_slice=later).lines) == 2
     with pytest.raises(ValueError, match="contains no records"):
         obj.plot.hydrograph("obs_inst", time_slice=later)
+
+
+def test_run_and_evaluation_plots_exclude_spinup_once(nrkw1_model):
+    run = copy.copy(nrkw1_model)
+    accessor = run.plot
+    evaluation = run.evaluation()
+    start = pd.Timestamp("1980-10-01")
+    for plot, name in ((accessor, "sim"), (evaluation.plot, "simulated")):
+        ax = plot.timeseries(name)
+        assert pd.Timestamp(ax.lines[0].get_xdata()[0]) == start
+    run.spinup_years = 0
+    assert accessor.spinup_years == 0
+    assert evaluation.plot.spinup_years == 1
+    assert accessor._resolve("sim")[0][1].index[0] == run.dates[0]
+    assert evaluation.data.index[0] == start
+    assert run.sim.index[0] == pd.Timestamp("1979-10-01")

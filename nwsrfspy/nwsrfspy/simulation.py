@@ -482,6 +482,10 @@ class NwsrfsRun(_NwrfcAcPrep,
     shift_sf : bool, default False
         Shift local unit hydrograph output forward by one model timestep.
         Set to ``True`` to reproduce the NWRFC autocalibration timing convention.
+    spinup_years : int, default 1
+        Initial October–September water years to omit from evaluation and
+        time-based plots. A partial first year counts. Use zero for the full
+        record. Simulation outputs and model initialization are unchanged.
 
     Attributes
     ----------
@@ -577,9 +581,11 @@ class NwsrfsRun(_NwrfcAcPrep,
                 autocalb_dir: str, 
                 run_dir: str | None = None,
                 forcing_adj: bool | list[str] = True,
-                shift_sf: bool = False):
+                shift_sf: bool = False,
+                spinup_years: int = 1):
 
-        #Initiate nwsrfs_prep  
+        self.spinup_years = spinup_years
+
         _NwrfcAcPrep.__init__(self, autocalb_dir, run_dir)
 
         #Set shift_sf attribute
@@ -590,6 +596,15 @@ class NwsrfsRun(_NwrfcAcPrep,
 
         #Create instances of all relevant NWSRFS models
         self.nwsrfs_run()
+
+    @property
+    def spinup_years(self):
+        """Initial water years excluded from evaluation and time-based plots."""
+        return self._spinup_years
+
+    @spinup_years.setter
+    def spinup_years(self, value):
+        self._spinup_years = _utils._spinup_years(value)
 
     def _interrogate_fa_arg(self,forcing_adj):
         '''
@@ -1504,7 +1519,7 @@ class NwsrfsRun(_NwrfcAcPrep,
             return qnat.rename('sqin')
 
     def evaluation(self, observations="daily_flow", *, tolerance="15min",
-                   adjustq_options=None):
+                   adjustq_options=None, spinup_years=None):
         """Create an evaluator comparing this run with observed flow.
 
         Parameters
@@ -1518,6 +1533,9 @@ class NwsrfsRun(_NwrfcAcPrep,
         adjustq_options : dict, optional
             Observation-only AdjustQ options. See
             :meth:`~nwsrfspy.performance.Evaluation.from_run`.
+        spinup_years : int, optional
+            Override this run's exclusion for this snapshot only. Use 0 to
+            retain the full record.
 
         Returns
         -------
@@ -1531,7 +1549,7 @@ class NwsrfsRun(_NwrfcAcPrep,
         # Delegate preparation to Evaluation; this method returns an evaluator, not scores.
         return Evaluation.from_run(
             self, observations=observations, tolerance=tolerance,
-            adjustq_options=adjustq_options,
+            adjustq_options=adjustq_options, spinup_years=spinup_years,
         )
 
     def adjustq(
@@ -1665,6 +1683,9 @@ class NwsrfsRun(_NwrfcAcPrep,
                 * **shift_sf** (bool): Shift local unit hydrograph output forward
                   by one model timestep for NWRFC autocalibration. Defaults to
                   ``False``.
+                * **spinup_years** (int): Initial water years to omit from
+                  evaluation and time-based plots. Defaults to 1. Use 0 to
+                  include the full record.
 
         Returns:
             NwsrfsRun: Initialized model with the example simulation completed.

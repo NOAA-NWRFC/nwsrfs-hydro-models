@@ -48,9 +48,9 @@ def test_unknown_validated_before_getter(nrkw1_model, monkeypatch):
 def test_run_sources_and_method_options(nrkw1_model):
     accessor = nrkw1_model.plot
     sources = accessor._resolve(("sim", "sacsnow_states.swe", "sacsnow_sf.mean"))
-    pd.testing.assert_series_equal(sources[0][1], nrkw1_model.sim)
-    pd.testing.assert_frame_equal(sources[1][1], nrkw1_model.sacsnow_states["swe"])
-    pd.testing.assert_frame_equal(sources[2][1], nrkw1_model.sacsnow_sf(return_inst=False))
+    pd.testing.assert_series_equal(sources[0][1], nrkw1_model.sim.loc["1980-10-01":])
+    pd.testing.assert_frame_equal(sources[1][1], nrkw1_model.sacsnow_states["swe"].loc["1980-10-01":])
+    pd.testing.assert_frame_equal(sources[2][1], nrkw1_model.sacsnow_sf(return_inst=False).loc["1980-10-01":])
     assert sources[2][0].temporal == "interval_mean"
 
 

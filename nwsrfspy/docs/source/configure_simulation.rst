@@ -39,6 +39,15 @@ local flow forward one model timestep and repeats the first value at the
 start of the record. It leaves upstream routing and observation timestamps
 unchanged. See :doc:`example_basins` for a reference comparison.
 
+Evaluation and plotting period
+------------------------------
+
+``NwsrfsRun`` and ``NwsrfsRun.load_example()`` default to ``spinup_years=1``.
+The first water year, even if partial, is excluded from performance
+evaluation and time-based plots. Pass ``spinup_years=0`` for the full record.
+This setting leaves ``run.sim``, states, forcings, and the model's minimum
+input length unchanged. It is independent of ``shift_sf``.
+
 Local-runoff forcing requirements
 ---------------------------------
 

@@ -8,6 +8,22 @@ import pandas as pd
 import numpy as np
 
 
+def _spinup_years(value):
+    """Validate the number of initial October–September water years to omit."""
+    if isinstance(value, bool) or not isinstance(value, numbers.Integral) or value < 0:
+        raise ValueError("spinup_years must be a nonnegative integer")
+    return int(value)
+
+
+def _after_spinup(data, start, years):
+    """Use the simulation start for every source, including partial first years."""
+    if not years:
+        return data
+    first = start.year + (start.month >= 10)
+    water_year = data.index.year + (data.index.month >= 10)
+    return data.loc[water_year >= first + years]
+
+
 def _sampling_tolerance(tolerance):
     """Normalize a nonnegative nearest-observation matching tolerance."""
     tolerance = pd.Timedelta(tolerance)

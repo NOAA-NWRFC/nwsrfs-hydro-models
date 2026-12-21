@@ -91,6 +91,11 @@ class PlotAccessor:
         self._parent = parent
         self._kind = kind
 
+    @property
+    def spinup_years(self):
+        """Water years excluded by the run or evaluation, zero for AdjustQ."""
+        return getattr(self._parent, "spinup_years", 0)
+
     def available(self):
         """Return registered source metadata without calculating model outputs.
 

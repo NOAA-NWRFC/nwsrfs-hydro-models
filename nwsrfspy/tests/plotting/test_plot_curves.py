@@ -133,7 +133,7 @@ def test_density_opt_in_without_kde(nrkw1_model, monkeypatch):
 def test_density_matches_scipy_and_conversion(nrkw1_model):
     run = nrkw1_model
     reach = run.upflow_names[0]
-    flows = run.upflow[[reach]].iloc[:100].copy()
+    flows = run.upflow[[reach]].iloc[-100:].copy()
     start, stop = flows.index[[0, -1]]
     selection = slice(start, stop)
     native = run.plot.lagk(reach=reach, density=True, time_slice=selection)
@@ -148,7 +148,7 @@ def test_density_matches_scipy_and_conversion(nrkw1_model):
     np.testing.assert_allclose(mx, x / .028316846592, rtol=1e-10)
     assert metric['density'].get_xlabel() == 'Density (1/(cms))'
     assert native['density'].get_shared_y_axes().joined(native['lag'], native['density'])
-    pd.testing.assert_frame_equal(run.upflow[[reach]].iloc[:100], flows)
+    pd.testing.assert_frame_equal(run.upflow[[reach]].iloc[-100:], flows)
 
 
 @pytest.mark.parametrize('values', [[1., 1., 1.], [np.nan, 1., np.nan], [1., np.inf, 2.], [np.nan] * 3])
@@ -301,7 +301,7 @@ def test_reach_colors_are_stable_across_panels_and_selection(nrkw1_model):
     assert len(set(colors.values())) == len(reaches)
     assert all(to_rgba(axes[(r, 'k')].lines[0].get_color()) == colors[r] for r in reaches)
     single = run.plot.lagk(reach=reaches[-1], density=True,
-                           time_slice=slice(run.upflow.index[0], run.upflow.index[99]))
+                           time_slice=slice(run.upflow.index[-100], run.upflow.index[-1]))
     assert all(to_rgba(ax.lines[0].get_color()) == colors[reaches[-1]] for ax in single.values())
     override = run.plot.lagk(reach=reaches[-1], color='orange')
     assert all(to_rgba(ax.lines[0].get_color()) == to_rgba('orange') for ax in override.values())
@@ -353,7 +353,7 @@ def test_adc_facets_share_x_and_both_axis_labels(nrkw1_model):
 def test_lagk_layout_shared_y_label_and_bottom_x_labels(nrkw1_model, density):
     run = nrkw1_model
     first, second = run.upflow_names[:2]
-    options = {'time_slice': slice(run.upflow.index[0], run.upflow.index[99])} if density else {}
+    options = {'time_slice': slice(run.upflow.index[-100], run.upflow.index[-1])} if density else {}
     result = run.plot.lagk(reach=[first, second], density=density, **options)
     lag1, lag2 = result[(first, 'lag')], result[(second, 'lag')]
     k1, k2 = result[(first, 'k')], result[(second, 'k')]
@@ -425,7 +425,7 @@ def test_reach_flow_limits_apply_to_supplied_axes_and_density(nrkw1_model):
     supplied = {(r, p): grid[i, j] for i, r in enumerate(reaches) for j, p in enumerate(('lag', 'k', 'density'))}
     for ax in grid.ravel():
         ax.set_ylim(-1, 1)
-    selected = run.upflow.iloc[:100][reaches]
+    selected = run.upflow.iloc[-100:][reaches]
     expected = {r: np.nanquantile(selected[r], [.1, .9]) for r in reaches}
     result = run.plot.lagk(reach=reaches, density=True, axes=supplied, flow_quantiles=[.1, .9],
                            time_slice=slice(selected.index[0], selected.index[-1]))

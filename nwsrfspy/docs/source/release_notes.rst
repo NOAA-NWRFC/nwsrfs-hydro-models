@@ -7,6 +7,11 @@ Release notes
 Compatibility and installation
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
+* Run-based evaluation and time-based plots now skip the first water year
+  by default, including a partial first year. Pass ``spinup_years=0`` to
+  ``NwsrfsRun`` or ``load_example()`` to restore the full analysis period.
+  Raw simulation outputs still include every timestep.
+
 * Use ``nwsrfspy`` for both installation and imports. Replace
   ``from nwsrfs_py import simulation`` with ``from nwsrfspy import simulation``.
   The old import emits a ``DeprecationWarning`` starting in 1.1.0 and works

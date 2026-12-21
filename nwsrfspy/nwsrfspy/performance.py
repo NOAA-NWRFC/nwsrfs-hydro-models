@@ -211,6 +211,7 @@ class Evaluation:
 
     def __init__(self, data, observed, simulated):
         # Composition: Evaluation owns a grouper and creates a Metric per group.
+        self._spinup_years = 0  # Directly supplied pairs have no run spin-up.
         self.groupings = Groupings(data)
         for name in (observed, simulated):
             if name not in data.columns:
@@ -219,6 +220,11 @@ class Evaluation:
         Metric(data[observed], data[simulated])
         self.observed = observed
         self.simulated = simulated
+
+    @property
+    def spinup_years(self):
+        """Number of initial water years excluded when creating this snapshot."""
+        return self._spinup_years
 
     @property
     def data(self):
@@ -505,7 +511,7 @@ class Evaluation:
     # Alternative constructor: cls is the class, rather than an existing instance.
     @classmethod
     def from_run(cls, run, observations="daily_flow", *, tolerance="15min",
-                 adjustq_options=None):
+                 adjustq_options=None, spinup_years=None):
         """Prepare aligned flow pairs from a simulation run.
 
         Parameters
@@ -531,13 +537,17 @@ class Evaluation:
             ``include_sim`` may only be False. The adjustment timestep must match
             the simulation. Source-selection flags can exclude daily or
             instantaneous observations, but at least one source must be available.
+        spinup_years : int, optional
+            Defaults to the run's setting. Omit initial water years starting
+            with the year containing the first simulation timestamp. Use 0
+            for the full record. Filtering follows observation alignment.
 
         Returns
         -------
         Evaluation
             Snapshot with ``observed`` and ``simulated`` columns accessible via
-            :attr:`data`. The simulation grid is retained, or its complete daily
-            mean grid for daily evaluation. Unmatched observations remain NaN.
+            :attr:`data`. After spin-up, pairs use the simulation grid or its
+            complete daily means. Unmatched observations remain NaN.
 
         Raises
         ------
@@ -573,6 +583,10 @@ class Evaluation:
 
         # Validate simulation first to establish the reference timezone for observations.
         sim = cls._run_flow(run.sim, "simulated")
+        if spinup_years is None:
+            spinup_years = getattr(run, "spinup_years", 0)
+        spinup_years = _utils._spinup_years(spinup_years)
+        start = sim.index[0]
         timezone = sim.index.tz
 
         # Closure: cls, run and timezone come from this enclosing from_run() call.
@@ -613,7 +627,9 @@ class Evaluation:
             obs = obs.reindex(sim.index)
 
         paired = pd.DataFrame({"observed": obs, "simulated": sim}, index=sim.index)
+        paired = _utils._after_spinup(paired, start, spinup_years)
         result = cls(paired, observed="observed", simulated="simulated")
+        result._spinup_years = spinup_years
         # Private flow provenance for summaries and plotting. Directly
         # constructed evaluators deliberately have unknown units/semantics.
         result._plot_flow_semantics = (

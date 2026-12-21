@@ -190,6 +190,9 @@ def test_real_run_convenience_method(nrkw1_model, nrkw1_evaluation):
     assert result.n.sum() > 0
     sim = nrkw1_model.sim
     expected = _utils._daily_mean(sim) if source == "daily_flow" else sim
+    expected = expected.loc["1980-10-01":]
+    assert evaluation.spinup_years == nrkw1_model.spinup_years == 1
+    assert evaluation.data.index.equals(expected.index)
     np.testing.assert_allclose(evaluation.data.simulated, expected, equal_nan=True)
     if source == "daily_flow":
         obs = nrkw1_model.daily_flow.flow_cfs.reindex(expected.index)
@@ -211,3 +214,34 @@ def test_adjustq_and_run_forward_tolerance():
         result = Evaluation.from_run(run, 'adjustq',
                                      adjustq_options={'tolerance': '20min'}).data
     np.testing.assert_allclose(result.observed, [np.nan, 10, 20], equal_nan=True)
+
+
+def test_spinup_counts_partial_first_water_year(dsbt2_model):
+    # The first partial day disappears during daily averaging. It still sets
+    # the first water year for both instantaneous and daily evaluations.
+    assert dsbt2_model.sim.index[0] == pd.Timestamp("2000-09-30 12:00")
+    for source in ("daily_flow", "inst_flow"):
+        assert dsbt2_model.evaluation(source).data.index[0] == pd.Timestamp("2000-10-01")
+        later = Evaluation.from_run(dsbt2_model, source, spinup_years=2)
+        assert later.data.index[0] == pd.Timestamp("2001-10-01")
+    assert dsbt2_model.spinup_years == 1
+
+
+def test_spinup_override_and_snapshot():
+    run = NwsrfsRun.load_example("NRKW1", spinup_years=0)
+    full = run.evaluation()
+    assert full.data.index[0] == run.dates[0]
+    run.spinup_years = 1
+    assert run.evaluation().data.index[0] == pd.Timestamp("1980-10-01")
+    pd.testing.assert_frame_equal(run.evaluation(spinup_years=0).data, full.data)
+    assert run.evaluation(spinup_years=100).data.empty
+    assert full.spinup_years == 0
+    assert run.sim.index.equals(run.dates)
+
+
+@pytest.mark.parametrize("years", [-1, 1.5, True, "1"])
+def test_invalid_spinup_years(years):
+    with pytest.raises(ValueError, match="spinup_years"):
+        NwsrfsRun.load_example("NRKW1", spinup_years=years)
+    with pytest.raises(ValueError, match="spinup_years"):
+        Evaluation.from_run(make_run(), spinup_years=years)
