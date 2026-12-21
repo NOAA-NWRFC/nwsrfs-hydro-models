@@ -201,6 +201,16 @@ def test_daily_calendar_and_rolling_wrap():
     assert all(len(group) == 7 for group in full.values())
 
 
+def test_grouped_pbias_precision_and_rounding():
+    data = frame(["2024-09-30", "2024-10-01"], [3, 3], [4, 2])
+    evaluation = Evaluation(data, "obs", "sim")
+    scores = evaluation.evaluate("water_year")
+    np.testing.assert_allclose(scores["pbias"], [100 / 3, -100 / 3], rtol=1e-14)
+    rounded = evaluation.evaluate(
+        "water_year", metrics="pbias", metric_options={"pbias": {"dec": 2}})
+    assert rounded["pbias"].tolist() == [33.33, -33.33]
+
+
 def test_single_metric_missing_pairs_and_options():
     data = frame(["2025-10-01", "2025-10-02", "2025-10-03"],
                  [3, np.nan, 6], [4, 99, np.nan])

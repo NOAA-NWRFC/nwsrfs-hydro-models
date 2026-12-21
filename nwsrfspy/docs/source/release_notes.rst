@@ -234,8 +234,8 @@ Performance evaluation
   NSE, KGE, volumetric, Liu mean, and least-squares combined efficiency metrics
   through snake_case methods.
   ``gof()`` returns a pandas Series with the 29-metric summary.
-  ``npbias()`` computes ``1 - abs(pbias) / 100``; it preserves PBIAS rounding
-  by default, with ``dec=None`` available to disable rounding.
+  ``npbias()`` computes ``1 - abs(pbias) / 100``. It rounds PBIAS to one decimal
+  before normalization by default. Use ``dec=None`` to disable rounding.
 * Pair metric inputs by position, including pandas Series, and always remove
   pairs containing NaN. Use sample standard deviations (``ddof=1``), reject
   infinite inputs, and return NaN for undefined metrics. ``r2()`` uses squared

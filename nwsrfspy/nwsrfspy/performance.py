@@ -1142,13 +1142,14 @@ class Metric:
         value = 100 * self._ratio(self.rmse(), spread)
         return value if dec is None else float(np.round(value, dec))
 
-    def pbias(self, dec=1):
+    def pbias(self, dec=None):
         """Percent bias; positive values indicate overprediction.
 
         Parameters
         ----------
-        dec : int or None, default 1
-            Number of decimal places used for rounding; None disables rounding.
+        dec : int or None, default None
+            Return full precision by default. Pass an integer to round the
+            result to that many decimal places.
 
         Returns
         -------
@@ -1676,8 +1677,9 @@ class Metric:
 
         Notes
         -----
-        NRMSE and PBIAS retain their conventional one-decimal rounding even
-        when ``digits=None``. The seasonal NSE uses ``j=1`` by default here,
+        PBIAS uses only the final summary rounding. Set ``digits=None`` for
+        full-precision PBIAS. NRMSE retains its one-decimal rounding.
+        The seasonal NSE uses ``j=1`` by default here,
         whereas its standalone default is 2. Low-flow KGE uses no epsilon.
         Spearman correlation and normalized bias are available separately via
         :meth:`r_spearman` and :meth:`npbias`.

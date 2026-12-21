@@ -4,6 +4,7 @@ Inputs include ties and unpaired missing values. CSVs contain R results rounded
 at 12 decimals; no R installation is needed to run these regression tests.
 R2 and bR2 intentionally differ from the R fixtures' NSE-based definitions
 and are checked separately against squared Pearson correlation.
+The R fixtures round PBIAS to one decimal before reporting it.
 """
 from pathlib import Path
 
@@ -18,12 +19,19 @@ OBS = [1, 2, 2, 4, 8, 16, np.nan, 3]
 SIM = [1.2, 1.8, 3, 3.5, 10, 12, 7, np.nan]
 
 
+def _assert_r_summary(result, expected):
+    # Match the precision of the historical R fixture for this comparison.
+    result = result.copy()
+    result["PBIAS %"] = round(result["PBIAS %"], 1)
+    parity_names = expected.index.difference(["R2", "bR2"])
+    np.testing.assert_allclose(result[parity_names], expected[parity_names], atol=1e-11, rtol=0)
+
+
 def test_r_default_summary():
     expected = pd.read_csv(DATA / "metrics_r_default.csv", index_col="metric")["value"]
     result = Metric(OBS, SIM).gof(digits=None)
     assert result.index.tolist() == expected.index.tolist()
-    parity_names = expected.index.difference(["R2", "bR2"])
-    np.testing.assert_allclose(result[parity_names], expected[parity_names], atol=1e-11, rtol=0)
+    _assert_r_summary(result, expected)
 
 
 @pytest.mark.parametrize("method", ["2009", "2012", "2021"])
@@ -34,8 +42,7 @@ def test_r_variant_summary(method):
                                 s=(0.5, 2, 1.5), method=method,
                                 low_flow_threshold=0.8,
                                 high_flow_threshold=0.2, digits=None)
-    parity_names = expected.index.difference(["R2", "bR2"])
-    np.testing.assert_allclose(result[parity_names], expected[parity_names], atol=1e-11, rtol=0)
+    _assert_r_summary(result, expected)
 
 
 def test_r_low_flow_variants():
@@ -133,6 +140,18 @@ def test_degenerate_and_zero_flows():
 ])
 def test_normalized_bias(sim, expected):
     assert Metric([1, 3], sim).npbias() == pytest.approx(expected)
+
+
+def test_pbias_precision_and_summary_rounding():
+    fit = Metric(OBS, SIM)
+    assert fit.pbias() == fit.pbias(dec=None)
+    assert fit.pbias() == pytest.approx(-100 * 1.5 / 33, abs=1e-12)
+    assert fit.pbias(dec=1) == -4.5
+    assert fit.pbias(dec=0) == -5
+    assert fit.pbias(dec=3) == -4.545
+    assert fit.gof()["PBIAS %"] == -4.55
+    assert fit.gof(digits=None)["PBIAS %"] == fit.pbias()
+    assert np.isnan(Metric([0], [1]).pbias())
 
 
 def test_normalized_bias_rounding_and_missing_values():
