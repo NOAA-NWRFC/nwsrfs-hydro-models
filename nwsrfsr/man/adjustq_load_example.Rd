@@ -22,10 +22,17 @@ Runs \code{\link[=adjustq]{adjustq()}} using the bundled NRKW1 daily observation
 observations, and (optionally) model simulation.
 }
 \details{
-\strong{Breaking change in 1.1.0:} when \code{sim = FALSE}, you must supply \code{dt_hours}
-explicitly (for example, \code{adjustq_load_example(sim = FALSE, dt_hours = 6L)}),
-matching \code{\link[=adjustq]{adjustq()}} and the Python \code{AdjustQ.load_example()} interface.
-Previously \code{sim = FALSE} defaulted silently to a 6-hour timestep.
+\strong{Breaking changes in 1.1.0:}
+\itemize{
+\item When \code{sim = FALSE}, you must supply \code{dt_hours} explicitly (for example,
+\code{adjustq_load_example(sim = FALSE, dt_hours = 6L)}), matching \code{\link[=adjustq]{adjustq()}}
+and the Python \code{AdjustQ.load_example()} interface. Previously \code{sim = FALSE}
+defaulted silently to a 6-hour timestep.
+\item When \code{sim = TRUE}, the bundled NRKW1 simulation inherits \code{load_example()}'s
+new \code{shift_sf = FALSE} default (matching \code{nwsrfspy} 1.1.0). Pass a run from
+\code{load_example("NRKW1", shift_sf = TRUE)} to \code{\link[=adjustq]{adjustq()}} directly if you
+need the historical NWRFC autocalibration shift.
+}
 }
 \examples{
 # With simulation (dt_hours inferred as 6L)

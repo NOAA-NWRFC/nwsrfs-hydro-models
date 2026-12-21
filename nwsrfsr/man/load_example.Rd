@@ -7,7 +7,7 @@
 load_example(
   lid = "NRKW1",
   forcing_adj = TRUE,
-  shift_sf = TRUE,
+  shift_sf = FALSE,
   return_inst = TRUE
 )
 }
@@ -19,7 +19,10 @@ load_example(
 \code{FALSE} adjusts none, and a character vector naming a subset of \code{"map"}, \code{"mat"},
 \code{"ptps"} and \code{"pet"} adjusts only those. Default \code{TRUE}.}
 
-\item{shift_sf}{Logical; shift UH flow forward one timestep. Default \code{TRUE}.}
+\item{shift_sf}{Logical; shift local unit hydrograph output forward one model
+timestep (repeating the first value at the start of the record). Set to
+\code{TRUE} to reproduce the NWRFC autocalibration timing convention. Default
+\code{FALSE}.}
 
 \item{return_inst}{Logical; return instantaneous streamflow rather than
 period average. Default \code{TRUE}.}

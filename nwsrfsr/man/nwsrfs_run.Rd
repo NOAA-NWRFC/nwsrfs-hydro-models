@@ -8,7 +8,7 @@ nwsrfs_run(
   autocalb_dir,
   run_dir = NULL,
   forcing_adj = TRUE,
-  shift_sf = TRUE,
+  shift_sf = FALSE,
   return_inst = TRUE
 )
 }
@@ -25,8 +25,10 @@ When SNOW-17 is disabled or \code{ptps} is derived via \code{\link[=rsnwelev]{rs
 \verb{area_elev*} CSV, \code{"ptps"} is automatically excluded from climatological
 forcing adjustments. Default \code{TRUE}.}
 
-\item{shift_sf}{Logical; shift UH-derived streamflow forward one timestep
-(required for NWRFC calibrations). Default \code{TRUE}.}
+\item{shift_sf}{Logical; shift local unit hydrograph output forward one model
+timestep (repeating the first value at the start of the record). Set to
+\code{TRUE} to reproduce the NWRFC autocalibration timing convention. Default
+\code{FALSE}.}
 
 \item{return_inst}{Logical; return instantaneous streamflow rather than
 period average. Default \code{TRUE}.}
@@ -111,7 +113,7 @@ SAC-Snow zone and channel inflow is area-weighted before routing.
 \item{pars}{Parameter \code{data.frame} (with \code{n_clmods} bookkeeping row removed)}
 \item{forcing_raw}{Named list of raw (unadjusted) forcing \code{data.frame}s, or \code{NULL}}
 \item{upflow}{Named list of upstream flow \code{data.frame}s, or \code{NULL}}
-\item{daily_flow}{Daily observed flow \code{data.frame}}
+\item{daily_flow}{Daily observed flow \code{data.frame}, or \code{NULL}}
 \item{inst_flow}{Instantaneous observed flow \code{data.frame}, or \code{NULL}}
 \item{dt_hours}{Model timestep in hours (\code{1}, \code{2}, \code{3}, \code{4}, \code{6}, \code{8}, \code{12}, or \code{24})}
 \item{zone_names}{Character vector of SAC-Snow zone names}

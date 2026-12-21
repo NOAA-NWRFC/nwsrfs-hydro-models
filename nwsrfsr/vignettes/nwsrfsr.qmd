@@ -49,9 +49,12 @@ disabled in warmer regions) and the unit-hydrograph routing:
    Accounting (SAC-SMA) in each runoff zone to produce total channel inflow
    (`tci`, mm per 6 hours) alongside internal snow and soil states.
 - **Unit hydrograph routing (`uh()`)**: Convolves per-zone `tci` with a
-   two-parameter gamma unit hydrograph to convert runoff depth (mm) into local
-   streamflow (cfs), shifted one step forward to align end-of-interval discharge
-   with beginning-of-interval timestamps.
+   two-parameter gamma or supplied-ordinate unit hydrograph to convert runoff
+   depth (mm) into local streamflow (cfs). High-level runs (`nwsrfs_run()`,
+   `load_example()`) leave local UH output unshifted by default
+   (`shift_sf = FALSE`); set `shift_sf = TRUE` to reproduce the NWRFC
+   autocalibration timing convention that shifts local flow forward one
+   timestep.
 
 Several optional modules may be used when they are applicable:
 
@@ -335,7 +338,7 @@ an `nwsrfs_run` object:
 ```{r}
 #| label: routing-equivalence
 tci_mat = cbind(states$tci_1, states$tci_2)
-local_cfs = uh(6L, tci_mat, nrkw1_pars, sum_zones = TRUE)
+local_cfs = uh(6L, tci_mat, nrkw1_pars, sum_zones = TRUE, start_of_timestep = FALSE)
 routed_forks = lagk(6L, nrkw1_upflow, nrkw1_pars, sum_routes = FALSE)
 
 run_nrkw1 = load_example("NRKW1")

@@ -56,9 +56,9 @@ def main() -> int:
         shutil.rmtree(outdir)
     os.makedirs(outdir, exist_ok=True)
 
-    # 1. Lookup tables on bundled NRKW1 and SFLN2
-    r_nrkw1 = simulation.NwsrfsRun.load_example("NRKW1", shift_sf=True)
-    r_sfln2 = simulation.NwsrfsRun.load_example("SFLN2", shift_sf=True)
+    # 1. Lookup tables on bundled NRKW1 and SFLN2 (default timing: shift_sf omitted -> False)
+    r_nrkw1 = simulation.NwsrfsRun.load_example("NRKW1")
+    r_sfln2 = simulation.NwsrfsRun.load_example("SFLN2")
     r_nrkw1.uh.reset_index(names="hours").to_csv(os.path.join(outdir, "uh_NRKW1.csv"), index=False)
     r_sfln2.uh.reset_index(names="hours").to_csv(os.path.join(outdir, "uh_SFLN2.csv"), index=False)
     r_nrkw1.peadj_table.reset_index().to_csv(os.path.join(outdir, "peadj_NRKW1.csv"), index=False)
@@ -93,7 +93,7 @@ def main() -> int:
     pd.concat([pars_base, pd.DataFrame(ord_rows)], ignore_index=True).to_csv(
         os.path.join(ord_dir, "results_por_01", "pars_optimal.csv"), index=False
     )
-    py_ord = simulation.NwsrfsRun(ord_dir, "results_por_01", shift_sf=True)
+    py_ord = simulation.NwsrfsRun(ord_dir, "results_por_01")
     py_ord.sim.rename("sim").to_csv(os.path.join(outdir, "sim_ordinate_uh.csv"), index=False)
     py_ord._uh.return_uh(3).set_axis(py_ord.uh_zone_names, axis=1).reset_index(
         names="hours"
@@ -117,7 +117,7 @@ def main() -> int:
     pd.concat([pars_sh, shared_rows], ignore_index=True).to_csv(
         os.path.join(sh_dir, "results_por_02", "pars_optimal.csv"), index=False
     )
-    py_sh = simulation.NwsrfsRun(sh_dir, "results_por_02", shift_sf=True)
+    py_sh = simulation.NwsrfsRun(sh_dir, "results_por_02")
     py_sh.sim.rename("sim").to_csv(os.path.join(outdir, "sim_shared_uh.csv"), index=False)
     py_sh.uh.reset_index(names="hours").to_csv(os.path.join(outdir, "uh_shared.csv"), index=False)
 
@@ -151,7 +151,7 @@ def main() -> int:
         os.path.join(rs_dir, "results_por_01", "pars_optimal.csv"), index=False
     )
 
-    py_rs = simulation.NwsrfsRun(rs_dir, "results_por_01", shift_sf=True)
+    py_rs = simulation.NwsrfsRun(rs_dir, "results_por_01")
     py_rs.sim.rename("sim").to_csv(os.path.join(outdir, "sim_rsnwelev_init.csv"), index=False)
     py_rs.update_pars(
         pd.DataFrame({"p_name": ["pxtemp_SFLN2-1", "talr_SFLN2-2"], "value": [2.5, 0.75]})
@@ -161,12 +161,12 @@ def main() -> int:
     # 5. Multi-timestep (12-hour) NRKW1 (with Lag-K) and SFLN2 (with Chanloss + Consuse)
     nrkw1_12_dir = os.path.join(outdir, "case_nrkw1_12hr")
     _copy_subset_autocalb("NRKW1", "results_por_02", nrkw1_12_dir, n_steps=n_steps, step_stride=2)
-    py_nrkw1_12 = simulation.NwsrfsRun(nrkw1_12_dir, "results_por_02", shift_sf=True)
+    py_nrkw1_12 = simulation.NwsrfsRun(nrkw1_12_dir, "results_por_02")
     py_nrkw1_12.sim.rename("sim").to_csv(os.path.join(outdir, "sim_nrkw1_12hr.csv"), index=False)
 
     sfln2_12_dir = os.path.join(outdir, "case_sfln2_12hr")
     _copy_subset_autocalb("SFLN2", "results_por_01", sfln2_12_dir, n_steps=n_steps, step_stride=2)
-    py_sfln2_12 = simulation.NwsrfsRun(sfln2_12_dir, "results_por_01", shift_sf=True)
+    py_sfln2_12 = simulation.NwsrfsRun(sfln2_12_dir, "results_por_01")
     py_sfln2_12.sim.rename("sim").to_csv(os.path.join(outdir, "sim_sfln2_12hr.csv"), index=False)
 
     # 6. Optional SNOW-17 (rain-only NRKW1 & SFLN2) (#25)
@@ -188,7 +188,7 @@ def main() -> int:
             & ~((pars_ns["type"] == "fa_limit") & pars_ns["name"].str.startswith("ptps_"))
         ].copy()
         pars_ns.to_csv(os.path.join(ns_dir, run_sub, "pars_optimal.csv"), index=False)
-        py_ns = simulation.NwsrfsRun(ns_dir, run_sub, shift_sf=True)
+        py_ns = simulation.NwsrfsRun(ns_dir, run_sub)
         assert py_ns.snow17_logic is False
         py_ns.sim.rename("sim").to_csv(os.path.join(outdir, f"sim_{case_name}.csv"), index=False)
 
@@ -201,30 +201,52 @@ def main() -> int:
     pars_rt = pd.read_csv(os.path.join(rt_dir, "results_por_02", "pars_optimal.csv"))
     pars_rt = pars_rt.loc[pars_rt["type"] == "lagk"].copy()
     pars_rt.to_csv(os.path.join(rt_dir, "results_por_02", "pars_optimal.csv"), index=False)
-    py_rt = simulation.NwsrfsRun(rt_dir, "results_por_02", shift_sf=True)
+    py_rt = simulation.NwsrfsRun(rt_dir, "results_por_02")
     assert py_rt.localflow_logic is False
     assert py_rt.upflow_logic is True
     assert py_rt.daily_flow is None
     py_rt.sim.rename("sim").to_csv(os.path.join(outdir, "sim_case_nrkw1_routing_only.csv"), index=False)
 
     # 8. Four additional bundled examples in nwsrfsr (DSBT2, FSSO3, WCHW1, WGCM8)
+    #    plus daily pair & grouped evaluation metrics for all 6 R-bundled examples
+    eval_metrics = ("nse", "kge", "r_pearson", "pbias", "rmse", "mae")
+    eval_opts = {"kge": {"method": "2009"}}
+    eval_groupings = ("period_of_record", "month", "water_year", "flow_quantile")
+
+    def _export_eval(py_run, tag: str, spinup_years: int = 1):
+        ev = py_run.evaluation(observations="daily_flow", spinup_years=spinup_years)
+        pairs = ev.data.copy()
+        pairs.insert(0, "date", pairs.index.strftime("%Y-%m-%d"))
+        pairs.to_csv(os.path.join(outdir, f"eval_pairs_{tag}.csv"), index=False)
+        for grp in eval_groupings:
+            tbl = ev.evaluate(grouping=grp, metrics=eval_metrics, metric_options=eval_opts)
+            tbl.rename_axis("group").reset_index().to_csv(
+                os.path.join(outdir, f"eval_{tag}_{grp}.csv"), index=False
+            )
+
+    _export_eval(r_nrkw1, "NRKW1", spinup_years=1)
+    _export_eval(r_sfln2, "SFLN2", spinup_years=1)
+
     for lid in ("DSBT2", "FSSO3", "WCHW1", "WGCM8"):
-        py_ex = simulation.NwsrfsRun.load_example(lid, shift_sf=True)
+        py_ex = simulation.NwsrfsRun.load_example(lid)
         py_ex.sim.rename("sim").to_csv(os.path.join(outdir, f"sim_{lid}.csv"), index=False)
         py_ex.uh.reset_index(names="hours").to_csv(os.path.join(outdir, f"uh_{lid}.csv"), index=False)
         py_ex.peadj_table.reset_index().to_csv(os.path.join(outdir, f"peadj_{lid}.csv"), index=False)
         py_ex.pars.to_csv(os.path.join(outdir, f"pars_{lid}.csv"), index=False)
         if lid == "FSSO3":
             py_ex.forcings["ptps"].to_csv(os.path.join(outdir, "ptps_FSSO3.csv"), index=False)
+        _export_eval(py_ex, lid, spinup_years=1)
+        if lid == "DSBT2":
+            _export_eval(py_ex, "DSBT2_su0", spinup_years=0)
 
     # 9. Python-only bundled examples (SAKW1, SNAI1; kept out of nwsrfsr/data for CRAN 5 MB limit)
-    py_sak = simulation.NwsrfsRun.load_example("SAKW1", shift_sf=True)
+    py_sak = simulation.NwsrfsRun.load_example("SAKW1")
     py_sak.sim.rename("sim").to_csv(os.path.join(outdir, "sim_SAKW1.csv"), index=False)
     py_sak.uh.reset_index(names="hours").to_csv(os.path.join(outdir, "uh_SAKW1.csv"), index=False)
     py_sak.peadj_table.reset_index().to_csv(os.path.join(outdir, "peadj_SAKW1.csv"), index=False)
     py_sak.forcings["ptps"].to_csv(os.path.join(outdir, "ptps_SAKW1.csv"), index=False)
 
-    py_sna = simulation.NwsrfsRun.load_example("SNAI1", shift_sf=True)
+    py_sna = simulation.NwsrfsRun.load_example("SNAI1")
     assert py_sna.localflow_logic is False
     assert py_sna.chanloss_logic is True
     py_sna.sim.rename("sim").to_csv(os.path.join(outdir, "sim_SNAI1.csv"), index=False)

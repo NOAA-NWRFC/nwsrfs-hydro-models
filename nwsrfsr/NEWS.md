@@ -1,5 +1,12 @@
 # nwsrfsr 1.1.0
 
+* **Breaking change (streamflow timing default):** `nwsrfs_run()` and
+  `load_example()` (and therefore `adjustq_load_example(sim = TRUE)`) now
+  default to `shift_sf = FALSE`, matching `nwsrfspy` 1.1.0. Set
+  `shift_sf = TRUE` explicitly when reproducing historical NWRFC
+  autocalibration timing conventions (which shift local UH flow forward one
+  model timestep). `update_pars()` preserves whichever `shift_sf` value was
+  configured on the run.
 * Add multi-timestep support (`1`, `2`, `3`, `4`, `6`, `8`, `12`, and `24` hours;
   `1`--`12` hours for `fa_nwrfc()`) across `nwsrfs_run()`, `sac_snow()`, `uh()`,
   `lagk()`, `chanloss()`, `consuse()`, and `adjustq()`, including updated `Lag-K`
@@ -40,8 +47,18 @@
   `nwsrfs_run()` `consuse()` daily averaging with Python's complete-day
   `utils._daily_mean()` convention (omitting trailing incomplete days rather
   than carrying the final flow sample forward), and preserve leading zeros on
-  delayed-peak gamma unit hydrographs in `uh2p()` (matching the Fortran fix in
-  `uh_optim.f90` / `uh2p_get_scale.f90`).
+  delayed-peak gamma unit hydrographs in `uh2p()` and shared Fortran `duamel.f`
+  (matching `uh_optim.f90` / `uh2p_get_scale.f90`).
+* Align `sim_to_daily()`, `flow_metrics(by = "quantile")`, and
+  `plot_cumulative()` with `nwsrfspy` 1.1.0: count `spinup_years` from the
+  original simulation start timestamp before omitting partial boundary days,
+  use timestep-aware complete-day means (half-weighted shared midnight endpoints
+  on midnight grids, unweighted `k`-sample means on phase-offset or
+  period-average grids, direct dates for 24-hour series, and retained `NA` rows
+  for complete days with missing interior samples), compute observed-flow
+  quantile thresholds (type 7, ties to lower band) from all nonmissing
+  observations before dropping missing simulations, and retain visible `NA`
+  gaps with common-sample multi-run pairing in `plot_cumulative()`.
 * Integrate `area_elev*.csv` precipitation typing via `rsnwelev()` into
   `nwsrfs_run()` and `update_pars()` (`ptps_logic`, `area_elev_logic`,
   `area_elev`), automatically excluding `ptps` from `fa_nwrfc()` adjustments

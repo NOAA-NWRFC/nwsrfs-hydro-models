@@ -425,4 +425,12 @@ test_that("uh2p() and uh_ordinates() preserve delayed rising-limb ordinates befo
   u_long = uh2p(3, sc, 1, max_len = 1000L)
   expect_equal(length(u_long), 901L)
   expect_true(u_long[1L] == 0)
+
+  # duamel.f (K = 1 gamma routing in uh()) also preserves delayed rising-limb ordinates
+  tci_imp = matrix(c(25.4, rep(0, 999L)), ncol = 1L, dimnames = list(NULL, "Z-1"))
+  sf_gamma = uh(3L, tci_imp, pars_delayed, sum_zones = TRUE, start_of_timestep = FALSE)
+  sf_ord = uh(3L, tci_imp, pars_delayed, ordinates = matrix(u_f, ncol = 1L), sum_zones = TRUE, start_of_timestep = FALSE)
+  expect_true(all(sf_gamma[1:2] == 0))
+  expect_equal(which.max(sf_gamma), which.max(u_f))
+  expect_equal(sf_gamma, sf_ord, tolerance = 1e-4)
 })

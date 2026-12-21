@@ -2,26 +2,26 @@
 % Please edit documentation in R/plots.R
 \name{sim_to_daily}
 \alias{sim_to_daily}
-\title{Convert 6-hour simulated flow to period-averaged daily discharge}
+\title{Convert simulated flow to complete-day daily mean discharge}
 \usage{
 sim_to_daily(x, obs = NULL, ts = NULL, spinup_years = 1L)
 }
 \arguments{
 \item{x}{An \code{"nwsrfs_run"} object from \code{\link[=nwsrfs_run]{nwsrfs_run()}} or \code{\link[=load_example]{load_example()}},
-or a numeric vector of 6-hour simulated flow (in cfs) when \code{ts} is
-supplied.}
+or a numeric vector of simulated flow (in cfs) when \code{ts} is supplied.}
 
 \item{obs}{Optional daily observed flow \code{data.frame} with columns \code{year},
 \code{month}, \code{day}, and \code{flow_cfs} (plus optional \code{Source}). When \code{x} is an
 \code{"nwsrfs_run"} object and \code{obs = NULL}, \code{x$daily_flow} is used if present;
 pass \code{obs = FALSE} to omit observations.}
 
-\item{ts}{Timestamp \code{data.frame} with columns \code{year}, \code{month}, and \code{day}
-matching \code{x} when \code{x} is a numeric vector. Ignored when \code{x} is an
-\code{"nwsrfs_run"} object.}
+\item{ts}{Timestamp \code{data.frame} with columns \code{year}, \code{month}, \code{day} (and
+\code{hour} for subdaily data) matching \code{x} when \code{x} is a numeric vector.
+Ignored when \code{x} is an \code{"nwsrfs_run"} object.}
 
 \item{spinup_years}{Integer number of initial water years (Oct 1 - Sep 30) to
-discard as model spin-up. Default \code{1L}; set \code{0L} to retain the full record.}
+discard as model spin-up, counted from the original simulation start date.
+Default \code{1L}; set \code{0L} to retain the full record.}
 }
 \value{
 A daily \code{data.frame} ordered by \code{date} with columns \code{year}, \code{month},
@@ -29,11 +29,27 @@ A daily \code{data.frame} ordered by \code{date} with columns \code{year}, \code
 \code{Source}, \code{local_cfs} (\code{sacsnow_sf}), and \code{lagk_cfs} (\code{lagk_route}).
 }
 \description{
-Aligns beginning-of-timestep 6-hour instantaneous discharge from NWSRFS
-simulations with daily mean gauge records by computing the trapezoidal
-6-hour period average \code{(sim[t] + sim[t + 1]) / 2} before averaging to
-calendar days. Optionally merges observed daily flow and removes initial
-spin-up water years.
+Aggregates regular subdaily or daily simulated discharge from NWSRFS
+simulations to calendar-day means aligned with daily gauge records. For
+subdaily instantaneous grids containing midnight samples (\code{hour == 0}), each
+complete day spans \code{k + 1} consecutive samples (\code{k = 24 / dt_hours}) with
+half-weighted shared midnight endpoints; for subdaily instantaneous grids
+without midnight samples or for period-average flows (\code{return_inst = FALSE}),
+each complete \code{k}-sample calendar day uses the unweighted arithmetic mean;
+24-hour flows are returned directly under their calendar dates. Incomplete
+boundary windows are omitted, while complete days containing a missing value
+are retained with \code{sim_cfs = NA}.
+}
+\details{
+Spin-up water years (\code{spinup_years}, Oct 1 - Sep 30 labeled by ending year)
+are counted from the \strong{original simulation start timestamp} before omitting
+partial boundary days or missing values, keeping water years \verb{>= first_wy + spinup_years}.
+
+For the numeric-vector interface, \code{ts} must contain \code{year}, \code{month}, and
+\code{day}. When \code{ts} represents strictly consecutive daily dates (one row per
+day), \code{hour} may be omitted; subdaily numeric-vector inputs require an \code{hour}
+column in \code{ts} so timestep spacing and midnight alignment can be inferred
+unambiguously.
 }
 \examples{
 run = load_example("NRKW1")

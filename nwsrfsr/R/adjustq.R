@@ -243,10 +243,15 @@ adjustq = function(
 #' observations, and (optionally) model simulation.
 #'
 #' @details
-#' **Breaking change in 1.1.0:** when `sim = FALSE`, you must supply `dt_hours`
-#' explicitly (for example, `adjustq_load_example(sim = FALSE, dt_hours = 6L)`),
-#' matching [adjustq()] and the Python `AdjustQ.load_example()` interface.
-#' Previously `sim = FALSE` defaulted silently to a 6-hour timestep.
+#' **Breaking changes in 1.1.0:**
+#' - When `sim = FALSE`, you must supply `dt_hours` explicitly (for example,
+#'   `adjustq_load_example(sim = FALSE, dt_hours = 6L)`), matching [adjustq()]
+#'   and the Python `AdjustQ.load_example()` interface. Previously `sim = FALSE`
+#'   defaulted silently to a 6-hour timestep.
+#' - When `sim = TRUE`, the bundled NRKW1 simulation inherits `load_example()`'s
+#'   new `shift_sf = FALSE` default (matching `nwsrfspy` 1.1.0). Pass a run from
+#'   `load_example("NRKW1", shift_sf = TRUE)` to [adjustq()] directly if you
+#'   need the historical NWRFC autocalibration shift.
 #'
 #' @param sim Logical; include the bundled NRKW1 simulation (`TRUE`) or run an
 #'   observation-only merge (`FALSE`). Default `TRUE`. When `FALSE`, pass

@@ -95,7 +95,7 @@ The `$sim` element is the simulated streamflow vector (cfs, at the model timeste
 ```r
 summary(run$sim)
 #>    Min. 1st Qu.  Median    Mean 3rd Qu.    Max.
-#>   561.6  1894.5  2888.4  3590.3  4302.7 52279.9
+#>   561.2  1897.2  2898.7  3590.3  4312.9 49823.1
 
 plot(run$sim, type = "l", ylab = "Flow (cfs)", main = "NRKW1 Simulated Flow")
 ```
@@ -199,9 +199,9 @@ head(tci)
 
 # 3. Unit Hydrograph routing — converts TCI to streamflow (cfs)
 local_flow = uh(dt_hours, tci, nrkw1_pars,
-                sum_zones = TRUE, start_of_timestep = TRUE, backfill = TRUE)
+                sum_zones = TRUE, start_of_timestep = FALSE)
 head(local_flow)
-#> [1] 485.3301 485.3301 629.9145 661.2546 661.6406 653.3936
+#> [1] 485.2846 629.8530 661.1905 661.5767 653.3307 642.8175
 
 # 4. Lag-K routing of upstream tributaries
 lagk_flow = lagk(dt_hours, nrkw1_upflow, nrkw1_pars, sum_routes = TRUE)
@@ -211,7 +211,7 @@ head(lagk_flow)
 # 5. Combine local + routed upstream flow
 sim = local_flow + lagk_flow
 head(sim)
-#> [1] 1373.077 1464.429 1302.737 1335.518 1296.924 1287.347
+#> [1] 1373.031 1608.952 1334.013 1335.840 1288.614 1276.771
 
 # Equivalent pipeline using R's native pipe |> (naming dt_hours and pars)
 local_piped =
@@ -309,12 +309,12 @@ which uses bundled NRKW1 data:
 aq = adjustq_load_example(sim = TRUE)
 head(aq)
 #>              datetime flow_cfs
-#> 1 1979-10-01 00:00:00 1089.111
-#> 2 1979-10-01 06:00:00 1161.571
-#> 3 1979-10-01 12:00:00 1033.318
-#> 4 1979-10-01 18:00:00 1059.320
-#> 5 1979-10-02 00:00:00 1032.968
-#> 6 1979-10-02 06:00:00 1029.565
+#> 1 1979-10-01 00:00:00 1052.927
+#> 2 1979-10-01 06:00:00 1233.846
+#> 3 1979-10-01 12:00:00 1023.005
+#> 4 1979-10-01 18:00:00 1024.406
+#> 5 1979-10-02 00:00:00 1015.121
+#> 6 1979-10-02 06:00:00 1032.590
 
 # Without simulation (observation-only merge; dt_hours is required in 1.1.0+)
 aq2 = adjustq_load_example(sim = FALSE, dt_hours = 6L)

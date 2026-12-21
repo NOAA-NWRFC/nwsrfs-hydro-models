@@ -18,8 +18,10 @@
 #'   When SNOW-17 is disabled or `ptps` is derived via [rsnwelev()] from an
 #'   `area_elev*` CSV, `"ptps"` is automatically excluded from climatological
 #'   forcing adjustments. Default `TRUE`.
-#' @param shift_sf Logical; shift UH-derived streamflow forward one timestep
-#'   (required for NWRFC calibrations). Default `TRUE`.
+#' @param shift_sf Logical; shift local unit hydrograph output forward one model
+#'   timestep (repeating the first value at the start of the record). Set to
+#'   `TRUE` to reproduce the NWRFC autocalibration timing convention. Default
+#'   `FALSE`.
 #' @param return_inst Logical; return instantaneous streamflow rather than
 #'   period average. Default `TRUE`.
 #'
@@ -85,7 +87,7 @@
 #'   \item{pars}{Parameter `data.frame` (with `n_clmods` bookkeeping row removed)}
 #'   \item{forcing_raw}{Named list of raw (unadjusted) forcing `data.frame`s, or `NULL`}
 #'   \item{upflow}{Named list of upstream flow `data.frame`s, or `NULL`}
-#'   \item{daily_flow}{Daily observed flow `data.frame`}
+#'   \item{daily_flow}{Daily observed flow `data.frame`, or `NULL`}
 #'   \item{inst_flow}{Instantaneous observed flow `data.frame`, or `NULL`}
 #'   \item{dt_hours}{Model timestep in hours (`1`, `2`, `3`, `4`, `6`, `8`, `12`, or `24`)}
 #'   \item{zone_names}{Character vector of SAC-Snow zone names}
@@ -108,7 +110,7 @@ nwsrfs_run = function(
   autocalb_dir,
   run_dir = NULL,
   forcing_adj = TRUE,
-  shift_sf = TRUE,
+  shift_sf = FALSE,
   return_inst = TRUE
 ) {
   if (!dir.exists(autocalb_dir)) {
@@ -266,7 +268,10 @@ nwsrfs_run = function(
 #' @param forcing_adj Apply forcing adjustments. `TRUE` adjusts all forcings,
 #'   `FALSE` adjusts none, and a character vector naming a subset of `"map"`, `"mat"`,
 #'   `"ptps"` and `"pet"` adjusts only those. Default `TRUE`.
-#' @param shift_sf Logical; shift UH flow forward one timestep. Default `TRUE`.
+#' @param shift_sf Logical; shift local unit hydrograph output forward one model
+#'   timestep (repeating the first value at the start of the record). Set to
+#'   `TRUE` to reproduce the NWRFC autocalibration timing convention. Default
+#'   `FALSE`.
 #' @param return_inst Logical; return instantaneous streamflow rather than
 #'   period average. Default `TRUE`.
 #'
@@ -283,7 +288,7 @@ nwsrfs_run = function(
 load_example = function(
   lid = "NRKW1",
   forcing_adj = TRUE,
-  shift_sf = TRUE,
+  shift_sf = FALSE,
   return_inst = TRUE
 ) {
   lid = toupper(lid)
@@ -524,7 +529,7 @@ update_pars = function(run, new_pars) {
   daily_flow,
   inst_flow,
   forcing_adj = TRUE,
-  shift_sf = TRUE,
+  shift_sf = FALSE,
   return_inst = TRUE,
   area_elev = NULL,
   area_elev_logic = !is.null(area_elev),

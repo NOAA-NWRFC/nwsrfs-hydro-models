@@ -52,6 +52,7 @@ C
       SP=0.
       TOC=GF(UN1)
       TOC=LOG(TOC*UT)
+      PEAK=MAX(UN1-1.0,0.0)
       !write(*,*)'TOC: ',TOC
       DO 1 I=1,M
       TOP=I*DT/UT
@@ -60,7 +61,7 @@ C
       IF(TOR.GT.-8.) THEN
         UH(I)=EXP(TOR)
       ELSE
-        IF (I .GT. 1) THEN
+        IF (I .GT. 1 .AND. TOP .GE. PEAK) THEN
           UH(I) = 0.0
           M = I
           GO TO 12

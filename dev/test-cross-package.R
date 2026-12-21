@@ -39,21 +39,21 @@ read_py_baseline = function(path) {
 # %%
 # Strict simulation baselines (moved verbatim from test-nwsrfs-run.R)
 
-test_that("NRKW1 simulation matches Python baseline within tolerance", {
-  run = load_example("NRKW1")
+test_that("NRKW1 historical shifted simulation matches Python baseline within tolerance", {
+  run = load_example("NRKW1", shift_sf = TRUE)
   py_baseline = read_py_baseline(
     file.path(py_data_dir, "NRKW1", "results_por_02", "optimal_6hr_inst.csv")
   )
 
   n = min(length(run$sim), nrow(py_baseline))
   total_diff = sum(abs(run$sim[1:n] - py_baseline$sim_flow_cfs[1:n]), na.rm = TRUE)
-  cat(sprintf("NRKW1 sim total abs diff: %.4f cfs over %d timesteps\n", total_diff, n))
+  cat(sprintf("NRKW1 historical shifted sim total abs diff: %.4f cfs over %d timesteps\n", total_diff, n))
   expect_lt(total_diff, 2) # < 2 cfs total absolute difference
 })
 
 
-test_that("SFLN2 simulation matches Python baseline within tolerance", {
-  run = load_example("SFLN2")
+test_that("SFLN2 historical shifted simulation matches Python baseline within tolerance", {
+  run = load_example("SFLN2", shift_sf = TRUE)
   py_baseline = read_py_baseline(
     file.path(py_data_dir, "SFLN2", "results_por_01", "optimal_6hr_inst.csv")
   )
@@ -65,7 +65,7 @@ test_that("SFLN2 simulation matches Python baseline within tolerance", {
   last_mid = tail(which(as.integer(ts$hour) == 0L), 1L)
   n = min(length(run$sim), nrow(py_baseline), last_mid)
   total_diff = sum(abs(run$sim[1:n] - py_baseline$sim_flow_cfs[1:n]), na.rm = TRUE)
-  cat(sprintf("SFLN2 sim total abs diff: %.4f cfs over %d timesteps (through last midnight)\n", total_diff, n))
+  cat(sprintf("SFLN2 historical shifted sim total abs diff: %.4f cfs over %d timesteps (through last midnight)\n", total_diff, n))
   expect_lt(total_diff, 0.25)
 })
 
@@ -117,12 +117,13 @@ test_that("adjustq with identical NRKW1 simulation matches live Python to machin
   expect_lt(max_diff, 1e-8)
   expect_lt(total_diff, 1e-5)
 
-  # End-to-end adjustq_load_example(sim = TRUE) differs only by tiny R vs Python Fortran sim float32 noise
+  # End-to-end adjustq_load_example(sim = TRUE) uses the unshifted default in both R and Python
+  py_def = read_py_baseline(file.path(adjq_dir, "nrkw1_default_w_sim.csv"))
   r_live = adjustq_load_example(sim = TRUE)
-  expect_identical(format(r_live$datetime, "%Y-%m-%d %H:%M:%S", tz = "UTC"), py$datetime)
-  live_diff = abs(r_live$flow_cfs - py$flow_cfs)
+  expect_identical(format(r_live$datetime, "%Y-%m-%d %H:%M:%S", tz = "UTC"), py_def$datetime)
+  live_diff = abs(r_live$flow_cfs - py_def$flow_cfs)
   cat(sprintf(
-    "adjustq_load_example(sim = TRUE) vs live Python: total abs diff %.4f cfs, max diff %.6e cfs\n",
+    "adjustq_load_example(sim = TRUE) vs live Python default: total abs diff %.4f cfs, max diff %.6e cfs\n",
     sum(live_diff, na.rm = TRUE),
     max(live_diff, na.rm = TRUE)
   ))
@@ -266,11 +267,15 @@ for (i in seq_len(nrow(cases))) {
 
   test_that(paste("simulation matches Python for case", case$case_id), {
     forcing_adj = parse_forcing_adj(case$forcing_adj)
-    run = load_example(
-      case$lid,
-      forcing_adj = forcing_adj,
-      shift_sf = as.logical(case$shift_sf)
-    )
+    run = if (identical(case$shift_sf, "OMIT")) {
+      load_example(case$lid, forcing_adj = forcing_adj)
+    } else {
+      load_example(
+        case$lid,
+        forcing_adj = forcing_adj,
+        shift_sf = as.logical(case$shift_sf)
+      )
+    }
 
     py = read_py_baseline(file.path(matrix_dir, paste0("sim_", case$case_id, ".csv")))$sim
     expect_equal(length(run$sim), length(py))
@@ -319,11 +324,17 @@ for (lid in c("NRKW1", "SFLN2")) {
   })
 
   test_that(paste("period-average local flow matches Python sacsnow_sf(return_inst=False) for", lid), {
-    r_sf = load_example(lid, return_inst = FALSE)$sacsnow_sf
-    py_sf = read_py_baseline(file.path(matrix_dir, paste0("sf_peravg_", lid, ".csv")))$sf
-    expect_equal(length(r_sf), length(py_sf))
-    rel_total = sum(abs(r_sf - py_sf)) / sum(abs(py_sf))
-    expect_lt(rel_total, 1e-6)
+    for (mode in c("omit", "false", "true")) {
+      r_sf = if (mode == "omit") {
+        load_example(lid, return_inst = FALSE)$sacsnow_sf
+      } else {
+        load_example(lid, shift_sf = (mode == "true"), return_inst = FALSE)$sacsnow_sf
+      }
+      py_sf = read_py_baseline(file.path(matrix_dir, paste0("sf_peravg_", lid, "_", mode, ".csv")))$sf
+      expect_equal(length(r_sf), length(py_sf), info = paste(lid, mode))
+      rel_total = sum(abs(r_sf - py_sf)) / sum(abs(py_sf))
+      expect_lt(rel_total, 1e-6)
+    }
   })
 }
 
@@ -527,5 +538,131 @@ test_that("Python-only SAKW1 and SNAI1 example directories match live Python", {
   expect_lt(sna_rel, 1e-6)
   expect_equal(r_sna$chanloss_table$chanloss_adj, py_sna_cl$Chanloss_Adj, tolerance = 1e-12)
 })
+
+# %%
+# Daily pair and grouped performance metric parity across all 6 R-bundled examples
+#
+# Tolerances (combined absolute + relative scale so large-magnitude unbounded
+# metrics such as low-flow quantile NSE/PBIAS use proportional tolerances):
+#   - Identical-input pairs (Python's evaluation.data fed to R flow_metrics()):
+#     max(1e-10, 1e-10 * abs(py)) across all metrics.
+#   - Live end-to-end runs (R load_example() -> sim_to_daily() -> flow_metrics()
+#     vs Python Evaluation.evaluate()):
+#       NSE, KGE (2009), r: max(1e-5, 1e-5 * abs(py));
+#       PBIAS, RMSE, MAE:   max(1e-4, 1e-5 * abs(py)).
+
+compare_metric_tables = function(r_tbl, py_tbl, label_col_r, label_col_py, context, identical_inputs = FALSE) {
+  expect_equal(nrow(r_tbl), nrow(py_tbl), info = context)
+  if (!is.null(label_col_r)) {
+    expect_identical(as.character(r_tbl[[label_col_r]]), as.character(py_tbl[[label_col_py]]), info = context)
+  }
+  expect_identical(as.integer(r_tbl$n), as.integer(py_tbl$n), info = context)
+
+  metric_map = c(
+    NSE = "nse",
+    KGE = "kge",
+    r = "r_pearson",
+    PBIAS = "pbias",
+    RMSE = "rmse",
+    MAE = "mae"
+  )
+  for (r_col in names(metric_map)) {
+    py_col = metric_map[[r_col]]
+    rv = as.double(r_tbl[[r_col]])
+    pv = as.double(py_tbl[[py_col]])
+    expect_identical(is.na(rv), is.na(pv), info = paste(context, r_col, "NA mask"))
+    ok = !is.na(rv)
+    if (any(ok)) {
+      if (identical_inputs) {
+        tol = pmax(1e-10, 1e-10 * abs(pv[ok]))
+      } else if (r_col %in% c("NSE", "KGE", "r")) {
+        tol = pmax(1e-5, 1e-5 * abs(pv[ok]))
+      } else {
+        tol = pmax(1e-4, 1e-5 * abs(pv[ok]))
+      }
+      diffs = abs(rv[ok] - pv[ok])
+      expect_true(
+        all(diffs <= tol),
+        info = sprintf("%s %s max diff %.3e exceeded tol", context, r_col, max(diffs))
+      )
+    }
+  }
+}
+
+eval_cases = list(
+  list(lid = "NRKW1", tag = "NRKW1", spinup = 1L),
+  list(lid = "SFLN2", tag = "SFLN2", spinup = 1L),
+  list(lid = "DSBT2", tag = "DSBT2", spinup = 1L),
+  list(lid = "DSBT2", tag = "DSBT2_su0", spinup = 0L),
+  list(lid = "FSSO3", tag = "FSSO3", spinup = 1L),
+  list(lid = "WCHW1", tag = "WCHW1", spinup = 1L),
+  list(lid = "WGCM8", tag = "WGCM8", spinup = 1L)
+)
+
+for (ec in eval_cases) {
+  test_that(paste("daily pairs and grouped metrics match Python for", ec$tag), {
+    r_run = load_example(ec$lid)
+    r_daily = sim_to_daily(r_run, spinup_years = ec$spinup)
+    py_pairs = read.csv(file.path(v110_dir, paste0("eval_pairs_", ec$tag, ".csv")), stringsAsFactors = FALSE)
+
+    # 1. Daily pair alignment (dates, missingness, and values)
+    expect_equal(nrow(r_daily), nrow(py_pairs), info = ec$tag)
+    expect_identical(format(r_daily$date, "%Y-%m-%d"), py_pairs$date, info = ec$tag)
+    expect_identical(is.na(r_daily$sim_cfs), is.na(py_pairs$simulated), info = ec$tag)
+    expect_identical(is.na(r_daily$obs_cfs), is.na(py_pairs$observed), info = ec$tag)
+
+    ok_obs = !is.na(py_pairs$observed)
+    if (any(ok_obs)) {
+      expect_lt(max(abs(r_daily$obs_cfs[ok_obs] - py_pairs$observed[ok_obs])), 1e-10)
+    }
+    ok_sim = !is.na(py_pairs$simulated)
+    sim_rel = sum(abs(r_daily$sim_cfs[ok_sim] - py_pairs$simulated[ok_sim])) / sum(abs(py_pairs$simulated[ok_sim]))
+    expect_lt(sim_rel, 1e-6)
+
+    # Build an R daily data.frame from Python's exact pairs to isolate metric formulas
+    py_daily_df = data.frame(
+      date = as.Date(py_pairs$date),
+      year = as.integer(substr(py_pairs$date, 1L, 4L)),
+      month = as.integer(substr(py_pairs$date, 6L, 7L)),
+      day = as.integer(substr(py_pairs$date, 9L, 10L)),
+      obs_cfs = as.double(py_pairs$observed),
+      sim_cfs = as.double(py_pairs$simulated)
+    )
+    py_daily_df$wy = py_daily_df$year + as.integer(py_daily_df$month >= 10L)
+
+    # 2. Grouped metrics: identical-input formula parity AND live end-to-end parity
+    group_specs = list(
+      list(by = "overall", py_grp = "period_of_record", lr = NULL, lp = NULL),
+      list(by = "month", py_grp = "month", lr = "month", lp = "group"),
+      list(by = "water_year", py_grp = "water_year", lr = "wy", lp = "group"),
+      list(by = "quantile", py_grp = "flow_quantile", lr = "quantile_bin", lp = "group")
+    )
+    for (gs in group_specs) {
+      py_tbl = read.csv(
+        file.path(v110_dir, paste0("eval_", ec$tag, "_", gs$py_grp, ".csv")),
+        stringsAsFactors = FALSE
+      )
+      r_ident = flow_metrics(py_daily_df, by = gs$by)
+      compare_metric_tables(
+        r_ident, py_tbl, gs$lr, gs$lp,
+        context = paste(ec$tag, gs$by, "identical"),
+        identical_inputs = TRUE
+      )
+      r_live = flow_metrics(r_run, by = gs$by, spinup_years = ec$spinup)
+      compare_metric_tables(
+        r_live, py_tbl, gs$lr, gs$lp,
+        context = paste(ec$tag, gs$by, "live"),
+        identical_inputs = FALSE
+      )
+    }
+
+    cat(sprintf(
+      "%s daily pairs (%d days, sim rel diff %.2e) & all 4 metric groupings matched Python.\n",
+      ec$tag,
+      nrow(r_daily),
+      sim_rel
+    ))
+  })
+}
 
 cat("All cross-package comparisons passed.\n")

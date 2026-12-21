@@ -92,17 +92,134 @@ utils::globalVariables(".data")
   stop("'x' must be an 'nwsrfs_run' object or a named list of 'nwsrfs_run' objects.", call. = FALSE)
 }
 
-.period_avg_daily = function(vec, ts_df, is_inst = TRUE) {
+.period_avg_daily = function(vec, ts_df, dt_hours = NULL, is_inst = TRUE) {
+  ts_df = as.data.frame(ts_df)
   n = length(vec)
-  per_avg = if (is_inst) {
-    c((vec[-n] + vec[-1L]) / 2, NA_real_)
-  } else {
-    vec
+  empty_out = data.frame(
+    year = integer(0),
+    month = integer(0),
+    day = integer(0),
+    flow_cfs = numeric(0)
+  )
+  if (n == 0L) {
+    return(empty_out)
   }
-  aggregate(
-    list(flow_cfs = per_avg),
-    by = list(year = ts_df$year, month = ts_df$month, day = ts_df$day),
-    FUN = \(v) mean(v, na.rm = FALSE)
+
+  has_hour = "hour" %in% names(ts_df)
+  dates_utc = as.Date(sprintf("%04d-%02d-%02d", ts_df$year, ts_df$month, ts_df$day))
+  if (anyNA(dates_utc)) {
+    stop("Timestamp columns year, month, day contain invalid calendar dates.", call. = FALSE)
+  }
+  day_int = as.integer(dates_utc)
+
+  if (!has_hour) {
+    if (any(diff(day_int) < 0L)) {
+      stop("Timestamp dates must be sorted in non-decreasing order.", call. = FALSE)
+    }
+    r = rle(day_int)
+    if (all(r$lengths == 1L) && (length(r$values) == 1L || all(diff(r$values) == 1L))) {
+      if (!is.null(dt_hours) && .integer_hours(dt_hours, "dt_hours") != 24L) {
+        stop(
+          "Daily timestamp input without an 'hour' column does not match dt_hours = ",
+          dt_hours,
+          ".",
+          call. = FALSE
+        )
+      }
+      return(data.frame(
+        year = as.integer(ts_df$year),
+        month = as.integer(ts_df$month),
+        day = as.integer(ts_df$day),
+        flow_cfs = as.double(vec)
+      ))
+    }
+    stop(
+      "Subdaily or irregular numeric-vector timestamps require an 'hour' column in 'ts' ",
+      "so timestep spacing and midnight alignment can be inferred unambiguously.",
+      call. = FALSE
+    )
+  }
+
+  hrs = as.numeric(ts_df$hour)
+  if (any(!is.finite(hrs)) || any(hrs < 0 | hrs >= 24)) {
+    stop("Timestamp column 'hour' must contain finite values in [0, 24).", call. = FALSE)
+  }
+  ts_sec = as.numeric(dates_utc) * 86400 + hrs * 3600
+  if (n == 1L) {
+    dt_hr = if (is.null(dt_hours)) 24L else .integer_hours(dt_hours, "dt_hours")
+  } else {
+    d_sec = diff(ts_sec)
+    if (any(!is.finite(d_sec)) || any(d_sec <= 0)) {
+      stop("Timestamps must be strictly increasing with no duplicates.", call. = FALSE)
+    }
+    step_sec = d_sec[1L]
+    if (!all(d_sec == step_sec) || (step_sec %% 3600 != 0)) {
+      stop(
+        "Timestamps must have equal whole-hour spacing dividing 24 hours (1, 2, 3, 4, 6, 8, 12, or 24).",
+        call. = FALSE
+      )
+    }
+    dt_inferred = .integer_hours(step_sec / 3600, "timestamp spacing")
+    if (!is.null(dt_hours)) {
+      dt_hr = .integer_hours(dt_hours, "dt_hours")
+      if (dt_hr != dt_inferred) {
+        stop(
+          sprintf("Timestamps step by %d hour(s), which does not match dt_hours = %d.", dt_inferred, dt_hr),
+          call. = FALSE
+        )
+      }
+    } else {
+      dt_hr = dt_inferred
+    }
+  }
+
+  if (dt_hr == 24L) {
+    return(data.frame(
+      year = as.integer(ts_df$year),
+      month = as.integer(ts_df$month),
+      day = as.integer(ts_df$day),
+      flow_cfs = as.double(vec)
+    ))
+  }
+
+  k = as.integer(24L %/% dt_hr)
+  if (n < k) {
+    return(empty_out)
+  }
+
+  is_midnight = (hrs == 0)
+  if (isTRUE(is_inst) && any(is_midnight)) {
+    starts = which(is_midnight)
+    starts = starts[starts + k <= n]
+    if (length(starts) == 0L) {
+      return(empty_out)
+    }
+    idx_mat = outer(starts, seq.int(0L, k), "+")
+    samples = matrix(as.double(vec[idx_mat]), nrow = length(starts), ncol = k + 1L)
+    means = (0.5 * samples[, 1L] +
+      rowSums(samples[, 2L:k, drop = FALSE], na.rm = FALSE) +
+      0.5 * samples[, k + 1L]) / k
+    out_idx = starts
+  } else {
+    # Period-average subdaily flows or instantaneous grids without midnight samples:
+    # average complete k-sample calendar days without endpoint weighting.
+    r = rle(day_int)
+    ends = cumsum(r$lengths)
+    starts = (ends - r$lengths + 1L)[r$lengths == k]
+    if (length(starts) == 0L) {
+      return(empty_out)
+    }
+    idx_mat = outer(starts, seq.int(0L, k - 1L), "+")
+    samples = matrix(as.double(vec[idx_mat]), nrow = length(starts), ncol = k)
+    means = rowMeans(samples, na.rm = FALSE)
+    out_idx = starts
+  }
+
+  data.frame(
+    year = as.integer(ts_df$year[out_idx]),
+    month = as.integer(ts_df$month[out_idx]),
+    day = as.integer(ts_df$day[out_idx]),
+    flow_cfs = as.double(means)
   )
 }
 
@@ -157,26 +274,43 @@ utils::globalVariables(".data")
 # %%
 # Exported data alignment and validation metric utilities
 
-#' Convert 6-hour simulated flow to period-averaged daily discharge
+#' Convert simulated flow to complete-day daily mean discharge
 #'
-#' Aligns beginning-of-timestep 6-hour instantaneous discharge from NWSRFS
-#' simulations with daily mean gauge records by computing the trapezoidal
-#' 6-hour period average `(sim[t] + sim[t + 1]) / 2` before averaging to
-#' calendar days. Optionally merges observed daily flow and removes initial
-#' spin-up water years.
+#' Aggregates regular subdaily or daily simulated discharge from NWSRFS
+#' simulations to calendar-day means aligned with daily gauge records. For
+#' subdaily instantaneous grids containing midnight samples (`hour == 0`), each
+#' complete day spans `k + 1` consecutive samples (`k = 24 / dt_hours`) with
+#' half-weighted shared midnight endpoints; for subdaily instantaneous grids
+#' without midnight samples or for period-average flows (`return_inst = FALSE`),
+#' each complete `k`-sample calendar day uses the unweighted arithmetic mean;
+#' 24-hour flows are returned directly under their calendar dates. Incomplete
+#' boundary windows are omitted, while complete days containing a missing value
+#' are retained with `sim_cfs = NA`.
+#'
+#' @details
+#' Spin-up water years (`spinup_years`, Oct 1 - Sep 30 labeled by ending year)
+#' are counted from the **original simulation start timestamp** before omitting
+#' partial boundary days or missing values, keeping water years `>= first_wy +
+#' spinup_years`.
+#'
+#' For the numeric-vector interface, `ts` must contain `year`, `month`, and
+#' `day`. When `ts` represents strictly consecutive daily dates (one row per
+#' day), `hour` may be omitted; subdaily numeric-vector inputs require an `hour`
+#' column in `ts` so timestep spacing and midnight alignment can be inferred
+#' unambiguously.
 #'
 #' @param x An `"nwsrfs_run"` object from [nwsrfs_run()] or [load_example()],
-#'   or a numeric vector of 6-hour simulated flow (in cfs) when `ts` is
-#'   supplied.
+#'   or a numeric vector of simulated flow (in cfs) when `ts` is supplied.
 #' @param obs Optional daily observed flow `data.frame` with columns `year`,
 #'   `month`, `day`, and `flow_cfs` (plus optional `Source`). When `x` is an
 #'   `"nwsrfs_run"` object and `obs = NULL`, `x$daily_flow` is used if present;
 #'   pass `obs = FALSE` to omit observations.
-#' @param ts Timestamp `data.frame` with columns `year`, `month`, and `day`
-#'   matching `x` when `x` is a numeric vector. Ignored when `x` is an
-#'   `"nwsrfs_run"` object.
+#' @param ts Timestamp `data.frame` with columns `year`, `month`, `day` (and
+#'   `hour` for subdaily data) matching `x` when `x` is a numeric vector.
+#'   Ignored when `x` is an `"nwsrfs_run"` object.
 #' @param spinup_years Integer number of initial water years (Oct 1 - Sep 30) to
-#'   discard as model spin-up. Default `1L`; set `0L` to retain the full record.
+#'   discard as model spin-up, counted from the original simulation start date.
+#'   Default `1L`; set `0L` to retain the full record.
 #'
 #' @return A daily `data.frame` ordered by `date` with columns `year`, `month`,
 #'   `day`, `date`, `wy` (water year), `sim_cfs`, and when available `obs_cfs`,
@@ -203,18 +337,25 @@ sim_to_daily = function(x, obs = NULL, ts = NULL, spinup_years = 1L) {
     } else {
       x$upflow[[1L]]
     }
-    is_inst = !identical(x$.return_inst, FALSE)
-    out = .period_avg_daily(x$sim, ts_ref, is_inst = is_inst)
+    first_wy = if (nrow(ts_ref) > 0L) {
+      as.integer(ts_ref$year[1L]) + as.integer(as.integer(ts_ref$month[1L]) >= 10L)
+    } else {
+      NA_integer_
+    }
+    dt_run = x$dt_hours
+    is_inst_local = !identical(x$.return_inst, FALSE)
+    is_inst_outlet = if (!isTRUE(x$localflow_logic)) TRUE else is_inst_local
+    out = .period_avg_daily(x$sim, ts_ref, dt_hours = dt_run, is_inst = is_inst_outlet)
     names(out)[names(out) == "flow_cfs"] = "sim_cfs"
 
     if (!is.null(x$sacsnow_sf)) {
-      loc = .period_avg_daily(x$sacsnow_sf, ts_ref, is_inst = is_inst)
+      loc = .period_avg_daily(x$sacsnow_sf, ts_ref, dt_hours = dt_run, is_inst = is_inst_local)
       names(loc)[names(loc) == "flow_cfs"] = "local_cfs"
       out = merge(out, loc, by = c("year", "month", "day"), all.x = TRUE)
     }
     if (!is.null(x$lagk_route)) {
       # lagk() returns instantaneous outflow regardless of UH return_inst
-      lk = .period_avg_daily(x$lagk_route, ts_ref, is_inst = TRUE)
+      lk = .period_avg_daily(x$lagk_route, ts_ref, dt_hours = dt_run, is_inst = TRUE)
       names(lk)[names(lk) == "flow_cfs"] = "lagk_cfs"
       out = merge(out, lk, by = c("year", "month", "day"), all.x = TRUE)
     }
@@ -228,7 +369,12 @@ sim_to_daily = function(x, obs = NULL, ts = NULL, spinup_years = 1L) {
     if (length(x) != nrow(ts)) {
       stop("Length of 'x' must match nrow(ts).", call. = FALSE)
     }
-    out = .period_avg_daily(x, ts, is_inst = TRUE)
+    first_wy = if (nrow(ts) > 0L) {
+      as.integer(ts$year[1L]) + as.integer(as.integer(ts$month[1L]) >= 10L)
+    } else {
+      NA_integer_
+    }
+    out = .period_avg_daily(x, ts, dt_hours = NULL, is_inst = TRUE)
     names(out)[names(out) == "flow_cfs"] = "sim_cfs"
   } else {
     stop("'x' must be an 'nwsrfs_run' object or a numeric vector.", call. = FALSE)
@@ -245,14 +391,22 @@ sim_to_daily = function(x, obs = NULL, ts = NULL, spinup_years = 1L) {
     out = merge(out, obs_sub, by = c("year", "month", "day"), all.x = TRUE)
   }
 
-  out$date = as.Date(sprintf("%04d-%02d-%02d", out$year, out$month, out$day))
-  out$wy = ifelse(out$month >= 10L, out$year + 1L, out$year)
-  out = out[order(out$date), ]
-  out = out[!is.na(out$sim_cfs), ]
+  out$date = if (nrow(out) > 0L) {
+    as.Date(sprintf("%04d-%02d-%02d", out$year, out$month, out$day))
+  } else {
+    as.Date(character(0))
+  }
+  out$wy = if (nrow(out) > 0L) {
+    as.integer(out$year) + as.integer(as.integer(out$month) >= 10L)
+  } else {
+    integer(0)
+  }
+  if (nrow(out) > 0L) {
+    out = out[order(out$date), , drop = FALSE]
+  }
 
-  if (spinup_years > 0L && nrow(out) > 0L) {
-    min_wy = min(out$wy, na.rm = TRUE)
-    out = out[out$wy >= (min_wy + spinup_years), ]
+  if (spinup_years > 0L && nrow(out) > 0L && !is.na(first_wy)) {
+    out = out[out$wy >= (first_wy + spinup_years), , drop = FALSE]
   }
 
   col_order = intersect(
@@ -408,9 +562,8 @@ flow_metrics = function(
     if (!"Source" %in% names(df)) {
       stop("'Source' column not found in daily data.", call. = FALSE)
     }
-    df = df[df$Source %in% source, , drop = FALSE]
+    df = df[!is.na(df$Source) & df$Source %in% source, , drop = FALSE]
   }
-  df = df[!is.na(df$sim_cfs) & !is.na(df$obs_cfs), , drop = FALSE]
 
   if (by == "overall") {
     out = .gof_vec(df$sim_cfs, df$obs_cfs)
@@ -427,17 +580,24 @@ flow_metrics = function(
     })
     out = do.call(rbind, res)
   } else if (by == "quantile") {
-    probs_lo = c(0, 0.50, 0.80, 0.90, 0.95)
-    probs_hi = c(0.50, 0.80, 0.90, 0.95, 1.00)
+    # Compute linear (type 7) percentiles from all nonmissing observations before
+    # removing missing simulations, assigning boundary ties to the lower band.
+    probs = c(0, 0.50, 0.80, 0.90, 0.95, 1.00)
     bin_names = c("q0-q50", "q50-q80", "q80-q90", "q90-q95", "q95-q100")
-    qs_lo = quantile(df$obs_cfs, probs = probs_lo, na.rm = TRUE, names = FALSE)
-    qs_hi = quantile(df$obs_cfs, probs = probs_hi, na.rm = TRUE, names = FALSE)
+    valid_obs = !is.na(df$obs_cfs)
+    band_idx = rep(NA_integer_, nrow(df))
+    if (any(valid_obs)) {
+      obs_v = df$obs_cfs[valid_obs]
+      thresholds = quantile(obs_v, probs = probs, type = 7L, na.rm = TRUE, names = FALSE)
+      internal = thresholds[2L:5L]
+      band_idx[valid_obs] = 1L +
+        as.integer(obs_v > internal[1L]) +
+        as.integer(obs_v > internal[2L]) +
+        as.integer(obs_v > internal[3L]) +
+        as.integer(obs_v > internal[4L])
+    }
     res = lapply(seq_along(bin_names), \(i) {
-      keep = if (i == 1L) {
-        df$obs_cfs >= qs_lo[i] & df$obs_cfs <= qs_hi[i]
-      } else {
-        df$obs_cfs > qs_lo[i] & df$obs_cfs <= qs_hi[i]
-      }
+      keep = !is.na(band_idx) & (band_idx == i)
       cbind(
         data.frame(quantile_bin = factor(bin_names[i], levels = bin_names)),
         .gof_vec(df$sim_cfs[keep], df$obs_cfs[keep])
@@ -446,11 +606,15 @@ flow_metrics = function(
     out = do.call(rbind, res)
   } else {
     wys = sort(unique(df$wy))
-    res = lapply(wys, \(w) {
-      sub_df = df[df$wy == w, , drop = FALSE]
-      cbind(data.frame(wy = w), .gof_vec(sub_df$sim_cfs, sub_df$obs_cfs))
-    })
-    out = do.call(rbind, res)
+    if (length(wys) == 0L) {
+      out = cbind(data.frame(wy = integer(0)), .gof_vec(numeric(0), numeric(0))[0L, , drop = FALSE])
+    } else {
+      res = lapply(wys, \(w) {
+        sub_df = df[df$wy == w, , drop = FALSE]
+        cbind(data.frame(wy = w), .gof_vec(sub_df$sim_cfs, sub_df$obs_cfs))
+      })
+      out = do.call(rbind, res)
+    }
   }
 
   rownames(out) = NULL
@@ -2351,40 +2515,73 @@ plot_cumulative = function(
   cfsd_to_kaf = 86400 / 43560 / 1000
   runs = .as_named_runs(x)
 
-  d_first = sim_to_daily(runs[[1L]], obs = obs, spinup_years = spinup_years)
-  if (!"obs_cfs" %in% names(d_first)) {
-    stop("Observed daily flow is required for 'plot_cumulative()'.", call. = FALSE)
+  daily_list = lapply(runs, \(r) {
+    d = sim_to_daily(r, obs = obs, spinup_years = spinup_years)
+    if (!"obs_cfs" %in% names(d)) {
+      stop("Observed daily flow is required for 'plot_cumulative()'.", call. = FALSE)
+    }
+    if (!is.null(source)) {
+      if (!"Source" %in% names(d)) {
+        stop("'Source' column not found in daily data.", call. = FALSE)
+      }
+      d$obs_cfs[is.na(d$Source) | !(d$Source %in% source)] = NA_real_
+    }
+    d
+  })
+
+  all_dates_raw = do.call(c, lapply(daily_list, \(d) d$date))
+  if (length(all_dates_raw) == 0L) {
+    stop("No daily dates available for 'plot_cumulative()'.", call. = FALSE)
   }
-  if (!is.null(source) && "Source" %in% names(d_first)) {
-    d_first = d_first[d_first$Source %in% source, , drop = FALSE]
+  full_dates = seq(min(all_dates_raw), max(all_dates_raw), by = "1 day")
+  n_days = length(full_dates)
+
+  obs_mat = matrix(NA_real_, nrow = n_days, ncol = length(daily_list))
+  sim_mat = matrix(NA_real_, nrow = n_days, ncol = length(daily_list))
+  for (j in seq_along(daily_list)) {
+    d = daily_list[[j]]
+    idx = match(d$date, full_dates)
+    obs_mat[idx, j] = d$obs_cfs
+    sim_mat[idx, j] = d$sim_cfs
   }
-  d_first = d_first[!is.na(d_first$obs_cfs) & !is.na(d_first$sim_cfs), , drop = FALSE]
+
+  # Pair on the common valid-day mask across all runs so Observed and every
+  # Simulated (and Sim - Obs error) curve integrate over the exact same sample,
+  # while retaining missing dates as NA so geom_line() renders visible gaps.
+  paired = apply(!is.na(obs_mat) & !is.na(sim_mat), 1L, all)
+  obs_common = ifelse(paired, obs_mat[, 1L], NA_real_)
+
+  cum_with_gaps = function(v) {
+    out = rep(NA_real_, length(v))
+    ok = !is.na(v)
+    if (any(ok)) {
+      out[ok] = cumsum(v[ok])
+    }
+    out
+  }
 
   rows = list()
   if (type == "flow") {
     rows[["Observed"]] = data.frame(
-      date = d_first$date,
+      date = full_dates,
       series = "Observed",
-      kaf = cumsum(d_first$obs_cfs) * cfsd_to_kaf
+      kaf = cum_with_gaps(obs_common * cfsd_to_kaf)
     )
   }
 
-  for (nm in names(runs)) {
-    d_r = if (identical(nm, names(runs)[1L])) {
-      d_first
+  for (j in seq_along(runs)) {
+    nm = names(runs)[j]
+    sim_j = ifelse(paired, sim_mat[, j], NA_real_)
+    daily_kaf = if (type == "flow") {
+      sim_j * cfsd_to_kaf
     } else {
-      tmp = sim_to_daily(runs[[nm]], obs = obs, spinup_years = spinup_years)
-      if (!is.null(source) && "Source" %in% names(tmp)) {
-        tmp = tmp[tmp$Source %in% source, , drop = FALSE]
-      }
-      tmp[!is.na(tmp$obs_cfs) & !is.na(tmp$sim_cfs), , drop = FALSE]
+      (sim_j - obs_common) * cfsd_to_kaf
     }
-    vals = if (type == "flow") {
-      cumsum(d_r$sim_cfs) * cfsd_to_kaf
-    } else {
-      cumsum(d_r$sim_cfs - d_r$obs_cfs) * cfsd_to_kaf
-    }
-    rows[[nm]] = data.frame(date = d_r$date, series = nm, kaf = vals)
+    rows[[nm]] = data.frame(
+      date = full_dates,
+      series = nm,
+      kaf = cum_with_gaps(daily_kaf)
+    )
   }
 
   cum_df = do.call(rbind, rows)
@@ -2407,7 +2604,7 @@ plot_cumulative = function(
     p = p + ggplot2::geom_hline(yintercept = 0, linetype = "dashed", color = "#666666", linewidth = 0.5)
   }
   p = p +
-    ggplot2::geom_line(linewidth = 0.85) +
+    ggplot2::geom_line(linewidth = 0.85, na.rm = TRUE) +
     ggplot2::scale_color_manual(values = cols) +
     ggplot2::scale_y_continuous(labels = .comma_labels) +
     ggplot2::labs(

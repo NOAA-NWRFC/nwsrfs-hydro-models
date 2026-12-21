@@ -35,10 +35,10 @@ test_that("forcing_adj = FALSE turns off climatological forcing adjustments", {
   expect_false(isTRUE(all.equal(noadj$sim, adj$sim)))
   expect_equal(noadj$.forcing_adj, FALSE)
 
-  # Equivalent to building the chain by hand with a dry-run FA
+  # Equivalent to building the chain by hand with a dry-run FA (shift_sf = FALSE default)
   fa = fa_nwrfc(6L, nrkw1_forcing, nrkw1_pars, dry_run = TRUE)
   tci = sac_snow(6L, fa, nrkw1_pars)
-  expected = uh(6L, tci, nrkw1_pars, sum_zones = TRUE) +
+  expected = uh(6L, tci, nrkw1_pars, sum_zones = TRUE, start_of_timestep = FALSE) +
     lagk(6L, nrkw1_upflow, nrkw1_pars, sum_routes = TRUE)
   expect_equal(noadj$sim, expected)
 })
@@ -80,9 +80,36 @@ test_that("return_inst = FALSE returns period-average local flow", {
 
   fa = fa_nwrfc(6L, nrkw1_forcing, nrkw1_pars)
   tci = sac_snow(6L, fa, nrkw1_pars)
-  expected_sf = uh(6L, tci, nrkw1_pars, sum_zones = TRUE, return_inst = FALSE)
+  expected_sf = uh(6L, tci, nrkw1_pars, sum_zones = TRUE, start_of_timestep = FALSE, return_inst = FALSE)
   expect_equal(peravg$sacsnow_sf, expected_sf)
   expect_equal(peravg$sim, expected_sf + peravg$lagk_route)
+})
+
+
+test_that("shift_sf defaults to FALSE, shifts local UH output when TRUE, and survives update_pars", {
+  unshifted = load_example("NRKW1")
+  shifted = load_example("NRKW1", shift_sf = TRUE)
+
+  expect_false(unshifted$.shift_sf)
+  expect_true(shifted$.shift_sf)
+  n = length(unshifted$sacsnow_sf)
+  expect_equal(shifted$sacsnow_sf, c(unshifted$sacsnow_sf[1L], unshifted$sacsnow_sf[-n]))
+  expect_equal(shifted$lagk_route, unshifted$lagk_route)
+
+  # update_pars() preserves both shift_sf = FALSE and shift_sf = TRUE
+  upd = data.frame(p_name = "uztwm_NRKW1-1", value = 80)
+  expect_false(update_pars(unshifted, upd)$.shift_sf)
+  expect_true(update_pars(shifted, upd)$.shift_sf)
+
+  # DSBT2 quick timing check (spinup_years = 0L -> 9130 pairs in both cases)
+  dsbt_unshifted = load_example("DSBT2", shift_sf = FALSE)
+  dsbt_shifted = load_example("DSBT2", shift_sf = TRUE)
+  m_unshifted = flow_metrics(dsbt_unshifted, spinup_years = 0L)
+  m_shifted = flow_metrics(dsbt_shifted, spinup_years = 0L)
+  expect_equal(m_unshifted$n, 9130L)
+  expect_equal(m_shifted$n, 9130L)
+  expect_equal(m_unshifted$NSE, 0.364494, tolerance = 1e-4)
+  expect_equal(m_shifted$NSE, 0.442252, tolerance = 1e-4)
 })
 
 
