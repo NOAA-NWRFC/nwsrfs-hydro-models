@@ -15,9 +15,6 @@ pip = "*"
 meson = "*"
 meson-python = "*"
 ninja = "*"
-# Fortran compiler
-fortran-compiler = "*"
-c-compiler = "*"
 # Testing
 pytest = "*"
 sphinx = ">=8"
@@ -31,6 +28,15 @@ notebook = ">=7.6.1,<8"
 matplotlib = ">=3.10.9,<4"
 # ... other dependencies ...
 git = "*"
+
+[target.unix.dependencies]
+fortran-compiler = "*"
+c-compiler = "*"
+
+# Use the MinGW-w64 compiler pair for the mixed C/Fortran extension (#50).
+[target.win-64.dependencies]
+gcc_win-64 = "*"
+gfortran_win-64 = "*"
 
 [tasks]
 clean-py-src-artifacts = { cmd = "python -c \"import os; exts={'.mod','.smod','.o','.so','.dylib','.a','.obj','.dll','.lib'}; root='model_source'; [os.remove(os.path.join(dp,f)) for dp,_,fs in os.walk(root) for f in fs if os.path.splitext(f)[1].lower() in exts]\"", description = "Remove stale compiled Fortran artifacts from model_source" }
