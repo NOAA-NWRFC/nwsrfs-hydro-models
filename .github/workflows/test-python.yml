@@ -2,7 +2,7 @@ name: Test Python Models
 
 on:
   push:
-    branches: ["main"]
+    branches: ["main", "test_flang_pin"]
   pull_request:
   workflow_dispatch:
 
@@ -15,7 +15,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: ["macos-latest", "ubuntu-latest", "windows-latest"]
+        os: ${{ fromJSON(github.ref == 'refs/heads/test_flang_pin' && '["windows-latest"]' || '["macos-latest","ubuntu-latest","windows-latest"]') }}
         pixi_env: ["py311", "py312", "py313", "py314", "py315"]
 
     steps:
@@ -33,3 +33,16 @@ jobs:
 
       - name: Run Python tests
         run: pixi run -e ${{ matrix.pixi_env }} test-py
+
+      - name: Report Flang and floating-point contraction for issue 50
+        if: always() && github.ref == 'refs/heads/test_flang_pin'
+        shell: pwsh
+        run: |
+          $log = Get-ChildItem nwsrfspy/build -Recurse -Filter meson-log.txt -ErrorAction SilentlyContinue | Select-Object -First 1
+          if (!$log) { throw "No Meson log found" }
+          $info = Select-String -Path $log.FullName -Pattern '^Fortran compiler for the host machine:', 'supports arguments -ffp-contract=off:', 'LNK1104', 'LNK4044'
+          Write-Output "::notice::$($info.Line -join ' | ')"
+          $commands = Get-ChildItem nwsrfspy/build -Recurse -Filter compile_commands.json
+          if (!($commands | Select-String -SimpleMatch '-ffp-contract=off' -Quiet)) {
+            throw "Missing -ffp-contract=off in Meson compile commands"
+          }
