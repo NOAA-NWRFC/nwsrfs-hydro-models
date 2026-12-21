@@ -2,7 +2,7 @@ name: Test Python Models
 
 on:
   push:
-    branches: ["main", "test_flang_pin"]
+    branches: ["main"]
   pull_request:
   workflow_dispatch:
 
@@ -15,7 +15,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: ${{ fromJSON(github.ref == 'refs/heads/test_flang_pin' && '["windows-latest"]' || '["macos-latest","ubuntu-latest","windows-latest"]') }}
+        os: ["macos-latest", "ubuntu-latest", "windows-latest"]
         pixi_env: ["py311", "py312", "py313", "py314", "py315"]
 
     steps:
