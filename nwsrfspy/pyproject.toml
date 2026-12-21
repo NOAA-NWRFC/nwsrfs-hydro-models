@@ -53,6 +53,9 @@ classifiers = [
     "Operating System :: Microsoft :: Windows",
 ]
 
+[project.urls]
+DOI = "https://doi.org/10.5281/zenodo.18807584"
+
 [project.optional-dependencies]
 plot = ["matplotlib>=3.7"]
 docs = [

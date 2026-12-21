@@ -97,6 +97,10 @@ For runnable scripts in the source tree, see `examples/`.
 
 ## Citation
 
-If you use this package, please cite:
+If you use this package, please cite the software and the accompanying paper.
+
+Walters, G., and C. Bracken. *NWSRFS Operational Hydrology Models (nwsrfs-hydro-models)* [Software]. Zenodo. [DOI for all versions](https://doi.org/10.5281/zenodo.18807584).
+
+For reproducibility, cite the DOI of the specific release you used when available.
 
 Walters, G., Bracken, C., Gillies, B., et al. 2026. "A Comprehensive Calibration Framework for the Northwest River Forecast Center." *JAWRA Journal of the American Water Resources Association* 62(2): e70112. [https://doi.org/10.1111/1752-1688.70112](https://doi.org/10.1111/1752-1688.70112)

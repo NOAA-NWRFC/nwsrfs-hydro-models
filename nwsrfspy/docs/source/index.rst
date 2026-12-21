@@ -85,7 +85,10 @@ If you use this software or the underlying calibration framework in your researc
 
 **Citing the Software Directly:**
 
-For the sake of reproducibility, please also consider citing the specific version of the software you used. You can find the citation metadata for this repository below:
+Walters, G., and C. Bracken. *NWSRFS Operational Hydrology Models (nwsrfs-hydro-models)* [Software]. Zenodo. `DOI for all versions <https://doi.org/10.5281/zenodo.18807584>`_.
+
+For reproducibility, cite the DOI of the specific release you used when available.
+The repository citation metadata appears below.
 
 .. literalinclude:: ../../../CITATION.cff
    :language: yaml
