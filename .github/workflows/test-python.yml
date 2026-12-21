@@ -31,8 +31,6 @@ jobs:
         run: pixi list -e ${{ matrix.pixi_env }} '^(python|numpy|pandas|scipy|gcc_win-64|gfortran_win-64|gfortran)$'
 
       - name: Run Python tests
-        env:
-          PIP_VERBOSE: "1"
         run: pixi run -e ${{ matrix.pixi_env }} test-py
 
       - name: Verify MinGW gfortran and floating-point contraction
@@ -43,12 +41,29 @@ jobs:
           if (!$log) { throw "No Meson log found" }
           $info = Select-String -Path $log.FullName -Pattern '^(Fortran|C) compiler for the host machine:', 'supports arguments -ffp-contract=off:'
           Write-Output "::notice::$($info.Line -join ' | ')"
-          $commands = Get-Content (Join-Path $log.Directory.Parent.FullName 'compile_commands.json') -Raw | ConvertFrom-Json
-          $sources = @($commands | Where-Object { $_.file -match '\.f(90)?$' })
-          if (!$sources.Count) { throw "No Fortran compilation commands found" }
-          foreach ($source in $sources) {
-            if ($source.command -notmatch 'x86_64-w64-mingw32-gfortran' -or $source.command -notmatch ' -ffp-contract=off( |$)') {
-              throw "Unexpected Fortran command: $($source.command)"
+          $build = $log.Directory.Parent.FullName
+          $targets = Get-Content (Join-Path $build 'meson-info/intro-targets.json') -Raw | ConvertFrom-Json
+          $groups = @($targets | ForEach-Object { $_.target_sources } | Where-Object { $_.language -eq 'fortran' })
+          if (!$groups.Count) { throw "No Fortran targets found" }
+          foreach ($group in $groups) {
+            if (($group.compiler -join " ") -notmatch 'x86_64-w64-mingw32-gfortran' -or $group.parameters -notcontains '-ffp-contract=off') {
+              Write-Output "::error::Unexpected compiler or flags: $($group.compiler) $($group.parameters)"
+              exit 1
             }
           }
-          Write-Output "::notice::Verified MinGW gfortran and -ffp-contract=off for all $($sources.Count) Fortran commands"
+
+          # Expand Ninja response files and check compilation only, excluding dependency scans.
+          $db = pixi run -e ${{ matrix.pixi_env }} ninja -C $build -t compdb -x | ConvertFrom-Json
+          $commands = @($db | Where-Object { $_.command -match 'x86_64-w64-mingw32-gfortran' -and $_.file -match '\.f(90)?$' })
+          $expected = @($groups.sources).Count
+          if (!$expected -or $commands.Count -lt $expected) {
+            Write-Output "::error::Found $($commands.Count) MinGW commands for $expected Fortran sources"
+            exit 1
+          }
+          foreach ($entry in $commands) {
+            if ($entry.command -notmatch '-ffp-contract=off') {
+              Write-Output "::error::Missing contraction flag: $($entry.command)"
+              exit 1
+            }
+          }
+          Write-Output "::notice::Verified MinGW gfortran and -ffp-contract=off for $($commands.Count) Fortran commands"
