@@ -5,61 +5,64 @@ set -euo pipefail
 # PyPI Artifact Publishing Script
 # ==============================================================================
 #
-# Description:
-#   Verifies and uploads staged Python package artifacts (.tar.gz and .whl)
-#   to TestPyPI or production PyPI using Twine.
+# Check for a source archive and wheels, then upload the staged files
+# to TestPyPI or PyPI with Twine. Production uploads require typing PUBLISH.
 #
-# Complete Release Workflow:
-#   1. Stage source distribution (.tar.gz) and materialize symlinks:
-#        pixi run stage-py-release
-#        (or: ./nwsrfspy/scripts/release_stage.sh)
-#
-#   2. Download compiled wheel artifacts (.whl) from GitHub Actions and copy
-#      them into the staging dist directory:
-#.       unzip each wheel-[system]-latest.zip
-#        cp ~/Downloads/wheels-*/*.whl ~/tmp/nwsrfspy_release/nwsrfspy/dist/
-#
-#   3. Upload to TestPyPI:
-#        pixi run publish-py-testpypi
-#        (or: ./nwsrfspy/scripts/publish_pypi.sh testpypi)
-#
-#   4. Verify package on TestPyPI:
-#        pixi run verify-py-testpypi
-#        (or: ./nwsrfspy/scripts/verify_testpypi.sh)
-#
-#   5. Upload to production PyPI (requires typing 'PUBLISH'):
-#        pixi run publish-py-pypi
-#        (or: ./nwsrfspy/scripts/publish_pypi.sh pypi)
+# Run with --help for usage and the complete release workflow.
 #
 # ==============================================================================
 
 usage() {
   cat <<'EOF'
 Usage:
-  nwsrfspy/scripts/publish_pypi.sh [TARGET] [STAGE_DIR]
+  pixi run publish-py-testpypi [STAGE_DIR]
+  pixi run publish-py-pypi [STAGE_DIR]
+  ./nwsrfspy/scripts/publish_pypi.sh [TARGET] [STAGE_DIR]
 
 Description:
-  Verifies that both a source tarball (.tar.gz) and binary wheel(s) (.whl) exist
-  in the staging directory, then uploads them to TestPyPI or PyPI via twine.
+  Check for a source archive (.tar.gz) and at least one wheel (.whl),
+  then upload the staged files with Twine after confirmation.
+  Production uploads require typing PUBLISH.
+
+Complete Release Workflow:
+  Run commands from the repository root. Choose one command per script step.
+
+  1. Stage the source distribution:
+       pixi run stage-py-release
+       (or: ./nwsrfspy/scripts/release_stage.sh)
+
+  2. Download the wheels-*.zip artifacts from GitHub Actions and extract
+     each archive into its own folder under ~/Downloads. Copy the wheels
+     into the staging directory (default path shown):
+       cp ~/Downloads/wheels-*/*.whl ~/tmp/nwsrfspy_release/nwsrfspy/dist/
+
+  3. Upload to TestPyPI:
+       pixi run publish-py-testpypi
+       (or: ./nwsrfspy/scripts/publish_pypi.sh testpypi)
+
+  4. Verify the TestPyPI installation:
+       pixi run verify-py-testpypi
+       (or: ./nwsrfspy/scripts/verify_testpypi.sh)
+
+  5. Upload to production PyPI:
+       pixi run publish-py-pypi
+       (or: ./nwsrfspy/scripts/publish_pypi.sh pypi)
 
 Arguments:
-  TARGET      Upload target environment: 'testpypi' or 'pypi'.
+  TARGET      Upload destination ('testpypi' or 'pypi'). Pixi sets this
+              automatically based on the task name.
               Default: testpypi
-  STAGE_DIR   Directory containing staged build artifacts (.tar.gz and .whl).
+  STAGE_DIR   Directory containing the release artifacts. For a custom
+              staging root, use its nwsrfspy/dist subdirectory.
               Default: $HOME/tmp/nwsrfspy_release/nwsrfspy/dist
 
 Options:
   -h, --help  Show this help message and exit.
 
 Examples:
-  # Upload to TestPyPI (default):
-  ./nwsrfspy/scripts/publish_pypi.sh
-
-  # Upload to production PyPI:
-  ./nwsrfspy/scripts/publish_pypi.sh pypi
-
-  # Upload from a custom staging directory:
-  ./nwsrfspy/scripts/publish_pypi.sh testpypi /path/to/custom/dist
+  Upload from a custom distribution directory to TestPyPI:
+       pixi run publish-py-testpypi /path/to/custom/dist
+       (or: ./nwsrfspy/scripts/publish_pypi.sh testpypi /path/to/custom/dist)
 EOF
 }
 
