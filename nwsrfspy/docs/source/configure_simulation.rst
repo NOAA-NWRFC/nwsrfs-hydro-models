@@ -1,175 +1,200 @@
 Configure simulation inputs
 ===========================
 
-Configure a basin by preparing its input files and loading them with
-:class:`~nwsrfspy.simulation.NwsrfsRun`. Make configuration changes in a copy
-of your input directory.
+Use :class:`~nwsrfspy.simulation.NwsrfsRun` to load a basin in the
+`NWRFC autocalibration format <https://github.com/NOAA-NWRFC/nwsrfs-hydro-autocalibration>`_.
+The parameter file determines which models run. You can start with a copy
+of a :doc:`bundled basin <example_basins>` or download sample calibration
+data from `Zenodo <https://doi.org/10.5281/zenodo.18829935>`_.
 
-Directory structure and observations
-------------------------------------
+Load a basin directory
+----------------------
 
-Files and folders in ``autocalb_dir`` follow the
-`NWRFC autocalibration tools <https://github.com/NOAA-NWRFC/nwsrfs-hydro-autocalibration>`_.
-Sample calibration data is available on
-`Zenodo <https://doi.org/10.5281/zenodo.18829935>`_.
-
-Place model parameters in ``autocalb_dir/run_dir/pars_optimal.csv``.
-If ``run_dir`` is omitted, the first sorted ``results_*`` directory is used.
-Daily and instantaneous observations are optional. Supply at most one CSV
-prefixed with ``flow_daily`` and one prefixed with ``flow_instantaneous``;
-omitted sources remain ``None``.
+This example opens the NRKW1 basin and selects its calibration results.
+For your own basin, set ``autocalb_dir`` to the basin directory and
+``run_dir`` to the name of its results folder.
 
 .. code-block:: python
 
+   from importlib.resources import files
+
    from nwsrfspy.simulation import NwsrfsRun
 
-   run = NwsrfsRun(autocalb_dir="path/to/basin", run_dir="results_calibration")
+   basin = files("nwsrfspy.data") / "NRKW1"
+   run = NwsrfsRun(autocalb_dir=str(basin), run_dir="results_por_02")
    print(run.sim.head())
 
-Accepted model time steps are 1, 2, 3, 4, 6, 8, 12, or 24 hours.
-Validation is at a 6-hour simulation timestep.
+Place ``pars_optimal.csv`` in the results folder. If you omit ``run_dir``,
+``NwsrfsRun`` selects the first ``results_*`` folder in alphabetical order.
+Keep a copy of the original inputs before editing them.
+
+Prepare the input files
+-----------------------
+
+Use the zone and reach names in ``pars_optimal.csv`` exactly as written
+when naming files. For example, the zone ``NRKW1-1`` uses
+``forcing_por_NRKW1-1.csv``. The following paths are relative to
+``autocalb_dir``.
+
+.. list-table::
+   :header-rows: 1
+   :widths: 42 58
+
+   * - File
+     - When to include it
+   * - ``<run_dir>/pars_optimal.csv``
+     - Every run.
+   * - ``forcing_por_<zone>.csv``
+     - One per local SAC-SMA zone. Include precipitation (``map_mm``)
+       and air temperature (``mat_degc``). For SNOW-17 without ``RSnwElev``,
+       include the :ref:`snow fraction <input-ptps>` (``ptps``) in every
+       forcing file.
+   * - ``upflow_<reach>.csv``
+     - One per upstream LAG-K reach. Supply discharge in ``flow_cfs``.
+   * - ``area_elev*.csv``
+     - One per basin when calculating the :ref:`snow fraction <input-ptps>`
+       from temperature and elevation.
+   * - ``flow_daily*.csv``
+     - Optional daily mean observations, at most one file.
+   * - ``flow_instantaneous*.csv``
+     - Optional instantaneous observations, at most one file.
+
+Time series use ``year``, ``month``, ``day``, and ``hour`` columns.
+Daily observations need only the first three date fields. Use ``flow_cfs``
+for observed discharge. If you omit an observation file, the corresponding
+``run.daily_flow`` or ``run.inst_flow`` attribute is ``None``.
+
+All upstream reaches must have the same timestamps, in increasing order
+without duplicates. When you model local runoff, upstream timestamps must
+also match the forcing data.
+
+Timesteps and record length
+---------------------------
+
+``NwsrfsRun`` infers the timestep from the forcing data or, for routing-only
+runs, from upstream flow. The models have been validated at a six-hour
+timestep. SAC-Snow requires at least 365 days of input.
+
+Local-runoff simulations support timesteps of 1, 2, 3, 4, 6, 8, or 12 hours.
+With one temperature sample per day, the daily minimum and maximum are
+equal, so the Hargreaves–Samani calculation gives zero potential
+evapotranspiration (PET). Routing-only runs also support 24 hours
+because they do not require PET.
 
 Streamflow timing
 -----------------
 
-Both ``NwsrfsRun`` and ``NwsrfsRun.load_example()`` leave local unit hydrograph
-output unshifted by default (``shift_sf=False``). Set ``shift_sf=True`` only
-when reproducing the NWRFC autocalibration timing convention. This moves
-local flow forward one model timestep and repeats the first value at the
-start of the record. It leaves upstream routing and observation timestamps
-unchanged. See :doc:`example_basins` for a reference comparison.
+By default, ``shift_sf=False`` leaves local unit hydrograph output
+unshifted. To reproduce NWRFC autocalibration timing, set ``shift_sf=True``.
+This moves local flow forward one timestep and repeats the first value
+at the start of the record. Upstream routing and observation timestamps
+stay the same. See :ref:`historical-streamflow` for a comparison.
 
 Evaluation and plotting period
 ------------------------------
 
-``NwsrfsRun`` and ``NwsrfsRun.load_example()`` default to ``spinup_years=1``.
-The first water year, even if partial, is excluded from performance
-evaluation and time-based plots. Pass ``spinup_years=0`` for the full record.
-This setting leaves ``run.sim``, states, forcings, and the model's minimum
-input length unchanged. It is independent of ``shift_sf``.
-
-Local-runoff forcing requirements
----------------------------------
-
-Local-flow inputs require exactly one ``forcing_por_<zone>.csv`` per
-SAC-SMA zone, with ``map_mm`` and ``mat_degc`` columns in every file.
-Filenames must match the parameter zone names; columns are aligned by
-those identities rather than file position.
+By default, ``spinup_years=1`` excludes the first October–September water
+year from evaluation and time-based plots. A partial first year counts.
+Pass ``spinup_years=0`` to ``NwsrfsRun`` or ``load_example()`` to include
+the full record. This setting is independent of ``shift_sf``. It leaves
+``run.sim``, states, forcings, and minimum input lengths unchanged.
 
 .. _input-snow:
 
-Optional SNOW-17
-----------------
+Rain-only simulations
+---------------------
 
-To disable snow modeling, omit all parameters with ``type == 'snow'``
-except ``alat``, which remains required for each zone by forcing adjustments
-and PET calculation. Omit PTPS columns and area-elevation CSV files in this
-configuration. Precipitation is treated as rain and PTPS adjustments are
-disabled. The combined SAC-Snow wrapper still runs with dummy snow parameters
-and zero initial snow storage.
-
-The bundled DSBT2 example demonstrates this rain-only configuration. After
-loading it, ``run.snow17_logic`` is False. See :doc:`example_basins` for basin
-details.
+To treat all precipitation as rain, omit the ``type == 'snow'`` parameters
+except ``alat``. Each zone still needs its latitude for the PET calculation.
+Omit ``ptps`` columns and area-elevation files. The model starts with zero
+snow storage, sets the snow fraction to zero, and skips monthly adjustments
+to that fraction. The DSBT2 example uses this configuration
+(``run.snow17_logic`` is ``False``).
 
 .. _input-ptps:
 
-Precipitation typing inputs
----------------------------
+Snow fraction with SNOW-17
+--------------------------
 
-The following precipitation typing requirements apply when SNOW-17 is enabled.
+Choose one source for the fraction of precipitation falling as snow (PTPS).
 
-The ``ptps`` column supplies the fraction of precipitation falling as snow
-and must be present in every ``forcing_por*`` CSV file to use supplied
-precipitation typing (``ptps_logic = True``). If any forcing file lacks
-``ptps``, provide a single CSV file whose name starts with ``area_elev``
-in ``autocalb_dir``. The area-elevation CSV must contain one column per
-zone, labeled with the zone name and containing elevations in meters.
-The first CSV column, regardless of its header, is loaded as the index
-and named ``quantile``; zone columns are sorted alphabetically. The index
-represents the nonexceedance fraction: the fraction of the zone's area
-at or below the corresponding elevation. For example,
-a fraction of ``1.0`` corresponds to the maximum elevation in each zone.
-To calculate precipitation typing with ``RSnwElev``, also provide the
-parameters ``pxtemp`` and ``talr`` with ``type == 'rsnwelev'`` in
-``autocalb_dir/run_dir/pars_optimal.csv`` for each zone. The ``taelev``
-input uses that zone's ``elev`` parameter with ``type == 'snow'``;
-a separate ``taelev`` parameter is not required.
+Supplying both complete PTPS inputs and an area-elevation file raises
+``ValueError``, as does supplying multiple area-elevation files or
+omitting both sources.
 
-Multiple ``area_elev*`` CSV files are ambiguous and raise :exc:`ValueError`.
-Supplying both an ``area_elev*`` CSV and ``ptps`` in every forcing file
-also raises :exc:`ValueError`. If only some forcing files contain ``ptps``,
-supplied PTPS is ignored and the area-elevation input is required.
-A :exc:`ValueError` is also raised if ``ptps`` is missing from any forcing
-file and no area-elevation CSV is available.
+Supply the snow fraction directly
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-FSSO3 demonstrates calculated precipitation typing. After loading the run,
-inspect ``run.forcing_ptps`` for the resulting snow fractions.
+Include a ``ptps`` column in every forcing file and omit the area-elevation
+file. With this option, ``run.ptps_logic`` is ``True`` and you can skip the
+``RSnwElev`` setup.
+
+Calculate the snow fraction with RSnwElev
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+Supply one ``area_elev*.csv`` file and the zone parameters described below.
+If any forcing file lacks ``ptps``, ``RSnwElev`` calculates the fraction for
+all zones and ignores any supplied ``ptps`` columns.
+
+In the area-elevation file, use the first column for the fraction of each
+zone's area at or below a given elevation. The model reads this column as
+the ``quantile`` index. Add one column per zone, named for the zone, with
+elevations in meters. The row for ``1.0`` gives each zone's maximum elevation.
+
+In ``pars_optimal.csv``, supply ``pxtemp`` and ``talr`` with
+``type == 'rsnwelev'`` for each zone. The snow parameter ``elev`` supplies
+``taelev``.
+
+To see the calculated fractions, load FSSO3 and inspect ``run.forcing_ptps``.
 
 .. _input-uh:
 
 Unit hydrograph parameters
 --------------------------
 
-The unit hydrograph method is determined from the ``name`` column of
-``pars_optimal.csv``, considering only rows where ``type == 'uh'``:
+Choose one method for rows with ``type == 'uh'`` in ``pars_optimal.csv``.
 
-* ``unit_shape`` identifies a gamma unit hydrograph
-  (``uh_type = 'gamma'``).
-* Numbered ordinate parameters named ``uh_0``, ``uh_1``, and so on
-  identify an ordinate unit hydrograph (``uh_type = 'ordinate'``).
-  Numbering must be consecutive from ``uh_0`` within each zone.
-  Values are in cfs/in at the model timestep; shorter zone hydrographs
-  are padded with trailing NaN values.
+* **Gamma.** Supply ``unit_shape``, ``unit_toc``, and ``unit_toc_adj``.
+  The run reports ``uh_type == 'gamma'``.
+* **Supplied ordinates.** Name the parameters ``uh_0``, ``uh_1``, and so
+  on, starting at zero with no gaps in each set. Supply values in cfs/in
+  at the model timestep. The run reports ``uh_type == 'ordinate'`` and
+  pads shorter hydrographs with trailing NaN values.
 
-Supply either one gamma or ordinate UH parameter set for all SAC-Snow
-zones, or one UH parameter set per SAC-Snow zone. A gamma set contains
-``unit_shape``, ``unit_toc``, and ``unit_toc_adj``; an ordinate set
-contains the numbered ``uh_0``, ``uh_1``, ... parameters.
+Mixing the two methods or omitting both raises ``ValueError``. Supply
+exactly one ``zone_area`` in km² for every SAC-SMA zone, even when zones
+share a hydrograph. Set ``type == 'uh'`` and use the SAC-SMA zone name
+in the ``zone`` column.
 
-In both cases, provide exactly one ``zone_area`` parameter (in km2)
-with ``type == 'uh'`` for every SAC-Snow zone, using that zone's name
-in the ``zone`` column. These individual areas are required by forcing
-adjustments even when the UH parameters are shared. For a shared UH,
-the areas are summed before being passed to the UH dataclass, and
-``return_sf()`` area-weights TCI across zones before routing it through the UH.
-Supplied ordinates for a shared UH must represent the combined area.
+For **individual hydrographs**, provide one parameter set per zone with
+matching zone names. This also applies to a single-zone basin.
 
-``shared_uh_logic`` is ``True`` only when multiple SAC-Snow zones use
-one UH parameter set. A single SAC-Snow zone is not considered shared;
-its UH parameter set must use the same zone name. When multiple UH
-parameter sets are supplied, their zone names must match the SAC-Snow
-zone names.
-
-Providing both ``unit_shape`` and any numbered ``uh_<number>`` entry
-raises :exc:`ValueError` because the method is ambiguous. If neither
-``unit_shape`` nor ``uh_0`` is present, :exc:`ValueError` is raised because
-the method cannot be determined.
-
-WGCM8 demonstrates shared ordinates; WCHW1 demonstrates a shared gamma
-hydrograph. Inspect ``run.uh_type``, ``run.shared_uh_logic``, and ``run.uh``
-after loading a configuration.
+For **a shared hydrograph**, provide one parameter set for all zones.
+``return_sf()`` weights each zone's total channel inflow by area before
+routing the combined flow. Supplied ordinates must represent the combined
+area. The run sets ``shared_uh_logic`` to ``True`` only when multiple
+zones share one set. Compare ``run.uh`` for WGCM8 (supplied ordinates)
+and WCHW1 (gamma).
 
 .. _input-routing:
 
-Routing-only inputs and example
--------------------------------
+Routing-only simulations
+------------------------
 
-Routing-only runs use the timestamps in ``upflow_*`` CSV files and do not
-require forcing files or precipitation typing. Existing forcing files are
-ignored. Supply routing parameters in ``pars_optimal.csv`` using the directory
-structure above.
+Supply one upstream flow file per reach and put the routing parameters
+in ``pars_optimal.csv``.
+Routing-only runs ignore local forcing files and need no snow fraction.
+CONS_USE requires local forcings for PET, so it cannot run in this
+configuration.
 
-The bundled SNAI1 example routes upstream flow through Lag-K and applies
-channel losses without modeling local runoff:
+SNAI1 routes upstream discharge through LAG-K and then applies CHANLOSS.
+Compare the routed discharge by reach with the final outlet discharge.
 
 .. code-block:: python
 
    from nwsrfspy.simulation import NwsrfsRun
 
    run = NwsrfsRun.load_example("SNAI1")
-   print(run.localflow_logic)  # False: no local SAC-SMA/SNOW-17 runoff.
-   print(run.lagk_route.head())  # Routed upstream discharge by reach.
-   print(run.sim.head())  # Final simulated discharge in cfs.
-
-See :doc:`example_basins` for the SNAI1 basin details.
+   print(run.localflow_logic)  # False
+   print(run.lagk_route.head())
+   print(run.sim.head())

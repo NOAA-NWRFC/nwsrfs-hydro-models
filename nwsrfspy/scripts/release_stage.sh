@@ -5,65 +5,56 @@ set -euo pipefail
 # PyPI Release Staging Script
 # ==============================================================================
 #
-# Description:
-#   Creates a clean staging copy of nwsrfspy, materializes symlinked source
-#   files, cleans compiled artifacts, and builds the source distribution (.tar.gz).
+# Build the nwsrfspy source distribution in a clean staging directory.
+# Staging replaces the entire contents of STAGE_DIR.
 #
-# Complete Release Workflow:
-#   1. Stage source distribution (.tar.gz) and materialize symlinks:
-#        pixi run stage-py-release
-#        (or: ./nwsrfspy/scripts/release_stage.sh)
-#
-#   2. Download compiled wheel artifacts (.whl) from GitHub Actions and copy
-#      them into the staging dist directory:
-#        unzip each wheel-[system]-latest.zip
-#        cp ~/Downloads/wheels-*/*.whl ~/tmp/nwsrfspy_release/nwsrfspy/dist/
-#
-#   3. Upload to TestPyPI (handled by publish_pypi.sh):
-#        pixi run publish-py-testpypi
-#        (or: ./nwsrfspy/scripts/publish_pypi.sh testpypi)
-#
-#   4. Verify package on TestPyPI:
-#        pixi run verify-py-testpypi
-#        (or: ./nwsrfspy/scripts/verify_testpypi.sh)
-#
-#   5. Upload to production PyPI (handled by publish_pypi.sh):
-#        pixi run publish-py-pypi
-#        (or: ./nwsrfspy/scripts/publish_pypi.sh pypi)
+# Run with --help for usage and the complete release workflow.
 #
 # ==============================================================================
 
 usage() {
   cat <<'EOF'
 Usage:
-  nwsrfspy/scripts/release_stage.sh [PIXI_ENV] [STAGE_DIR]
+  pixi run stage-py-release [PIXI_ENV] [STAGE_DIR]
+  ./nwsrfspy/scripts/release_stage.sh [PIXI_ENV] [STAGE_DIR]
 
 Description:
-  Creates a clean staging copy of nwsrfspy, materializes symlinked source files,
-  removes compiled artifacts, and builds the source distribution (.tar.gz).
+  Create a clean staging copy of nwsrfspy, materialize symlinked files,
+  remove compiled artifacts, and build the source distribution (.tar.gz).
+  Staging replaces the entire contents of STAGE_DIR.
 
 Complete Release Workflow:
-  1. Run this script to generate sdist (.tar.gz):
-       pixi run stage-py-release
+  Run commands from the repository root. Choose one command per script step.
 
-  2. Download GitHub Actions wheels (.whl) into the staging dist directory:
+  1. Stage the source distribution:
+       pixi run stage-py-release
+       (or: ./nwsrfspy/scripts/release_stage.sh)
+
+  2. Download the wheels-*.zip artifacts from GitHub Actions and extract
+     each archive into its own folder under ~/Downloads. Copy the wheels
+     into the staging directory (default path shown):
        cp ~/Downloads/wheels-*/*.whl ~/tmp/nwsrfspy_release/nwsrfspy/dist/
 
-  3. Test upload via publish_pypi.sh:
+  3. Upload to TestPyPI:
        pixi run publish-py-testpypi
+       (or: ./nwsrfspy/scripts/publish_pypi.sh testpypi)
 
-  4. Verify TestPyPI installation:
-       pip install --index-url https://test.pypi.org/simple/ \
-                   --extra-index-url https://pypi.org/simple nwsrfspy
+  4. Verify the TestPyPI installation:
+       pixi run verify-py-testpypi
+       (or: ./nwsrfspy/scripts/verify_testpypi.sh)
 
-  5. Production upload via publish_pypi.sh:
+  5. Upload to production PyPI:
        pixi run publish-py-pypi
+       (or: ./nwsrfspy/scripts/publish_pypi.sh pypi)
 
 Arguments:
-  PIXI_ENV    Optional pixi environment name (default, py311, py312, py313, py314, py315).
+  PIXI_ENV    Optional Pixi environment (default, py311, py312, py313, py314, py315).
               Default: default
-  STAGE_DIR   Optional destination directory.
+  STAGE_DIR   Optional staging directory.
               Default: $HOME/tmp/nwsrfspy_release
+
+Options:
+  -h, --help  Show this help message and exit.
 EOF
 }
 
@@ -145,4 +136,4 @@ echo "Source distribution artifacts are in: ${RELEASE_DIR}/dist"
 echo ""
 echo "Next Steps:"
 echo "1. Copy downloaded wheels from GitHub Actions into: ${RELEASE_DIR}/dist/"
-echo "2. Run 'pixi run publish-py-testpypi' (or publish_pypi.sh testpypi) to test upload."
+echo "2. Run 'pixi run publish-py-testpypi' (or './nwsrfspy/scripts/publish_pypi.sh testpypi') to test upload."

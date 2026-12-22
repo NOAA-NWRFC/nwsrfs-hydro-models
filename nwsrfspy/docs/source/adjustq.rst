@@ -1,18 +1,15 @@
+.. _adjustq-module:
+
 AdjustQ API
 ===========
 
-See :doc:`adjust_flow` for task-oriented examples.
-
-Plot with AdjustQ
------------------
-
-``AdjustQ.plot`` provides these recipes:
-
-* ``timeseries()`` plots selected inputs or adjusted discharge.
-* ``hydrograph()`` overlays available observations, simulation, and adjusted flow.
-
-Use ``adjusted.plot.available()`` to list sources for an AdjustQ instance.
-See the :ref:`plotting-api-reference` for options and signatures.
+For a loaded basin, :meth:`~nwsrfspy.simulation.NwsrfsRun.adjustq`
+returns adjusted discharge as a pandas Series. To work with your own
+observations or inspect inputs alongside the result, create an
+:class:`~nwsrfspy.adjustq.AdjustQ` instance. See :doc:`adjust_flow` for
+examples of source selection and output grids. Use the
+:ref:`AdjustQ hydrograph <check-an-adjustq-hydrograph>` to compare
+adjusted discharge with the available observations and simulation.
 
 .. automodule:: nwsrfspy.adjustq
    :members:

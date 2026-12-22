@@ -1,107 +1,95 @@
-# Package Staging & Release Scripts
+# Release nwsrfspy to PyPI
 
-This directory contains shell scripts used to stage, verify, and publish the `nwsrfspy` Python package to **TestPyPI** and **PyPI**.
+Run the commands from the repository root. For each script, choose either
+the Pixi task or the direct Bash command. Run the script with `--help` for
+optional arguments and defaults.
 
----
+## Before you start
 
-## Script Overview
+- Check out the release commit with a clean working tree. Confirm the version
+  in [pyproject.toml](../pyproject.toml) matches the intended release.
+- Have Git, Bash, and Pixi available. Staging uses Pixi even when invoked
+  directly. Direct publishing requires `twine` on your PATH, and direct
+  verification requires Python 3.11 or newer.
+- Have upload credentials ready for both TestPyPI and production PyPI.
 
-| Script | Purpose |
-| :--- | :--- |
-| `release_stage.sh` | Materializes repo symlinks (`src`, `LICENSE`, `NOTICE`), cleans out stale binary artifacts, and generates the Python source distribution (`.tar.gz`). |
-| `publish_pypi.sh` | Verifies that both the source distribution and binary wheels (`.whl`) exist in staging, prompts for interactive confirmation, and uploads them via Twine. |
-| `verify_testpypi.sh` | Creates an isolated temporary virtual environment, installs the package from TestPyPI, verifies basic package import, and automatically cleans up
----
+## 1. Stage the source distribution
 
-## End-to-End PyPI Release Workflow
-
-The recommended way to run these scripts is via `pixi` tasks defined in the workspace `pixi.toml`.
-
-### Step 1: Stage the Source Distribution (`.tar.gz`)
-
-Run the staging script to create a clean build environment in `~/tmp/nwsrfspy_release/nwsrfspy` and generate the source tarball:
+**Staging deletes and recreates the entire staging directory.** The default
+is `~/tmp/nwsrfspy_release`. Keep any files you need outside that directory.
 
 ```bash
 pixi run stage-py-release
-# Or run directly:
-./nwsrfspy/scripts/release_stage.sh [PIXI_ENV] [STAGE_DIR]
-``` 
-
-### Step 2: Download Binary Wheels (`.whl`) from GitHub Actions
-
-1. Go to the **Actions** tab on GitHub and open the completed **Build Wheels (`cibuildwheel`)** workflow run for your tag/release commit.
-2. Download the compiled wheel artifacts:
-   * `wheels-ubuntu-latest`
-   * `wheels-macos-latest`
-   * `wheels-windows-latest`
-3. Unzip each wheel-[system]-latest.zip
-3. Copy all downloaded `.whl` files into the staging `dist/` directory alongside the `.tar.gz` file:
-
-```bash
-cp ~/Downloads/wheels-*/*.whl ~/tmp/nwsrfspy_release/nwsrfspy/dist/
+# Or run directly
+# ./nwsrfspy/scripts/release_stage.sh
 ```
 
-### Step 3: Test Upload to TestPyPI
+The script clones the repository, replaces the `src`, `LICENSE`, and `NOTICE`
+symlinks with copies, removes compiled artifacts, and builds the source
+archive. It runs `twine check` on the archive in
+`~/tmp/nwsrfspy_release/nwsrfspy/dist/`.
 
-Run the upload task targeting TestPyPI. The script verifies that both a `.tar.gz` file and `.whl` files exist in the staging directory before asking for confirmation (`y/N`):
+## 2. Add the binary wheels
+
+Open the successful [Build Wheels workflow](https://github.com/NOAA-NWRFC/nwsrfs-hydro-models/actions/workflows/cibuildwheel.yml)
+run for the same release commit. Download and extract each artifact into
+its own folder under `~/Downloads/`.
+
+- `wheels-ubuntu-latest`
+- `wheels-macos-latest`
+- `wheels-windows-latest`
+
+Check that the folders contain only wheels from this run, then copy them
+alongside the source archive.
+
+```bash
+cp ~/Downloads/wheels-{ubuntu,macos,windows}-latest/*.whl ~/tmp/nwsrfspy_release/nwsrfspy/dist/
+```
+
+If you used a custom staging root, copy the wheels to its `nwsrfspy/dist/`
+subdirectory and pass that **distribution directory** to both upload commands.
+
+## 3. Upload to TestPyPI
 
 ```bash
 pixi run publish-py-testpypi
-# Or run directly:
-./nwsrfspy/scripts/publish_pypi.sh testpypi
+# Or run directly
+# ./nwsrfspy/scripts/publish_pypi.sh testpypi
 ```
 
-### Step 4: Verify TestPyPI Installation
+The publisher checks for at least one source archive and one wheel.
+Review the file list before entering `y`. Twine receives every file
+matched by `dist/*`, so check the version and confirm that all expected
+wheels are present.
 
-In a clean virtual environment, test installing the newly uploaded package:
+## 4. Verify the TestPyPI installation
 
 ```bash
 pixi run verify-py-testpypi
-# Or run directly:
-./nwsrfspy/scripts/verify_testpypi.sh
+# Or run directly
+# ./nwsrfspy/scripts/verify_testpypi.sh
 ```
 
-### Step 5: Upload to Production PyPI
+The verifier downloads a compatible wheel from TestPyPI for the exact
+version in `pyproject.toml`. It installs the wheel and its dependencies in
+a temporary virtual environment, imports `nwsrfspy`, and runs the bundled
+NRKW1 simulation to exercise the compiled Fortran extension.
 
-Once verified, publish the staged artifacts to production PyPI. As a safety guard against accidental releases, this task requires you to explicitly type `PUBLISH` to proceed:
+The simulated flow series must be nonempty, contain no missing values,
+and include at least one positive value. The script removes the temporary
+environment on exit. This check covers the current platform and Python
+version. The wheel workflow covers the full build matrix.
+
+## 5. Publish to production PyPI
+
+After verification succeeds, publish the same staged files. Running the
+staging step again would remove the downloaded wheels.
 
 ```bash
 pixi run publish-py-pypi
-# Or run directly:
-./nwsrfspy/scripts/publish_pypi.sh pypi
+# Or run directly
+# ./nwsrfspy/scripts/publish_pypi.sh pypi
 ```
 
----
-
-## Script Reference
-
-### `release_stage.sh`
-
-* **Purpose**: Prepares a clean staging folder, materializes symlinks, cleans binary artifacts, and builds the source distribution (`.tar.gz`).
-* **Arguments**:
-  * `PIXI_ENV` *(Optional)*: Pixi environment name (`default`, `py311` through `py315`). Default: `default`.
-  * `STAGE_DIR` *(Optional)*: Destination path. Default: `$HOME/tmp/nwsrfspy_release`.
-
-### `publish_pypi.sh`
-
-* **Purpose**: Checks for required `.tar.gz` and `.whl` files in the staging directory and uploads them using Twine.
-* **Arguments**:
-  * `TARGET` *(Optional)*: Upload destination (`testpypi` or `pypi`). Default: `testpypi`.
-  * `STAGE_DIR` *(Optional)*: Directory containing staged build artifacts. Default: `$HOME/tmp/nwsrfspy_release/nwsrfspy/dist`.
-* **Safety Guards**:
-  * Checks that at least one `.tar.gz` source package is present.
-  * Checks that at least one `.whl` binary wheel is present.
-  * Prompts for confirmation (`y/N`) when targeting `testpypi`.
-  * Requires typing `PUBLISH` in all-caps when targeting production `pypi`.
-
-### `verify_testpypi.sh`
-
-* **Purpose**: Creates an isolated temporary virtual environment, installs the package from TestPyPI, verifies basic package import, and automatically cleans up upon completion.
-* **Arguments**:
-  * `PKG_NAME` *(Optional)*: PyPI package distribution name to install. Default: `nwsrfspy`.
-  * `MODULE_NAME` *(Optional)*: Python module name to import and verify. Default: `nwsrfspy`.
-* **Features & Isolation**:
-  * Creates a unique temporary directory and virtual environment (`mktemp -d` and `python -m venv`) to avoid polluting active workspace environments.
-  * Uses `--no-cache-dir` to force `pip` to download artifacts directly from TestPyPI.
-  * Tests basic Python module import functionality.
-  * Uses a shell `trap` command to guarantee automatic cleanup of temporary files upon exit.
+Review the file list one last time. Type `PUBLISH` in uppercase to confirm
+the production upload. Any other response cancels it.
