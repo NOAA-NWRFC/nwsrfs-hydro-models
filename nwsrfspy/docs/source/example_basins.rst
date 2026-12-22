@@ -1,74 +1,71 @@
 Bundled example basins
 ======================
 
-Eight examples demonstrate different model configurations. Timesteps
-are inferred from the forcing data, or from upstream flow timestamps
-for routing-only runs. Model components are selected from the parameter
-files.
+Choose a basin by the process you want to explore. Pass its station ID to
+:meth:`~nwsrfspy.simulation.NwsrfsRun.load_example`. Each basin includes
+its own inputs and calibrated parameters.
 
-* **DSBT2**: Sabana River near De Leon, TX (USGS 08099300).
-  One zone with a 3-hour timestep. Uses
-  :class:`~nwsrfspy.nwsrfs.SacSnow` and
-  :class:`~nwsrfspy.nwsrfs.OrdinatesUh`, with snow modeling disabled
-  (``snow17_logic = False``).
-* **FSSO3**: Nehalem River at Foss, OR (USGS 14301000).
-  One zone with a 6-hour timestep. Uses
-  :class:`~nwsrfspy.nwsrfs.RSnwElev`,
-  :class:`~nwsrfspy.nwsrfs.SacSnow`, and
-  :class:`~nwsrfspy.nwsrfs.GammaUh`. Precipitation typing is derived
-  from temperature and the area-elevation distribution.
-* **NRKW1**: Nooksack River at North Cedarville, WA (USGS 12210700).
-  Two zones with a 6-hour timestep. Uses
-  :class:`~nwsrfspy.nwsrfs.SacSnow`,
-  :class:`~nwsrfspy.nwsrfs.GammaUh`, and
-  :class:`~nwsrfspy.nwsrfs.Lagk` to include upstream flow.
-* **SAKW1**: Sauk River near Sauk, WA (USGS 12189500).
-  Two zones with a 6-hour timestep. Uses
-  :class:`~nwsrfspy.nwsrfs.RSnwElev`,
-  :class:`~nwsrfspy.nwsrfs.SacSnow`,
-  :class:`~nwsrfspy.nwsrfs.GammaUh`, and
-  :class:`~nwsrfspy.nwsrfs.Lagk`. Precipitation typing is derived
-  from temperature and the area-elevation distribution, and upstream
-  flow is supplied from WCHW1.
-* **SFLN2**: Salmon Falls Creek near San Jacinto, NV (USGS 13105000).
-  Two basin zones and one consumptive-use zone with a 6-hour timestep.
-  Uses :class:`~nwsrfspy.nwsrfs.SacSnow`,
-  :class:`~nwsrfspy.nwsrfs.GammaUh`,
-  :class:`~nwsrfspy.nwsrfs.Chanloss`, and
-  :class:`~nwsrfspy.nwsrfs.Consuse`.
-* **SNAI1**: Snake River at Blackfoot, ID (USGS 13062500).
-  A routing-only example with a 6-hour timestep. Uses
-  :class:`~nwsrfspy.nwsrfs.Lagk` and
-  :class:`~nwsrfspy.nwsrfs.Chanloss` with upstream flow from SHYI1.
-  No local runoff is modeled (``localflow_logic = False``), and
-  forcing data are not required.
-* **WCHW1**: Sauk River above White Chuck River, WA (USGS 12186000).
-  Two zones with a 6-hour timestep. Uses
-  :class:`~nwsrfspy.nwsrfs.SacSnow` and a shared
-  :class:`~nwsrfspy.nwsrfs.GammaUh` (``shared_uh_logic = True``).
-* **WGCM8**: Middle Fork Flathead River near West Glacier, MT
-  (USGS 12358500). Two zones with a 6-hour timestep. Uses
-  :class:`~nwsrfspy.nwsrfs.SacSnow` and a shared
-  :class:`~nwsrfspy.nwsrfs.OrdinatesUh` (``shared_uh_logic = True``).
+.. code-block:: python
 
-Monthly climatological forcing adjustments are enabled by default for
-local-runoff examples via :class:`~nwsrfspy.nwsrfs.FA`; they do not
-apply to the routing-only **SNAI1** example. For **DSBT2**, the bundled
-FA parameters leave the forcings unchanged, effectively disabling these
-adjustments even when ``forcing_adj=True``. Optional arguments to
-:class:`NwsrfsRun` can be passed as keyword arguments.
+   from nwsrfspy.simulation import NwsrfsRun
 
+   run = NwsrfsRun.load_example("DSBT2")
+   print(run.dt_hours, run.snow17_logic)  # 3 False
 
-See :meth:`~nwsrfspy.simulation.NwsrfsRun.load_example` for loading options.
+All examples use a six-hour timestep except DSBT2, which uses three hours.
+The zone counts refer to local runoff zones.
 
-Comparing with historical NWRFC streamflow
-------------------------------------------
+.. list-table::
+   :header-rows: 1
+   :widths: 15 38 47
 
-``load_example()`` runs the model with ``shift_sf=False`` by default. Only
-**NRKW1** and **SFLN2** include historical six-hour streamflow CSVs. Both
-use the NWRFC autocalibration convention, so pass ``shift_sf=True`` when
-comparing a new simulation with those files. Read the stored values separately
-using Python's package resources.
+   * - ID
+     - Gauge and USGS station
+     - Configuration
+   * - **DSBT2**
+     - Sabana River near De Leon, TX (08099300)
+     - One zone, rain only, with supplied unit hydrograph ordinates.
+   * - **FSSO3**
+     - Nehalem River at Foss, OR (14301000)
+     - One zone with a gamma unit hydrograph. ``RSnwElev`` calculates the
+       snow fraction from temperature and elevation.
+   * - **NRKW1**
+     - Nooksack River at North Cedarville, WA (12210700)
+     - Two zones with gamma unit hydrographs and LAG-K routing of
+       upstream flow.
+   * - **SAKW1**
+     - Sauk River near Sauk, WA (12189500)
+     - Two zones with gamma unit hydrographs, calculated snow fractions,
+       and LAG-K routing from WCHW1. See the :doc:`tutorial`.
+   * - **SFLN2**
+     - Salmon Falls Creek near San Jacinto, NV (13105000)
+     - Two runoff zones with gamma unit hydrographs, one consumptive-use
+       zone, and channel losses.
+   * - **SNAI1**
+     - Snake River at Blackfoot, ID (13062500)
+     - Routing only. LAG-K routes flow from SHYI1 and CHANLOSS adjusts
+       the routed flow.
+   * - **WCHW1**
+     - Sauk River above White Chuck River, WA (12186000)
+     - Two zones share a gamma unit hydrograph.
+   * - **WGCM8**
+     - Middle Fork Flathead River near West Glacier, MT (12358500)
+     - Two zones share a unit hydrograph with supplied ordinates.
+
+By default, local-runoff examples apply monthly forcing adjustments.
+The DSBT2 parameters leave forcings unchanged even with ``forcing_adj=True``.
+SNAI1 uses upstream timestamps and needs no local forcings.
+See :doc:`configure_simulation` for file formats and model options.
+
+.. _historical-streamflow:
+
+Compare with historical NWRFC streamflow
+----------------------------------------
+
+NRKW1 and SFLN2 include historical six-hour simulations. Both use the
+NWRFC autocalibration timing convention. Set ``shift_sf=True`` to match
+that timing when comparing a new run with the archived values. The
+default is ``False``.
 
 .. code-block:: python
 
@@ -78,11 +75,14 @@ using Python's package resources.
    from nwsrfspy.simulation import NwsrfsRun
 
    run = NwsrfsRun.load_example("NRKW1", shift_sf=True)
-   path = files("nwsrfspy.data") / "NRKW1" / "results_por_02" / "optimal_6hr_inst.csv"
+   results = files("nwsrfspy.data") / "NRKW1" / "results_por_02"
+   path = results / "optimal_6hr_inst.csv"
    with path.open("r") as stream:
        reference = pd.read_csv(stream)
    reference.index = pd.to_datetime(reference[["year", "month", "day", "hour"]])
-   comparison = pd.DataFrame({"historical": reference["sim_flow_cfs"], "current": run.sim})
+   comparison = pd.DataFrame(
+       {"historical": reference["sim_flow_cfs"], "current": run.sim}
+   )
    print(comparison.head())
 
 For **SFLN2**, use ``SFLN2`` in both places and ``results_por_01`` as the

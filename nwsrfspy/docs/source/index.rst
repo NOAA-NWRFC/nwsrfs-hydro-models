@@ -1,98 +1,71 @@
-.. NWSRFSpy documentation master file, created by
-   sphinx-quickstart on Mon Feb  9 06:23:28 2026.
-   You can adapt this file completely to your liking, but it should at least
-   contain the root `toctree` directive.
+.. _welcome-to-nwsrfspy:
 
-Welcome to NWSRFSpy
-===================
+NWSRFSpy |release|
+==================
 
-**NWSRFSpy** is a Python library that provides a high-performance interface to the National Weather Service River Forecast System (NWSRFS) hydrologic models.
-
-It utilizes **F2PY** to wrap the original Fortran source code for models like **SAC-SMA**, **SNOW-17**, **Lag-K**, and **UNIT-HG**, enabling vectorized execution directly within Python. This library is designed to support the **NWS-NWRFC** autocalibration workflow.
-
-Key Features
-------------
-
-* **Vectorized Execution:** Run models across multiple zones and timesteps simultaneously using NumPy arrays.
-* **Pandas Integration:** Inputs and outputs are handled via Pandas DataFrames for easy analysis.
-* **Flow Adjustment:** :class:`~nwsrfspy.adjustq.AdjustQ` combines daily and
-  instantaneous observations with optional simulated discharge. See
-  :doc:`adjust_flow` for source selection and output-grid examples.
-* **Performance Evaluation:** :class:`~nwsrfspy.performance.Evaluation`
-  aligns observations and simulations and calculates grouped performance
-  statistics using :class:`~nwsrfspy.performance.Metric`. See
-  :doc:`evaluate_flow` for water-year, seasonal, and flow-quantile evaluation.
-* **Plotting:** Draw time series, model diagnostics, and evaluation plots
-  through the ``.plot`` accessor using the optional Matplotlib dependency.
-  See :doc:`plot_sources` for installation and examples.
-* **Core Models:**
-    * **SacSnow:** Combined wrapper for SAC-SMA and SNOW-17.
-    * **ORDINATE UNIT-HG:** Ordinated provided Unit Hydrograph routing.
-    * **Gamma UNIT-HG:** Gamma Unit Hydrograph generation and routing.
-    * **Lag-K:** Lag and K routing for upstream reaches.
-    * **CONS_USE** Irrigation diversion adjustments.
-    * **CHANLOSS** Channel loss, natural or anthropogenic, adjustments.
-    * **FA** NWRFC Climatological Forcing Adjustment technique.   
-    * **RSNWELEV** Rain-snow elevation determination.
+**NWSRFSpy** runs National Weather Service River Forecast System (NWSRFS)
+hydrologic models in Python. The package wraps the Fortran models with
+F2PY and reads basin inputs in the Northwest River Forecast Center (NWRFC)
+autocalibration format.
 
 Installation
 ------------
 
-Requires Python 3.11 or newer. CI and wheel builds cover Python 3.11–3.15
-on Linux, macOS, and Windows. We recommend Python 3.14 for new installations.
+NWSRFSpy requires Python 3.11 or newer. We recommend Python 3.14 for new
+installations. The project builds wheels for Python 3.11–3.15 on Linux,
+macOS, and Windows.
 
-Install from `PyPI <https://pypi.org/project/nwsrfspy/>`_:
+Install NWSRFSpy from `PyPI <https://pypi.org/project/nwsrfspy/>`_.
 
 .. code-block:: bash
 
    pip install nwsrfspy
 
+For plots, install Matplotlib 3.7 or newer with ``pip install matplotlib``.
+
 .. note::
 
-   Starting in 1.1.0, use ``import nwsrfspy``. The old ``nwsrfs_py`` import
-   emits a ``DeprecationWarning`` and remains available until 2.0.0.
+   **Upgrading from 1.0?** Use ``import nwsrfspy``. The old ``nwsrfs_py``
+   import emits a ``DeprecationWarning`` and will be removed in 2.0.0.
+   Review the :doc:`release_notes` for changes to streamflow timing and
+   the evaluation period.
 
-Documentation
--------------
+.. _usage-example:
+
+Run your first basin
+--------------------
+
+Load the bundled Sauk River basin and compare simulated discharge with
+daily gauge observations. The result includes one row per water year.
+
+.. code-block:: python
+
+   from nwsrfspy.simulation import NwsrfsRun
+
+   run = NwsrfsRun.load_example("SAKW1")
+   scores = run.evaluation().evaluate(grouping="water_year")
+   print(scores.tail())
+
+Follow the :doc:`tutorial` to interpret these scores and plot the results.
+To try a different model configuration, choose one of the
+:doc:`eight bundled basins <example_basins>`.
+
+.. _key-features:
+
+Model components
+----------------
+
+* SAC-SMA soil moisture accounting with optional SNOW-17 snow modeling
+* UNIT-HG routing with gamma or supplied unit hydrograph ordinates
+* LAG-K routing for upstream reaches
+* CONS_USE irrigation diversions and return flows
+* CHANLOSS channel losses
+* RSNWELEV rain-snow elevation calculations
+* NWRFC climatological forcing adjustments (FA)
 
 For model background, see the `NWSRFS User Manual <https://www.weather.gov/owp/oh_hrl_nwsrfs_users_manual_htm_xrfsdocpdf>`_.
 
-
-.. _how-to-cite:
-
-How to Cite Us
---------------
-
-If you use this software or the underlying calibration framework in your research, we ask that you please cite our published paper:
-
-   Walters, G., Bracken, C., Gillies, B., et al. (2026). A comprehensive calibration framework for the Northwest River Forecast Center. *JAWRA Journal of the American Water Resources Association*, 62(2), e70112. `https://doi.org/10.1111/1752-1688.70112 <https://doi.org/10.1111/1752-1688.70112>`_.
-
-**BibTeX:**
-
-.. code-block:: bibtex
-
-   @article{walters2026calibration,
-     title={A comprehensive calibration framework for the Northwest River Forecast Center},
-     author={Walters, Geoffrey and Bracken, Cameron and Gillies, Brad and Pope, Leah and Pai, Henry and Chokshi, Sonali and Stegemiller, Victor and King, Stephen and Bracken, Julie and Dixon, Taylor and Intermill, Joe},
-     year={2026},
-     journal={JAWRA Journal of the American Water Resources Association},
-     volume={62},
-     number={2},
-     pages={e70112},
-     doi={10.1111/1752-1688.70112},
-     url={https://doi.org/10.1111/1752-1688.70112}
-   }
-
-**Citing the Software Directly:**
-
-Walters, G., and C. Bracken. *NWSRFS Operational Hydrology Models (nwsrfs-hydro-models)* [Software]. Zenodo. `DOI for all versions <https://doi.org/10.5281/zenodo.18807584>`_.
-
-For reproducibility, cite the DOI of the specific release you used when available.
-The repository citation metadata appears below.
-
-.. literalinclude:: ../../../CITATION.cff
-   :language: yaml
-
+.. _documentation:
 
 .. toctree::
    :maxdepth: 1
@@ -119,3 +92,43 @@ The repository citation metadata appears below.
    release_notes
    authors
    license
+
+.. _how-to-cite-us:
+
+.. _how-to-cite:
+
+How to cite NWSRFSpy
+--------------------
+
+Please cite the software and the paper describing the calibration framework.
+
+Walters, G., Bracken, C., Gillies, B., et al. (2026). A comprehensive
+calibration framework for the Northwest River Forecast Center.
+*JAWRA Journal of the American Water Resources Association*, 62(2), e70112.
+`doi:10.1111/1752-1688.70112 <https://doi.org/10.1111/1752-1688.70112>`_.
+
+**BibTeX for the paper**
+
+.. code-block:: bibtex
+
+   @article{walters2026calibration,
+     title={A comprehensive calibration framework for the Northwest River Forecast Center},
+     author={Walters, Geoffrey and Bracken, Cameron and Gillies, Brad and Pope, Leah and Pai, Henry and Chokshi, Sonali and Stegemiller, Victor and King, Stephen and Bracken, Julie and Dixon, Taylor and Intermill, Joe},
+     year={2026},
+     journal={JAWRA Journal of the American Water Resources Association},
+     volume={62},
+     number={2},
+     pages={e70112},
+     doi={10.1111/1752-1688.70112},
+     url={https://doi.org/10.1111/1752-1688.70112}
+   }
+
+**Software citation**
+
+Walters, G., and C. Bracken. *NWSRFS Operational Hydrology Models (nwsrfs-hydro-models)* [Software]. Zenodo. `DOI for all versions <https://doi.org/10.5281/zenodo.18807584>`_.
+
+For reproducibility, cite the DOI of your specific release when available.
+The repository provides citation metadata in ``CITATION.cff``.
+
+.. literalinclude:: ../../../CITATION.cff
+   :language: yaml

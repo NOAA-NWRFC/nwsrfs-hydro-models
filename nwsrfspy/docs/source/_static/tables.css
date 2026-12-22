@@ -1,0 +1,6 @@
+/* Let explanatory text and long source names wrap in the RTD theme. */
+.rst-content .wy-table-responsive table.docutils :is(th, td),
+.rst-content table.docutils code.literal .pre {
+    white-space: normal;
+    overflow-wrap: anywhere;
+}

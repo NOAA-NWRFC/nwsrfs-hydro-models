@@ -1,13 +1,14 @@
 Run and evaluate a bundled basin
 =================================
 
-Run the bundled Sauk River basin (SAKW1) and compare simulated discharge
-with daily observations at the Sauk River near Sauk gauge (USGS 12189500).
-The example uses two elevation zones, a six-hour simulation timestep, and
-upstream flow from WCHW1. No external input files are needed.
+Simulate discharge at the Sauk River near Sauk, Washington (SAKW1,
+USGS 12189500). Compare local runoff with upstream flow, evaluate
+daily discharge against gauge observations, and identify when the model
+overpredicts or underpredicts flow.
 
-Run the code blocks in order in the same Python session. See :doc:`index`
-for installation and :doc:`plot_sources` for plotting setup.
+The basin includes two elevation zones and upstream flow from WCHW1.
+All inputs come with the package. Install :doc:`NWSRFSpy <index>` and
+Matplotlib, then run the examples in order in one Python session.
 
 Run the basin
 -------------
@@ -20,9 +21,10 @@ Run the basin
    print(run.sim.head())
    print(run.dt_hours)
 
-Loading the example runs the configured models. ``run.sim`` contains
-simulated outlet discharge in cfs at the native timestep. See
-:doc:`example_basins` for other bundled configurations.
+``run.sim`` contains outlet discharge in cubic feet per second (cfs)
+every six hours for the full record. Evaluation and time-based plots
+skip the first water year by default to allow model states to stabilize.
+Pass ``spinup_years=0`` to ``load_example()`` to include that year.
 
 Inspect the model curves
 ------------------------
@@ -46,15 +48,15 @@ covered by snow.
 .. figure:: _static/sakw1-model-curves.png
    :alt: Side-by-side plots of unit hydrographs and snow-cover depletion curves for both SAKW1 zones.
 
-   The supplied axes place two model diagnostics in the same figure.
+   Both unit hydrographs peak at six hours. The peak is higher in
+   SAKW1-1, and the two zones have different snow depletion curves.
 
-Forcing adjustment
-------------------
+Compare forcing adjustments
+---------------------------
 
-Compare the baseline and adjusted monthly basin climatologies for
-precipitation, air temperature, potential evapotranspiration, and the
-fraction of precipitation falling as snow. Shading shows the adjustment
-limits for enabled forcings.
+The four panels show how monthly adjustments affect precipitation, air
+temperature, potential evapotranspiration, and the fraction of precipitation
+falling as snow. Shaded bands mark the limits for each enabled adjustment.
 
 .. code-block:: python
 
@@ -65,16 +67,17 @@ limits for enabled forcings.
 .. figure:: _static/sakw1-forcing-adjustment.png
    :alt: Four monthly panels compare baseline and adjusted SAKW1 forcings, with shaded adjustment limits.
 
-   The monthly climatologies show how the adjustment varies through the
-   water year.
+   Adjusted precipitation is lower in every month. The snow fraction
+   curves overlap because this run calculates snow fractions from
+   temperature and elevation and skips monthly adjustments to them.
 
-Cyclical flow components
-------------------------
+Compare local and upstream flow
+-------------------------------
 
-Compare the seasonal timing of local flow and routed flow from each upstream
-reach. ``local_flow`` combines runoff routed through the local zones' unit
-hydrographs. Each column in ``lagk_states.routed`` contains discharge from a
-separate upstream reach after LAG-K routing.
+How closely does local runoff follow the seasonal pattern of flow from
+the upper Sauk River? ``local_flow`` combines the two local zones after
+unit hydrograph routing. ``lagk_states.routed`` gives discharge from WCHW1
+after LAG-K routing.
 
 With ``cycle="day"``, ``timeseries()`` first computes daily mean discharge,
 then averages matching calendar days across the record. The result follows
@@ -98,19 +101,17 @@ the October–September water year and excludes February 29.
 .. figure:: _static/sakw1-cyclical-flow-components.png
    :alt: Daily seasonal discharge curves for combined local flow and the routed upstream flow from WCHW1, from October through September.
 
-   Each line shows the mean discharge for that calendar day across years.
+   Both seasonal curves peak in late May. The local zones contribute
+   more discharge than the upstream reach at that peak.
 
-The curves show how the timing of local runoff compares with flow routed
-from the upper Sauk River at WCHW1.
+Identify runoff sources
+-----------------------
 
-Runoff contribution
--------------------
-
-Look within the local zones to see which SAC-SMA runoff pathways contribute
-to runoff throughout the water year. With ``cycle="day"``, the recipe totals
-each component on days with complete data across all components, then averages
-matching calendar days across years. Each stack shows the components as
-percentages of the resulting total for that zone and calendar day.
+The next plot separates runoff into six SAC-SMA components for each
+zone. For each component, ``cycle="day"`` totals the depth on days with
+complete data for all six components, then averages matching calendar
+days across years. The plot expresses each of these averages as a
+percentage of their sum.
 
 .. code-block:: python
 
@@ -130,11 +131,16 @@ percentages of the resulting total for that zone and calendar day.
    The stacks show the mix of runoff components in each zone. Each day with
    a nonzero total sums to 100%.
 
-Inspect flow performance
-------------------------
+Evaluate simulated discharge
+----------------------------
 
 Water-year scores
 ~~~~~~~~~~~~~~~~~
+
+Compare daily mean discharge for the five water years ending in 2018–2022.
+Each water year begins October 1 and takes its name from the year it ends.
+The calculation includes days with a complete simulated mean and a matching
+observation.
 
 .. code-block:: python
 
@@ -146,9 +152,8 @@ Water-year scores
    performance = recent.round({"pbias": 1, "nse": 3, "r2": 3, "kge": 3})
    print(performance.to_string())
 
-``performance`` is a pandas DataFrame indexed by water year. The column ``n``
-counts paired days, and ``pbias`` is expressed as a percentage. In a notebook,
-use ``display(performance)`` for a formatted DataFrame.
+Check ``n`` before comparing scores. For example, water year 2022 has
+363 paired days out of 365. Rounding here affects only the displayed table.
 
 .. code-block:: text
 
@@ -160,16 +165,11 @@ use ``display(performance)`` for a formatted DataFrame.
    2021        365    1.4  0.793  0.799  0.890
    2022        363    8.6  0.830  0.849  0.881
 
-``run.evaluation(observations="daily_flow")`` forms complete simulated daily
-means and matches them to observations by date. Each score uses the valid
-daily pairs for its water year, which runs from October through September
-and is labeled by its ending year. Check the pair count before comparing
-years. For example, water year 2022 has 363 paired days out of 365.
-
-Among the years shown, NSE is highest in 2020 and KGE is highest in 2021.
-PBIAS is negative in 2018 and 2019 and positive in 2020–2022. The sign indicates
-whether the simulation underpredicts or overpredicts total discharge over the
-paired days. See :doc:`evaluate_flow` for alignment and metric conventions.
+The model underpredicts total discharge on paired days in 2018 and
+2019 (negative PBIAS) and overpredicts it in 2020–2022 (positive PBIAS).
+Nash–Sutcliffe efficiency (NSE) is highest in 2020, while Kling–Gupta
+efficiency (KGE) is highest in 2021. See :doc:`evaluate_flow` for guidance
+on interpreting the metrics.
 
 Daily hydrograph
 ~~~~~~~~~~~~~~~~
@@ -189,14 +189,18 @@ magnitude of flow events.
 .. figure:: _static/sakw1-daily-hydrograph.png
    :alt: Observed and simulated daily mean discharge at SAKW1 over water year 2022.
 
-   The hydrograph shows when differences in the daily flows occur.
+   The largest simulated daily mean occurs on November 12, 2021.
+   The observed maximum follows three days later, on November 15.
+   Despite the positive annual bias on paired days, the model
+   underpredicts the highest daily flow.
 
 Monthly discharge and bias
 ~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-Use monthly performance to see whether the bias is concentrated in particular
-months. This recipe uses the full evaluation record. Each eligible actual
-month contributes equally to the October–September climatology.
+Which months have the largest average bias? Return to the
+full evaluation period and compare monthly means. Each month that meets
+the coverage threshold contributes equally to the climatology for that
+calendar month.
 
 .. code-block:: python
 
@@ -208,11 +212,9 @@ month contributes equally to the October–September climatology.
 .. figure:: _static/sakw1-monthly-performance.png
    :alt: Observed and simulated monthly discharge lines above signed percent bias bars from October through September.
 
-   The upper panel shows monthly discharge in cubic feet per second.
-   The lower panel shows bias calculated from the paired climatological means.
-
-In this climatology, January has the most negative bias, and August has
-the most positive bias.
+   The upper panel compares discharge in cfs. In the lower panel,
+   January has the largest negative bias (−4.7%) and August the largest
+   positive bias (+8.5%).
 
 Paired and ordered scatter
 ~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -236,9 +238,10 @@ same valid days and compares flows at matching ranks.
    date or rank. The ordered panel highlights differences in the distribution
    of low and high flows.
 
-See :doc:`plot_sources` for additional recipes, including rolling performance,
-cumulative volume error, and storage occupancy.
+Next steps
+----------
 
-Create a new evaluator after changing model parameters or flow inputs.
-For your own basin, see :doc:`configure_simulation`. For adjusted flows, see
-:doc:`adjust_flow`.
+Use :doc:`configure_simulation` to run your own basin or :doc:`adjust_flow`
+to combine observation sources. After changing parameters or flow inputs,
+create a new evaluation before calculating scores or drawing
+:doc:`diagnostic plots <plot_sources>`.

@@ -1,6 +1,15 @@
 Evaluate simulated streamflow
 =============================
 
+Use :class:`~nwsrfspy.performance.Evaluation` to compare simulated and
+observed discharge over a record, by season, or by flow range. The
+examples use the NRKW1 run below. If you already have paired data,
+you can :ref:`start with a DataFrame <evaluate-aligned-data>`.
+
+.. contents:: On this page
+   :local:
+   :depth: 1
+
 Compare a run with daily observations
 --------------------------------------
 
@@ -13,218 +22,84 @@ Compare a run with daily observations
    scores = evaluation.evaluate(grouping="water_year")
    print(scores[["n", "pbias", "nse", "r2", "kge"]].tail())
 
-By default, a run excludes its first water year from evaluation. Water
-years begin October 1. A simulation starting September 30 excludes just
-that first day, while one starting October 1 excludes a whole water year.
-The simulation start determines the cutoff even if the first observation
-or complete daily mean occurs later.
+Each row represents one water year, labeled by its ending year. Water year
+2022 runs from October 1, 2021 through September 30, 2022. Check ``n``
+before comparing years. It counts days with both a simulated mean and an
+observation, so partial years and gaps can change the sample size.
 
-Use ``spinup_years=0`` for the full record, or a larger nonnegative integer
-to exclude more water years. Set the option on the run for both evaluation
-and plotting, or override it for one evaluation.
+Interpret the scores
+~~~~~~~~~~~~~~~~~~~~
+
+The default metrics describe different aspects of model performance.
+All use the same complete pairs within a group. Undefined scores are NaN.
+
+.. list-table::
+   :header-rows: 1
+   :widths: 33 67
+
+   * - Metric
+     - How to read it
+   * - Percent bias (``pbias``)
+     - For a positive observed total, positive values indicate
+       overprediction and negative values indicate underprediction.
+       Zero indicates equal totals.
+   * - Nash–Sutcliffe efficiency (``nse``)
+     - A perfect match scores 1. A score of 0 gives the same squared
+       error as using the observed mean as the prediction.
+   * - Squared correlation (``r2``)
+     - The square of Pearson's correlation measures the strength of a
+       linear relationship. A high value can coexist with substantial bias.
+   * - Kling–Gupta efficiency (``kge``)
+     - Combines correlation, bias, and variability. The ideal score is 1.
+
+See :doc:`performance` for formulas and
+:doc:`performance_references` for the underlying studies.
+
+Choose the evaluation period
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+By default, a run skips its first water year, even if that year is partial.
+A run starting September 30 skips one day. A run starting October 1 skips
+a full water year. The cutoff follows the simulation start, even if the
+first observation comes later.
+
+Set ``spinup_years`` on the run to control both evaluation and time-based
+plots, or override it for a single evaluation.
 
 .. code-block:: python
 
    full_run = NwsrfsRun.load_example("NRKW1", spinup_years=0)
-   full_scores = full_run.evaluation().evaluate()
+   full_scores = full_run.evaluation().evaluate()  # One row for the full record
    later = full_run.evaluation(spinup_years=2)
 
-Daily, instantaneous and AdjustQ evaluations align observations before
-applying the cutoff. All summaries, metrics and evaluation plots use the
-retained pairs. Recreate the evaluator after changing ``run.spinup_years``.
-An ``Evaluation`` built directly from a DataFrame uses all supplied rows.
-
-Each row evaluates one water year, labeled by its ending year. Check ``n``
-to see how many matched daily pairs contributed to the scores. Partial years
-can appear in the results. See :ref:`evaluation-observation-sources` for other
-observation sources and alignment rules.
-
-Interpret metric values
------------------------
-
-Metrics use complete observed–simulated pairs. Undefined values are NaN.
-PBIAS is positive when simulated discharge exceeds observed discharge in total,
-assuming positive total observed flow. Some references use the opposite sign.
-NSE and KGE have an ideal value of one. RSR uses the observed sample standard
-deviation, which matters when comparing against published RSR thresholds.
-
-See :doc:`performance` for formulas, options, and conventions, and
-:doc:`performance_references` for the underlying publications.
-
-Grouped evaluation
-------------------
-
-Select metric methods by name. The defaults are ``("pbias", "nse", "r2", "kge")``.
-
-.. code-block:: python
-
-   results = evaluation.evaluate(
-       grouping="water_year",
-       metrics=["nse", "kge"],
-       metric_options={"kge": {"method": "2012"}},
-   )
-   print(results.loc[2011, "nse"])
-
-Every call returns a DataFrame, including calls selecting one metric. ``n`` is
-the number of valid observation–simulation pairs. All groupings except
-``flow_quantile`` also include ``mean_observed`` and ``mean_simulated`` in the
-input flow units. Both means use the same valid pairs as the metrics; they are
-NaN when no valid pairs remain. Water years use the ending
-year (WY2026 runs October 2025–September 2026), including partial years.
-``period_of_record`` returns one row labeled ``all``. ``month`` pools across
-years in October–September order. ``month_day`` pools each calendar date starting 
-in October through September.
-
-Paired summaries and monthly climatology
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-
-``paired_summary("month")`` returns one row for each actual calendar month
-from the first through the last evaluation timestamp, indexed by month start.
-``paired_summary("water_year")`` uses the ending water year. Gaps between
-periods remain visible. Each row reports the number of complete pairs
-(``n``), the number expected for the full period (``n_expected``), and
-their ratio (``coverage``). Both discharge means use the same valid pairs.
-The threshold defaults to ``min_coverage=1.0``. Periods below it and periods
-with no valid pairs have missing means and bias, with counts retained.
-
-Coverage uses the evaluation's sampling grid, including missing timestamps,
-partial record boundaries, and leap days. The summaries use the aligned
-daily means or instantaneous samples already present in the evaluation.
-Daily run evaluations use a one-day interval. For other inputs, the methods
-use the fixed index frequency or infer the smallest spacing. Pass
-``timestep="6h"`` or ``timestep="1D"`` when gaps obscure the native interval
-or a single sample has no frequency. Whole-day grids follow local calendar
-time. Other intervals are measured in elapsed time within local calendar
-boundaries.
-
-``monthly_climatology()`` gives equal weight to each actual monthly mean that
-passes coverage, then returns twelve rows in October–September order. The
-``n`` and ``n_expected`` counts cover all actual months in each group.
-``n_used`` counts valid pairs in eligible months only. ``n_periods`` and
-``n_periods_expected`` count eligible and total actual months. This weighting
-can differ from ``evaluate(grouping="month")``, which pools original matched
-records from the same calendar month across years.
-
-Both methods compute ``pbias`` as ``100 * (mean_simulated - mean_observed)
-/ mean_observed`` from the returned means. A zero observed mean gives NaN.
-Discharge means keep input units. The frame's ``attrs["units"]`` records cfs
-for run-based evaluations and ``None`` for flow columns from a directly
-constructed evaluation, even when the input column names contain units.
-
-.. code-block:: python
-
-   monthly = evaluation.paired_summary("month", min_coverage=0.9)
-   annual = evaluation.paired_summary("water_year", min_coverage=0.9)
-   typical_month = evaluation.monthly_climatology(min_coverage=0.9)
-
-   from nwsrfspy.performance import Metric
-
-   annual_nse = Metric(annual["mean_observed"], annual["mean_simulated"]).nse()
-
-The last line computes NSE across eligible annual means. In contrast,
-``evaluate(grouping="water_year", metrics="nse")`` computes one NSE per water
-year using its original matched records.
-
-Cumulative discharge volume and error
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-
-``Evaluation.cumulative_volume()`` integrates observed and simulated discharge
-over the same complete days. It reports daily and cumulative volumes together
-with their signed error (simulation minus observation). Positive error indicates
-that the simulation produced more volume over the comparison period.
-
-Evaluations created from a run use the temporal meaning and cfs units of
-their existing aligned pairs. For directly constructed evaluations, supply
-``flow_semantics="daily_mean"`` or ``flow_semantics="instantaneous"`` and
-``flow_unit="cfs"`` or ``flow_unit="cms"``. The output unit defaults to
-``"cfs-days"``; ``volume_unit="acre-ft"`` and ``volume_unit="m3"`` are
-also supported.
-
-Daily mean rates are multiplied by the elapsed length of each local calendar
-day. Subdaily instantaneous rates use the same daily-mean convention as
-AdjustQ, including half weights for midnight endpoints on midnight-aligned
-grids. Shifted subdaily grids use complete days of equally weighted samples.
-Use a timezone without clock changes in the instantaneous record. For
-24-hour instantaneous samples, two consecutive midnight endpoints define
-a trapezoidal daily volume. Pass ``timestep="6h"`` if gaps obscure the
-native instantaneous interval.
-
-The result uses day-start timestamps named ``date``. Each cumulative value
-includes the volume of the entire day at its label. Columns ``n``,
-``n_expected``, and ``coverage`` describe matched samples in each window.
-Midnight endpoints count as samples even though their integration weights are
-one half. Timestamp-incomplete days at the edges of an instantaneous record
-are outside the represented period. On a missing day, both daily volumes
-and all cumulative columns are NaN. The next complete day resumes from the
-last valid total. For example, daily errors of +2, NaN, and +3 yield running
-errors of +2, NaN, and +5. Those totals cover only eligible paired days in
-the selection. The missing day's contribution remains unknown.
-
-.. code-block:: python
-
-   volumes = evaluation.cumulative_volume(
-       time_slice=slice("2010-10-01", "2011-09-30"), volume_unit="acre-ft",
-   )
-   daily = volumes[["observed_volume", "simulated_volume", "volume_error"]]
-   totals = volumes[["cumulative_observed", "cumulative_simulated", "cumulative_error"]]
-
-The date slice selects daily labels and starts a new accumulation.
-Daily windows are formed before selecting dates, so a sample immediately
-after the last selected day can still complete that day. Column units are
-available in ``volumes.attrs["units"]``.
-
-See :ref:`evaluation-performance-plots` for the monthly, annual, and cumulative
-plots that use these analysis results.
-
-Date-slice evaluation
-~~~~~~~~~~~~~~~~~~~~~
-
-Use ``date_slice=(start, end)`` with ``MM-DD`` strings to select a recurring
-season. Combine it with ``period_of_record`` to calculate metrics from all
-selected pairs across years, or ``water_year`` for a separate result each year:
-
-.. code-block:: python
-
-   # April 1 through September 30, pooled across the entire record.
-   apr_sep = evaluation.evaluate(
-       grouping="period_of_record", metrics=["nse", "kge"],
-       date_slice=("04-01", "09-30"),
-   )
-
-   # The same season, evaluated separately within each water year.
-   apr_sep_by_year = evaluation.evaluate(
-       grouping="water_year", metrics=["nse", "kge"],
-       date_slice=("04-01", "09-30"),
-   )
-
-   # Seasons can wrap across December–January.
-   nov_mar_by_year = evaluation.evaluate(
-       grouping="water_year", date_slice=("11-01", "03-31"),
-   )
-
-Both boundary dates include all times of day in the index's timezone. Equal
-bounds select one calendar day per year; February 29 is supported in leap years.
-These are recurring month/day bounds, not absolute datetimes. To limit the
-overall period as well, construct ``Evaluation`` from a date-filtered DataFrame.
-
-Water years retain their October–September boundaries and ending-year labels.
-A slice crossing September–October is split between the corresponding water
-years. Every water year present in the original data retains a row, even if
-no records match the slice; empty groups have ``n=0`` and NaN means and metrics.
-Partial seasons are retained. The pooled result is calculated from all selected
-raw pairs, not from averages of annual metrics.
-
-The same option is available directly on
-``Groupings(data).groups("water_year", date_slice=("04-01", "09-30"))``.
-It is supported only with ``period_of_record`` and ``water_year``. Persistence
-(``cp``) is unavailable whenever ``date_slice`` is supplied, since selected
-periods may be discontinuous. Omitting ``date_slice`` preserves the full-record
-behavior.
+An evaluation captures the aligned data and spin-up setting when you
+create it. Create a new evaluation after changing model parameters, flow
+inputs, or ``run.spinup_years``. Inspect the selected columns with
+``evaluation.data``, which returns a copy.
 
 .. _evaluation-observation-sources:
 
-Choose observations from a simulation run
------------------------------------------
+Choose an observation source
+----------------------------
+
+``run.evaluation()`` aligns observations to the simulation before applying
+the spin-up cutoff. Timestamps must be unique, increasing, and in
+compatible time zones. Unmatched observations remain NaN.
+
+* **Daily means** (``observations="daily_flow"``, the default). The model
+  matches complete simulated daily means to observations by date.
+  On subdaily grids that include midnight, each midnight endpoint receives
+  half weight and each interior sample receives full weight. Other subdaily
+  grids use the arithmetic mean of the day's samples. At a 24-hour
+  timestep, the model uses each value directly.
+* **Instantaneous flows** (``"inst_flow"``). Each simulation timestamp
+  uses the nearest observation within the tolerance, including the
+  boundary. Ties favor the earlier sample. A zero is valid. If the
+  nearest sample is missing, the match stays missing.
+* **Adjusted observations** (``"adjustq"``). :doc:`AdjustQ <adjust_flow>`
+  uses the simulation timestamps as its output grid and excludes simulated
+  values. It treats zero instantaneous readings as unavailable. Use
+  ``adjustq_options`` to select observations or change the adjustment.
 
 .. code-block:: python
 
@@ -234,41 +109,22 @@ Choose observations from a simulation run
        adjustq_options={"interp_type": "difference", "tolerance": "20min"},
    )
 
-``daily_flow`` converts simulated flow to daily means and matches daily observations
-by date, using only complete daily simulation windows. For subdaily simulations
-with midnight samples, both midnight endpoints receive half weight and interior
-samples receive full weight. For grids without midnight samples, complete calendar
-days use arithmetic means. At a 24-hour timestep, each value is used directly.
-``inst_flow`` matches the nearest raw
-observation within the tolerance of each simulation timestamp; exact tolerance
-boundaries are included, ties favor the earlier observation, and zero flows are
-retained. A nearest observation that is missing remains NaN rather than being
-replaced with a farther observation.
+In this NRKW1 example, AdjustQ warns about one missing timestep at the
+start of the simulation. Adjustment runs before the spin-up cutoff, so
+that gap falls outside the default evaluation period. Use
+``adjusted.data.isna().sum()`` to check for missing values in the
+retained period.
 
-``adjustq`` calls ``run.adjustq(include_sim=False)`` and aligns its output exactly
-to simulation timestamps. Simulation can never be enabled in this observation
-target. AdjustQ keeps its own processing rules, including excluding zero
-instantaneous observations. The simulation index is passed as an explicit
-output grid, so regular grids offset from midnight are supported. AdjustQ infers
-the timestep from that grid; simulated flow values are never passed. Source-selection flags such as
-``include_daily_flow=False`` can be supplied in ``adjustq_options``.
-
-All paths retain the simulation grid (the complete daily grid for daily
-evaluation). Missing observations remain NaN, and group counts reflect valid
-pairs only. Sources must have unique, increasing, nonmissing timestamps and
-compatible timezones. No extrapolation is performed during alignment.
-
-The evaluator is a snapshot: create a new one after changing model parameters
-or flow inputs. ``evaluation.data`` returns a copy so inspecting or editing it
-does not change subsequent evaluations. For directly constructed evaluators,
-it returns only the two selected columns under their original names.
+.. _evaluate-aligned-data:
 
 Evaluate your own aligned data
 ------------------------------
 
-Use ``Evaluation`` to group your own pairs, or ``Metric`` to score a single
-set of pairs. Inputs to ``Metric`` pair by position, including pandas Series.
-Align timestamps before passing values. Infinite inputs are rejected.
+Use ``Evaluation`` to group rows in a datetime-indexed DataFrame. It uses
+all supplied rows without a spin-up cutoff. For one set of scores, pass
+observations first and simulations second to ``Metric``. Align your data
+beforehand because ``Metric`` pairs values by position, even for pandas
+Series. Both classes reject infinite values.
 
 .. code-block:: python
 
@@ -281,105 +137,225 @@ Align timestamps before passing values. Infinite inputs are rejected.
    )
    paired = Evaluation(data, observed="observed", simulated="simulated")
    print(paired.evaluate(grouping="water_year"))
-   print(Metric(observed=data["observed"], simulated=data["simulated"]).nse())
+   print(Metric(data["observed"], data["simulated"]).nse())
 
-Use ``evaluation.plot.scatter()`` to inspect matched pairs or compare the
-ordered distributions of those same values. See :ref:`evaluation-scatter`
-for panel layouts, units, and optional metric annotations.
+Use :ref:`evaluation-scatter` to compare flows by timestamp or by rank.
 
-Rolling seasonal evaluation
----------------------------
+Group records and select metrics
+--------------------------------
+
+``evaluate()`` returns a DataFrame with one row per group. Specify metric
+names in the order you want the columns to appear. Use ``metric_options``
+to change an individual calculation.
+
+.. code-block:: python
+
+   results = evaluation.evaluate(
+       grouping="water_year",
+       metrics=["nse", "kge"],
+       metric_options={"kge": {"method": "2012"}},
+   )
+   print(results.loc[2011, "nse"])
+
+.. list-table::
+   :header-rows: 1
+   :widths: 32 68
+
+   * - ``grouping``
+     - Records in each row
+   * - ``"period_of_record"`` (default)
+     - All selected pairs in one row labeled ``all``.
+   * - ``"water_year"``
+     - One October–September period, including partial years.
+   * - ``"month"``
+     - One calendar month pooled across years, starting with October.
+   * - ``"month_day"``
+     - One calendar date pooled across years, excluding February 29.
+   * - ``"rolling"``
+     - A :ref:`window ending on each day <evaluation-windows>`.
+   * - ``"flow_quantile"``
+     - An :ref:`observed flow range <evaluation-quantiles>`.
+
+Each group reports ``n`` and the requested scores. The columns
+``mean_observed`` and ``mean_simulated`` use the same valid pairs in the
+original flow units. Flow-quantile groups report band thresholds in place
+of means. Empty groups have ``n=0`` and NaN scores.
+
+The persistence metric (``cp``) needs consecutive pairs. Use it for the
+full record, water years, or chronological windows without a seasonal
+date filter. It compares successive retained pairs without filling gaps.
+
+Select a recurring season
+~~~~~~~~~~~~~~~~~~~~~~~~~
+
+Use ``date_slice`` with ``"period_of_record"`` to pool a season across
+years or with ``"water_year"`` to score each year separately. The pooled
+score uses all selected pairs, so it can differ from the average annual
+score.
+
+.. code-block:: python
+
+   apr_sep = evaluation.evaluate(
+       metrics=["nse", "kge"], date_slice=("04-01", "09-30"),
+   )
+   apr_sep_by_year = evaluation.evaluate(
+       grouping="water_year", metrics=["nse", "kge"],
+       date_slice=("04-01", "09-30"),
+   )
+   nov_mar_by_year = evaluation.evaluate(
+       grouping="water_year", date_slice=("11-01", "03-31"),
+   )
+
+Both dates include the entire local day. Equal bounds select one date per
+year. Seasons can cross December–January and include February 29 in leap
+years. A season crossing October 1 is split between water years. Partial
+seasons and years without matches keep their rows. To restrict the record
+to specific years as well, filter the DataFrame before creating an
+``Evaluation``.
+
+.. _evaluation-windows:
+
+Compare seasonal and chronological windows
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+Both modes calculate scores from the original valid pairs in a window
+of 1–365 calendar days, including the last day. Choose the mode according
+to the question you want to answer.
+
+**How does performance vary through a typical year?** The default seasonal
+mode pools dates across years. The 15-day window ending October 1 includes
+September 17 through October 1 in every year. Windows wrap across the
+water-year boundary and skip February 29.
 
 .. code-block:: python
 
    seasonal = evaluation.evaluate(
-       grouping="rolling", rolling_mode="seasonal", window_days=15,
-       metrics=["nse", "kge"],
+       grouping="rolling", window_days=15, metrics=["nse", "kge"],
    )
-   # Rows: 10-01, 10-02, ..., 09-30 (365 seasonal anchors)
-   print(seasonal.loc["10-01"])  # September 17–October 1, pooled across years
+   print(seasonal.loc["10-01"])
 
-``rolling`` pools raw records from the anchor date and preceding days across
-all years; it does not average flows before calculating metrics. A 15-day window
-ending October 1 covers September 17–October 1 inclusive. Daily seasonal
-groups use a 365-day calendar that skips February 29, with windows wrapping
-across year boundaries. Monthly, water-year and period-of-record groups retain
-February 29. Empty seasonal groups have zero pairs and NaN scores.
+**How did performance change over a particular period?** Chronological
+mode uses actual dates, including leap days. The results include each
+local calendar day from the first through the last record. Windows near
+the start can be shorter than requested. Select output rows after the
+calculation so the first displayed window can include earlier records.
 
-Use :meth:`Evaluation.plot.rolling_performance() <nwsrfspy.plots.PlotAccessor.rolling_performance>`
-to plot the flow means and selected scores against these seasonal window ends.
+.. code-block:: python
 
-Chronological rolling evaluation
---------------------------------
+   rolling = evaluation.evaluate(
+       grouping="rolling", rolling_mode="chronological", window_days=180,
+       metrics=["nse", "pbias"],
+   )
+   selected = rolling.loc["2000-10-01":"2001-09-30"]
 
-``grouping="rolling"`` defaults to ``rolling_mode="seasonal"`` and preserves
-its pooled backward calendar-position windows. Use chronological mode to compute
-metrics within actual trailing windows instead::
+Use :ref:`plot-rolling-performance` to display the paired means and scores.
+For the underlying records in each group, use
+:meth:`~nwsrfspy.performance.Groupings.groups`.
 
-    results = evaluation.evaluate(
-        grouping="rolling", rolling_mode="chronological", window_days=15,
-        metrics=["nse", "pbias"],
-    )
-    selected = results.loc["2000-10-01":"2001-09-30"]
+.. _evaluation-quantiles:
 
-Select output rows afterward, as above, to retain earlier context for the first
-selected window. Constructing a new Evaluation from sliced inputs would discard
-that context. No new Evaluation period-selection argument is introduced.
+Compare low and high flows
+~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-For each local calendar-day anchor, the window contains original records from
-midnight N-1 days before the anchor up to, but excluding, the following midnight.
-Labels are a DatetimeIndex spanning every date from the first through last
-source date, including missing days. Leap days and chronological boundaries are
-retained. Initial windows may contain fewer than N days; empty groups have zero
-valid pairs and NaN metrics. Calendar-day boundaries follow the source timezone,
-including DST changes. ``window_days`` remains an integer 1–365.
-
-``Groupings(data).groups("rolling", rolling_mode="chronological", window_days=15)``
-yields those same original-record windows. Groupings does not resample, enforce
-coverage or calculate metrics. Evaluation removes invalid pairs within each
-window and calculates metrics on the original values, not averages of daily
-scores or plotting summaries. ``cp`` is supported with its existing consecutive
-retained-pair semantics; gaps are not filled. Recurring ``date_slice`` remains
-unavailable for either rolling mode.
-
-Use :meth:`Evaluation.plot.rolling_performance() <nwsrfspy.plots.PlotAccessor.rolling_performance>`
-with ``rolling_mode="chronological"`` to plot these paired flow means and scores
-against actual dates. The plot accepts ``time_slice`` or ``water_year`` to select
-displayed windows after evaluation. The generic ``timeseries()`` plot prepares source-specific
-daily summaries before averaging them over trailing windows. See :doc:`plot_sources`.
-
-Flow-quantile evaluation
-------------------------
+``flow_quantile`` groups records by observed non-exceedance percentiles.
+The default boundaries are 0, 50, 80, 90, 95, and 100. To compare four
+equal percentile ranges, supply quartile boundaries.
 
 .. code-block:: python
 
    by_flow = evaluation.evaluate(grouping="flow_quantile", metrics=["nse", "kge"])
-   # Rows: q0-q50, q50-q80, q80-q90, q90-q95, q95-q100
-   # Columns: n, quantile_min, quantile_max, nse, kge
-
    quartiles = evaluation.evaluate(
        grouping="flow_quantile", metrics=["rmse"],
        quantiles=[0, 25, 50, 75, 100],
    )
 
-Bands use observed-flow percentiles over the entire period of record: q0 is
-the minimum and q100 is the maximum (non-exceedance percentiles). Thresholds
-use linear interpolation of all nonmissing observations, even when the paired
-simulation is missing. Metrics use only valid observation–simulation pairs.
-The ``quantile_min`` and ``quantile_max`` columns report the flow thresholds
-defining each band, in input flow units, rather than the minimum and maximum
-records within the band. These thresholds are retained even for empty bands;
-both are NaN when no nonmissing observations exist.
+``quantile_min`` and ``quantile_max`` give the band boundaries in flow
+units. Linear interpolation uses all nonmissing observations, including
+those without a simulated value. Only complete pairs contribute to scores.
 
-Each band includes its upper threshold; the first band also includes the
-minimum. Values equal to a shared threshold go into the lower band. Tied flows
-are never split, so actual band counts may differ from the nominal percentages.
-Repeated thresholds can produce empty bands, which retain their rows with
-``n=0`` and NaN scores. Leap days are included. Direct grouping is also available
-through ``Groupings(data).groups("flow_quantile", flow_column="flow_cfs")``.
+Values on a shared boundary go into the lower band. Tied flows stay
+together, so bands can differ in size or be empty. Empty bands retain
+their thresholds unless all observations are missing.
 
-``cp`` is unavailable for seasonal and flow-quantile groupings because separate periods are not
-consecutive observations. No resampling or gap filling is performed.
+.. _paired-flow-summaries:
 
-See :doc:`performance` for API details and :doc:`performance_references` for
-the publications behind the metrics.
+Summarize flow and coverage
+---------------------------
+
+Choose the summary according to how much weight each month should carry.
+
+* ``paired_summary("month")`` gives a separate row for each calendar month
+  in the record. Use ``"water_year"`` for annual rows.
+* ``monthly_climatology()`` gives equal weight to each eligible monthly
+  mean. It returns 12 rows from October through September.
+* ``evaluate(grouping="month")`` gives equal weight to each valid pair.
+  A January with more matched days contributes more to the pooled mean.
+
+.. code-block:: python
+
+   from nwsrfspy.performance import Metric
+
+   monthly = evaluation.paired_summary("month", min_coverage=0.9)
+   annual = evaluation.paired_summary("water_year", min_coverage=0.9)
+   typical_month = evaluation.monthly_climatology(min_coverage=0.9)
+   annual_nse = Metric(annual["mean_observed"], annual["mean_simulated"]).nse()
+
+Here, ``annual_nse`` scores the series of annual means. To score daily
+flows separately within each water year, use
+``evaluation.evaluate("water_year", metrics="nse")``.
+
+For the paired summaries and climatology, ``coverage`` is the valid pair
+count (``n``) divided by the expected sample count (``n_expected``) for the
+full period. The denominator includes gaps, leap days, and dates outside
+the record in partial months or years. By default, ``min_coverage=1.0``
+requires complete periods. Below the threshold, means and bias are NaN
+but the counts remain visible.
+
+The climatology reports counts across all months in each group. Check
+``n_used`` for pairs in eligible months, ``n_periods`` for eligible months,
+and ``n_periods_expected`` for all months. PBIAS uses the reported means
+and is undefined for a zero observed mean.
+
+If gaps hide the original sampling interval, pass ``timestep="6h"`` or
+``timestep="1D"`` as appropriate. Otherwise the summary uses the index
+frequency or the smallest spacing. Daily grids follow local calendar
+days. Subdaily intervals measure elapsed time within those days.
+
+.. _flow-volumes:
+
+Calculate volume and error
+--------------------------
+
+``cumulative_volume()`` integrates observed and simulated discharge over
+the same complete days. A positive error means the simulated volume
+exceeds the observed volume. A date slice starts a new accumulation.
+
+.. code-block:: python
+
+   volumes = evaluation.cumulative_volume(
+       time_slice=slice("2010-10-01", "2011-09-30"), volume_unit="acre-ft",
+   )
+   daily = volumes[["observed_volume", "simulated_volume", "volume_error"]]
+   totals = volumes[["cumulative_observed", "cumulative_simulated", "cumulative_error"]]
+
+Each date labels the start of the day, and its total includes that entire
+day. A missing day leaves a gap. The next complete day resumes from the
+last valid total. For example, daily errors of +2, NaN, and +3 give
+cumulative errors of +2, NaN, and +5. The missing day's volume remains
+unknown.
+
+For evaluations from a run, the model records the sampling convention
+and flow units. For your own DataFrame, supply ``flow_semantics``
+(``"daily_mean"`` or ``"instantaneous"``) and ``flow_unit``
+(``"cfs"`` or ``"cms"``). Volume units are ``"cfs-days"`` by default.
+You can also request ``"acre-ft"`` or ``"m3"``. Check ``volumes.attrs["units"]``
+for each column's units.
+
+Daily means use the elapsed length of each local day. Instantaneous
+records require a time zone without clock changes. Subdaily samples use
+the daily weighting described under :ref:`evaluation-observation-sources`.
+For 24-hour instantaneous data, each day needs two consecutive midnight
+values. The calculation forms daily windows before selecting dates, so
+the next midnight can complete the last selected day.
+
+See :ref:`evaluation-performance-plots` for plots of these summaries.

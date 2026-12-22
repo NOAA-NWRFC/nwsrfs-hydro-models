@@ -1,24 +1,16 @@
 Performance API
 ===============
 
-See :doc:`evaluate_flow` for alignment, grouping, and evaluation workflows.
-See :doc:`performance_references` for the publications behind the metrics.
+* :class:`~nwsrfspy.performance.Evaluation` scores aligned flow pairs,
+  summarizes coverage, and calculates volumes.
+* :class:`~nwsrfspy.performance.Groupings` returns the records in each
+  group so you can apply your own calculations.
+* :class:`~nwsrfspy.performance.Metric` calculates individual scores
+  for one set of observed and simulated values.
 
-Plot with Evaluation
---------------------
-
-``Evaluation.plot`` provides these recipes:
-
-* ``timeseries()`` plots aligned observed and simulated flows.
-* ``scatter()`` compares paired flows or their ordered distributions.
-* ``monthly_performance()`` and ``annual_performance()`` plot discharge and
-  percent bias.
-* ``rolling_performance()`` plots flow and scores over seasonal or chronological
-  windows.
-* ``cumulative()`` plots discharge volumes and signed volume error.
-
-Use ``evaluation.plot.available()`` to list registered sources.
-See the :ref:`plotting-api-reference` for options and signatures.
+See :doc:`evaluate_flow` for examples of observation alignment, grouping,
+and metric selection. Use :ref:`evaluation-performance-plots` to visualize
+the results.
 
 .. automodule:: nwsrfspy.performance
    :members:

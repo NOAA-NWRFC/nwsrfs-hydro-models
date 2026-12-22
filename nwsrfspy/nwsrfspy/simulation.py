@@ -464,8 +464,8 @@ class NwsrfsRun(_NwrfcAcPrep,
     require one forcing file per SAC-SMA zone; routing-only runs use upstream
     flow timestamps. Daily and instantaneous observations are optional and
     remain None when omitted; multiple files for either source are invalid.
-    Accepted timesteps are 1, 2, 3, 4, 6, 8, 12, and 24 hours, inferred from
-    inputs.
+    Timesteps are inferred from the inputs. Local-runoff runs support 1, 2,
+    3, 4, 6, 8, or 12 hours. Routing-only runs also support 24 hours.
 
     See :doc:`configure_simulation` for file requirements, snow and
     unit-hydrograph setup, and routing-only examples.

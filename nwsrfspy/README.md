@@ -13,9 +13,20 @@ on Linux, macOS, and Windows. We recommend Python 3.14 for new installations.
 pip install nwsrfspy
 ```
 
-Starting with 1.1.0, replace `from nwsrfs_py import simulation` with
+Time series, model diagnostics, and evaluation plots require Matplotlib 3.7 or newer. If Matplotlib is missing, run `pip install matplotlib`.
+
+## Upgrading to 1.1.0
+
+Replace `from nwsrfs_py import simulation` with
 `from nwsrfspy import simulation`. The old import emits a `DeprecationWarning`
 and will keep working through 1.x. It will be removed in 2.0.0.
+
+Two defaults affect comparisons with earlier releases.
+
+* Local unit hydrograph output is unshifted. Pass `shift_sf=True` to reproduce NWRFC autocalibration timing.
+* Evaluation and time-based plots skip the first water year, including a partial year. Pass `spinup_years=0` to include the full record. Raw simulation output retains every timestep.
+
+See the [release notes](https://noaa-nwrfc.github.io/nwsrfs-hydro-models/python/release_notes.html) for changes to AdjustQ inputs and performance metrics.
 
 ## Quick Start
 
@@ -33,10 +44,12 @@ print(sim_flow.head())
 ## Included Model Components
 
 * SAC-SMA + SNOW-17 (`SacSnow`)
-* UNIT-HG (`GammaUh`)
+* UNIT-HG (`GammaUh` and `OrdinatesUh`)
 * LAG-K (`Lagk`)
 * CHANLOSS (`Chanloss`)
 * CONS_USE (`Consuse`)
+* Climatological forcing adjustments (`FA`)
+* Rain-snow elevation (`RSnwElev`)
 
 ## Documentation
 
