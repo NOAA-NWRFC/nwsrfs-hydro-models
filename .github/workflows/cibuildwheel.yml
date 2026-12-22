@@ -5,6 +5,20 @@ on:
   push:
     branches: ["main"]
     tags: ["v*"]
+  pull_request:
+    # Run the full wheel matrix only when the build or its inputs change.
+    paths:
+      - ".github/workflows/cibuildwheel.yml"
+      - "model_source/**/*.f"
+      - "model_source/**/*.f90"
+      - "nwsrfspy/*"  # Meson, pyproject.toml, README, and package links
+      - "nwsrfspy/nwsrfspy/**"
+      - "nwsrfspy/nwsrfs_py/**"
+      - "LICENSE"
+      - "NOTICE"
+
+permissions:
+  contents: read
 
 jobs:
   build_wheels:
@@ -14,6 +28,12 @@ jobs:
       fail-fast: false
       matrix:
         os: ["ubuntu-latest", "macos-latest", "windows-latest"]
+
+    env:
+      # Oldest macOS the published wheels support. Passed to cibuildwheel and read by the
+      # post-build check, so the tag and the assertion cannot drift apart.
+      # Ignored on Linux and Windows.
+      WHEEL_MACOS_TARGET: "11.0"
 
     steps:
       - name: Checkout repository
@@ -33,25 +53,41 @@ jobs:
       # macOS compiler setup
       - name: Install macOS Fortran compiler
         if: runner.os == 'macOS'
-        uses: fortran-lang/setup-fortran@v1
-        with:
-          compiler: gcc
-          version: '13'
+        run: |
+          # CRAN's universal gfortran, the same toolchain dev/README.md prescribes for the R
+          # package. Its static libgfortran/libquadmath/libgcc are built for macOS 11, so the
+          # objects linked into the wheel match the deployment target it is tagged with.
+          #
+          # Homebrew's gcc is bottled for the runner's own macOS. Linking its archives at 11.0
+          # works, but emits ~200 "object file was built for newer 'macOS' version" warnings
+          # and leaves the macOS 11 claim resting on object code compiled against a much newer
+          # SDK. Using it also meant setting CC=gcc, which built the C sources with GCC instead
+          # of Apple clang.
+          set -euo pipefail
+          curl -fLO https://mac.r-project.org/tools/gfortran-14.2-universal.pkg
+          sudo installer -pkg gfortran-14.2-universal.pkg -target /
+          rm -f gfortran-14.2-universal.pkg
+          echo "/opt/gfortran/bin" >> "$GITHUB_PATH"
+          /opt/gfortran/bin/gfortran --version
 
       # Windows compiler setup
       - name: Install Windows Fortran compiler
         if: runner.os == 'Windows'
+        id: msys2
         uses: msys2/setup-msys2@v2
         with:
           update: true
           install: mingw-w64-x86_64-gcc-fortran
 
-      - name: Add Windows MinGW to PATH
+      - name: Select Windows Fortran compiler
         if: runner.os == 'Windows'
-        shell: bash
+        shell: pwsh
+        env:
+          MSYS2_ROOT: ${{ steps.msys2.outputs.msys2-location }}
         run: |
-          echo "C:/msys64/mingw64/bin" >> "$GITHUB_PATH"
-          gfortran --version
+          $bin = Join-Path $env:MSYS2_ROOT 'mingw64\bin'
+          & (Join-Path $bin 'gfortran.exe') --version
+          $bin >> $env:GITHUB_PATH
 
       # --- Package Preparation ---
 
@@ -61,19 +97,19 @@ jobs:
           # Required because src/LICENSE/NOTICE are symlinked in repo; wheel/sdist contexts may not preserve links.
           # If repository layout changes, update these copy paths.
           set -euxo pipefail
-          rm -rf nwsrfs_py/src
-          cp -R model_source nwsrfs_py/src
-          rm -f nwsrfs_py/LICENSE
-          cp LICENSE nwsrfs_py/LICENSE
-          rm -f nwsrfs_py/NOTICE
-          cp NOTICE nwsrfs_py/NOTICE
-          find nwsrfs_py/src -type f \( -name '*.o' -o -name '*.so' -o -name '*.dylib' -o -name '*.a' -o -name '*.mod' -o -name '*.smod' \) -delete
+          rm -rf nwsrfspy/src
+          cp -R model_source nwsrfspy/src
+          rm -f nwsrfspy/LICENSE
+          cp LICENSE nwsrfspy/LICENSE
+          rm -f nwsrfspy/NOTICE
+          cp NOTICE nwsrfspy/NOTICE
+          find nwsrfspy/src -type f \( -name '*.o' -o -name '*.so' -o -name '*.dylib' -o -name '*.a' -o -name '*.mod' -o -name '*.smod' \) -delete
 
       - name: Install cibuildwheel
         run: |
           # Pinned for reproducibility and to avoid behavior drift in wheel build bootstrap.
           # Revisit periodically (or when CI starts failing) and bump intentionally after validating all OS jobs.
-          python -m pip install --upgrade "cibuildwheel==3.1.4"
+          python -m pip install --upgrade "cibuildwheel==4.3.1"
 
       # --- Build Wheels ---
 
@@ -81,43 +117,121 @@ jobs:
         uses: nick-fields/retry@v4
         env:
           # Build wheels for the Python versions covered by test-python.yml.
-          CIBW_BUILD: "cp311-* cp312-* cp313-* cp314-*"
+          CIBW_BUILD: "cp311-* cp312-* cp313-* cp314-* cp315-*"
           CIBW_SKIP: "*-manylinux_i686 *-musllinux_* *-win32"
           CIBW_BUILD_VERBOSITY: "1"
-          # Internal cibuildwheel test env can trigger heavy source builds (e.g., scipy/openblas). We run explicit
-          # smoke tests later instead.
-          CIBW_TEST_SKIP: "*"
+          # Exercise each installed wheel without building scientific dependencies from source.
+          CIBW_TEST_ENVIRONMENT: "PIP_ONLY_BINARY=:all:"
+          CIBW_TEST_COMMAND: >-
+            python -c "from nwsrfspy import simulation, adjustq;
+            flow = simulation.NwsrfsRun.load_example('NRKW1').sim;
+            assert len(flow) and flow.notna().all() and flow.max() > 0"
           # Linux: Install gfortran inside the manylinux Docker container
           CIBW_BEFORE_ALL_LINUX: "yum install -y gcc-gfortran || dnf install -y gcc-gfortran || (apt-get update && apt-get install -y gfortran)"
-          CIBW_BEFORE_BUILD: "python -m pip install --upgrade pip"
-          # Keep delvewheel pinned via pip resolver behavior in this environment; if Windows import fails again,
-          # re-check bundled DLLs and this repair command.
-          CIBW_BEFORE_BUILD_WINDOWS: "python -m pip install --upgrade pip delvewheel"
-          CIBW_REPAIR_WHEEL_COMMAND_WINDOWS: "delvewheel repair --add-path C:/msys64/mingw64/bin -w {dest_dir} {wheel}"
-          # macOS: Set base deployment target for Apple Silicon compatibility (macOS 11.0+)
-          CIBW_ENVIRONMENT_MACOS: "MACOSX_DEPLOYMENT_TARGET=11.0"
+          # cibuildwheel manages pip and delvewheel. On Windows, delvewheel
+          # finds the Fortran runtime DLLs on the PATH set above.
+          # macOS: Set base deployment target for Apple Silicon compatibility (macOS 11.0+).
+          # FC is pinned so meson uses the CRAN toolchain rather than any gfortran that happens
+          # to be on PATH. CC is left alone so the C sources keep building with Apple clang.
+          CIBW_ENVIRONMENT_MACOS: "MACOSX_DEPLOYMENT_TARGET=${{ env.WHEEL_MACOS_TARGET }} FC=/opt/gfortran/bin/gfortran"
         with:
           # GitHub can occasionally return 429 while cibuildwheel fetches virtualenv.pyz.
           # Retry the whole build to avoid failing on transient infrastructure errors.
           timeout_minutes: 120
           max_attempts: 3
           retry_wait_seconds: 30
-          command: python -m cibuildwheel nwsrfs_py --output-dir wheelhouse
+          command: python -m cibuildwheel nwsrfspy --output-dir wheelhouse
+
+      - name: Verify wheel completeness
+        shell: python
+        run: |
+          import tomllib
+          from pathlib import Path
+
+          from packaging.tags import platform_tags
+          from packaging.utils import canonicalize_name, parse_wheel_filename
+          from packaging.version import Version
+
+          # Check advertised versions independently of cibuildwheel's build selector.
+          with open("nwsrfspy/pyproject.toml", "rb") as metadata:
+              project = tomllib.load(metadata)["project"]
+          prefix = "Programming Language :: Python :: 3."
+          expected = {
+              "cp3" + label.removeprefix(prefix)
+              for label in project["classifiers"] if label.startswith(prefix)
+          }
+          if not expected:
+              raise SystemExit("No Python minor versions declared in pyproject.toml")
+
+          platforms = set(platform_tags())
+          found = set()
+          for wheel in sorted(Path("wheelhouse").glob("*.whl")):
+              name, version, _, tags = parse_wheel_filename(wheel.name)
+              if name != canonicalize_name(project["name"]) or version != Version(project["version"]):
+                  raise SystemExit(f"Unexpected distribution or version: {wheel.name}")
+              # A single manylinux wheel can carry multiple compatible platform tags.
+              interpreters = {
+                  tag.interpreter for tag in tags
+                  if tag.platform in platforms and tag.abi == tag.interpreter
+              }
+              if len(interpreters) != 1:
+                  raise SystemExit(f"Unexpected platform or ABI: {wheel.name}")
+              interpreter = interpreters.pop()
+              if interpreter in found:
+                  raise SystemExit(f"Duplicate wheel for {interpreter}: {wheel.name}")
+              found.add(interpreter)
+
+          if found != expected:
+              raise SystemExit(
+                  f"Missing wheels: {sorted(expected - found)}. "
+                  f"Unexpected wheels: {sorted(found - expected)}."
+              )
+          print("Verified wheels for", ", ".join(sorted(found)))
 
       - name: Validate wheel metadata
         run: |
           python -m pip install --upgrade twine
           python -m twine check wheelhouse/*.whl
 
-      - name: Smoke test install from built wheel artifact
+      - name: Verify macOS wheels are self-contained and match their tag
+        if: runner.os == 'macOS'
+        shell: bash
         run: |
-          python -m pip install --upgrade pip
-          python -m pip install --only-binary=:all: numpy pandas scipy
-          # Change working directory and sys.path[0] to tempdir to avoid source-tree import shadowing
-          python -c "import glob, os, sys, subprocess, tempfile; tag = f'cp{sys.version_info.major}{sys.version_info.minor}'; wheels = [w for w in glob.glob('wheelhouse/*.whl') if tag in w]; assert wheels, f'No wheel found for {tag} in wheelhouse'; wheel = sorted(wheels)[0]; print(f'Installing {wheel}'); subprocess.check_call([sys.executable, '-m', 'pip', 'install', '--force-reinstall', '--no-deps', wheel]); os.chdir(tempfile.mkdtemp()); sys.path[0] = os.getcwd(); import nwsrfs_py; from nwsrfs_py import simulation, adjustq; print('artifact install smoke test ok')"
+          # The macosx_11_0 tag is a compatibility claim CI cannot exercise directly, because
+          # the runner is many releases newer. Assert the two properties it rests on: the
+          # extension links no gfortran runtime dylib, and it is built for the target we claim.
+          set -euo pipefail
+          target_tag="macosx_${WHEEL_MACOS_TARGET//./_}"
+          work="$(mktemp -d)"
+          for whl in wheelhouse/*.whl; do
+            name="$(basename "$whl")"
+            echo "== $name"
+            case "$name" in
+              *"$target_tag"*) ;;
+              *) echo "::error::$name is not tagged $target_tag"; exit 1 ;;
+            esac
+            rm -rf "$work/x" && mkdir -p "$work/x"
+            unzip -q "$whl" -d "$work/x"
+            so="$(find "$work/x" -name '*.so' | head -n1)"
+            if [ -z "$so" ]; then
+              echo "::error::no extension module found in $name"; exit 1
+            fi
+            if otool -L "$so" | tail -n +2 | grep -qE 'libgfortran|libquadmath|libgcc'; then
+              echo "::error::$name links the gfortran runtime dynamically; static link did not apply"
+              otool -L "$so" | tail -n +2
+              exit 1
+            fi
+            minos="$(otool -l "$so" | awk '/LC_BUILD_VERSION/{f=1} f && /minos/{print $2; exit}')"
+            echo "   minos=$minos, no gfortran runtime dylib"
+            if [ "$minos" != "$WHEEL_MACOS_TARGET" ]; then
+              echo "::error::$name is built for macOS $minos but tagged ${WHEEL_MACOS_TARGET}"
+              exit 1
+            fi
+          done
 
       - name: Upload wheel artifacts
         uses: actions/upload-artifact@v5
         with:
           name: wheels-${{ matrix.os }}
           path: wheelhouse/*.whl
+          if-no-files-found: error

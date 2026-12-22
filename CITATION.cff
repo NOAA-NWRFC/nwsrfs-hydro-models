@@ -8,6 +8,7 @@ authors:
   - family-names: "Bracken"
     given-names: "Cameron"
     orcid: "https://orcid.org/0000-0003-1917-402X"
+doi: "10.5281/zenodo.18807584"
 repository-code: "https://github.com/NOAA-NWRFC/nwsrfs-hydro-models"
 url: "https://noaa-nwrfc.github.io/nwsrfs-hydro-models/"
 preferred-citation:

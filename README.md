@@ -31,7 +31,7 @@ install.packages('nwsrfsr')
 ```
 ### Python (nwsrfspy)
 
-Requires Python 3.11 or newer; CI and wheel builds cover Python 3.11–3.14.
+Requires Python 3.11 or newer. CI and wheel builds cover Python 3.11–3.15.
 
 Install from [PyPI](https://pypi.org/project/nwsrfspy/):
 
@@ -64,10 +64,9 @@ pixi run test-all             # run both
 pixi run check-r              # R CMD check (no manual)
 pixi run build-r              # build R source tarball
 pixi run check-r-cran         # CRAN submission check on built tarball
-pixi run build-docs           # build all docs (Python + R + R README)
+pixi run build-docs           # build all docs (Python + R)
 pixi run build-docs-py        # build Python Sphinx docs only
 pixi run build-docs-r         # build R pkgdown docs only
-pixi run build-docs-r-readme  # render R README.qmd to HTML
 ```
 
 
@@ -79,7 +78,11 @@ pixi run build-docs-r-readme  # render R README.qmd to HTML
 
 ## Credits and References
 
-Please cite:
+Please cite both the software and the associated publication.
+
+Walters, G., and C. Bracken. *NWSRFS Operational Hydrology Models (nwsrfs-hydro-models)* [Software]. Zenodo. **All versions**: [![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.18807584.svg)](https://doi.org/10.5281/zenodo.18807584)
+
+For reproducibility, cite the DOI of the specific release you used when available.
 
 Walters, G., C. Bracken, B. Gillies, et al. 2026. “A Comprehensive Calibration Framework for the Northwest River Forecast Center.” *JAWRA Journal of the American Water Resources Association* 62, no. 2: e70112. [https://doi.org/10.1111/1752-1688.70112](https://doi.org/10.1111/1752-1688.70112)
 

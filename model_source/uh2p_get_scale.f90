@@ -35,6 +35,14 @@ subroutine uh2p_get_scale_root(shape, toc, dt_hours, scale)
   a = 0.02d0
   b = scale_uplimit(shape, dt_hours, max_len)
 
+  ! Correctly retaining the rising limb makes longer durations reachable.
+  ! Preserve the historical bracket for existing calibrations, but expand
+  ! to the search's original scale ceiling when both ends are too short.
+  if (uh2p_len_obj_root(a, shape, toc, dt_hours) < 0d0 .and. &
+      uh2p_len_obj_root(b, shape, toc, dt_hours) < 0d0) then
+    b = max(b, 5d0)
+  end if
+
   ! write(*,*)a, b, machine_eps, t, scale, shape, toc, dt_hours
   scale = zero_uh2p(a, b, t, shape, toc, dt_hours)
 

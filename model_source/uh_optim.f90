@@ -45,6 +45,7 @@ function scale_uplimit(shape, dt_hours, max_len)
 
   ! local variables
   integer:: len_1, len_2
+  double precision:: second_top, second_log_density
 
   scale = 0.1d0
   len_1 = 0
@@ -53,6 +54,14 @@ function scale_uplimit(shape, dt_hours, max_len)
   do while ((len_1 .le. len_2) .and. (scale .lt. 5d0))
     len_1 = len_2
     scale = scale+0.1d0
+    ! Prefer the historical root-search bracket when it is sufficient.
+    ! Previously the search stopped when ordinate 2 fell below the cutoff,
+    ! even on the rising limb. Keeping that bracket avoids changing the
+    ! chosen scale within a flat, integer-valued duration objective.
+    ! uh2p_get_scale_root expands it if the requested duration needs more.
+    second_top = 2d0 * dt_hours / 24d0 / scale
+    second_log_density = (shape - 1d0) * log(second_top) - second_top - log(gamma(shape) * scale)
+    if (second_log_density <= -8d0) exit
     len_2 = uh2p_len(shape, scale, dt_hours, max_len)
   end do
 
@@ -79,10 +88,13 @@ function uh2p_len(shape, scale, timestep, max_len)
 
   uh = uh2p(shape, scale, timestep, max_len)
 
-  uh2p_len = max_len
-  do i = 2, max_len
-    if(uh(i) .eq. 0d0)then
-      uh2p_len = i-1
+  ! Leading zeros belong to the rising limb, not the trailing padding.
+  ! Find the last nonzero ordinate, retaining the legacy length of 1
+  ! when every ordinate is zero.
+  uh2p_len = 1
+  do i = max_len, 1, -1
+    if(uh(i) .ne. 0d0)then
+      uh2p_len = i
       exit
     end if
   end do
@@ -104,7 +116,7 @@ function uh2p(shape, scale, timestep, max_len)
   double precision:: timestep_days
 
   ! local variables
-  double precision:: toc, top, tor, s
+  double precision:: toc, top, tor, s, peak_top
   integer:: i
 
   ! this code needs timestep in days
@@ -113,15 +125,27 @@ function uh2p(shape, scale, timestep, max_len)
   ! gamma() here is the Fortran 2008 intrinsic provided by the compiler
   toc = log(gamma(shape) * scale)
 
+  ! In dimensionless time top = time / scale, the gamma density peaks
+  ! at shape - 1 when shape > 1. For shape <= 1 it decreases from time
+  ! zero, so max(shape - 1, 0) places the peak at the start instead.
+  peak_top = max(shape - 1d0, 0d0)
+
   do i = 1, max_len
     top = i * timestep_days / scale
-    tor = (shape - 1) * log(top) - top - toc
-    uh2p(i) = 0
-    if(tor > -8.0) then
+    tor = (shape - 1d0) * log(top) - top - toc
+    uh2p(i) = 0d0
+    if(tor > -8d0) then
       uh2p(i) = exp(tor)
     else
-      if(i > 1) then
-        uh2p(i) = 0.0
+      ! top increases with i. Comparing it with peak_top tells us whether
+      ! this ordinate has reached/passed the peak: equivalently,
+      ! i >= peak_top * scale / timestep_days. Comparing dimensionless
+      ! times avoids rounding the peak to an integer sample index.
+      ! Below-cutoff values before the peak must stay as leading zeros
+      ! without ending the UH;
+      ! only the receding tail may trigger early termination.
+      if(i > 1 .and. top >= peak_top) then
+        uh2p(i) = 0d0
         exit
       end if
     end if

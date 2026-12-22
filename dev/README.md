@@ -5,20 +5,48 @@ build.
 
 ## Python support
 
+We aim to support CPython versions receiving bug fixes or security updates
+when compatible dependencies and compiled wheels are available. We recommend
+Python 3.14 for new installations.
+
 The package requires Python 3.11 or newer. CI and wheel builds cover Python
-3.11–3.14 on Linux, macOS, and Windows. Pixi provides matching environments:
+3.11–3.15 on Linux, macOS, and Windows. Pixi provides matching environments:
 
 ```bash
 pixi run -e py311 test-py
 pixi run -e py312 test-py
 pixi run -e py313 test-py
 pixi run -e py314 test-py
+pixi run -e py315 test-py
 ```
 
-When changing support, keep `nwsrfs_py/pyproject.toml`, `nwsrfs_py/meson.build`,
+When changing support, keep `nwsrfspy/pyproject.toml`, `nwsrfspy/meson.build`,
 `pixi.toml`, the Python test and wheel workflows, and installation docs aligned.
 The package metadata has no Python upper bound; add newer versions to CI and
 wheel builds after validating dependency and compiler compatibility.
+
+### Local Python wheel builds
+
+Clean shared Fortran build artifacts before building a wheel directly. R builds
+can leave `.mod` files in `model_source/` that a different Fortran compiler cannot
+read. The `install-py` tasks already perform this cleanup.
+
+```bash
+pixi run clean-py-src-artifacts
+pixi run python -m pip wheel ./nwsrfspy --no-build-isolation --no-deps --wheel-dir /tmp/nwsrfs-wheels
+```
+
+On macOS, if Meson's compiler check fails and the linker reports an unknown
+`arm64e.x1` architecture in SDK `.tbd` files, the selected SDK is newer than the
+Pixi linker supports. Select a compatible installed SDK for the command. For
+example, this SDK works with the current local toolchain:
+
+```bash
+SDKROOT=/Library/Developer/CommandLineTools/SDKs/MacOSX26.5.sdk pixi run python -m pip wheel ./nwsrfspy --no-build-isolation --no-deps --wheel-dir /tmp/nwsrfs-wheels
+```
+
+Use an SDK path present on your machine; this override does not change the
+system-wide Command Line Tools selection.
 
 ## R development environment
 
@@ -36,24 +64,20 @@ Two one time prerequisites:
        curl -fLO https://mac.r-project.org/tools/gfortran-14.2-universal.pkg
        sudo installer -pkg gfortran-14.2-universal.pkg -target /
 
-2. The R development packages (testthat, pkgdown, devtools, roxygen2),
-   restored by renv into the project's renv library (kept in the user cache
-   directory, since the project has a DESCRIPTION file):
+2. The R development packages (`devtools`, `ggplot2`, `knitr`, `pkgdown`,
+   `quarto`, `roxygen2`, `testthat`), managed declaratively by
+   [rv](https://github.com/A2-ai/rv) via `nwsrfsr/rproject.toml` and locked in
+   `nwsrfsr/rv.lock`:
 
-       cd nwsrfs_r && Rscript -e 'renv::restore()'
+       cd nwsrfsr && rv sync
 
-renv installs from Posit Package Manager
+`rproject.toml` points to Posit Package Manager
 (`https://packagemanager.posit.co/cran/latest`), which serves precompiled
-binaries for macOS, Windows and major Linux distros, so restores do not
-compile from source. The pixi R tasks (`pixi run test-r` and friends) use
-the system R and this renv library; only the Python toolchain still comes
-from conda. Packages used only by the maintainer are declared in
-`nwsrfs_r/dev-dependencies.R` so `renv::snapshot()` keeps them in the
-lockfile.
-
-[rv](https://github.com/A2-ai/rv) is a likely successor to renv here (a
-declarative manager built around a lockfile), but it was pre-1.0 (v0.19) as
-of July 2026. Revisit once it reaches 1.0.
+binaries for macOS, Windows, and major Linux distros, so `rv sync` installs in
+seconds without compiling from source. `nwsrfsr/.Rprofile` activates the
+project library under `nwsrfsr/rv/library/` whenever R starts in `nwsrfsr/`.
+The pixi R tasks (`pixi run test-r` and friends) use the system R and this `rv`
+library; only the Python/docs toolchain comes from conda-forge.
 
 ## Cross-package test suite
 
@@ -63,7 +87,7 @@ of July 2026. Revisit once it reaches 1.0.
   `pixi run test-cross` (installs both packages first). These only make sense
   in the monorepo, so they are not part of the CRAN package tests.
 - `dev/regenerate-adjustq-baselines.py` regenerates
-  `nwsrfs_py/nwsrfs_py/data/Adjustq_check/*.csv` from the current Python
+  `nwsrfspy/nwsrfspy/data/Adjustq_check/*.csv` from the current Python
   build (`pixi run 'python dev/regenerate-adjustq-baselines.py'`).
 - `dev/python-sim-matrix.py` generates the Python side of the argument matrix
   into a temporary directory. `test-cross-package.R` invokes it; there is no
@@ -117,7 +141,7 @@ emulation they take 30-60 min and many hours. Run those in CI
 
 `check-local.sh` checks the tarball in isolation, so the R package's own
 tests must be self-contained: none of them depend on the sibling
-`nwsrfs_py/` directory being present. The R vs Python comparisons live
+`nwsrfspy/` directory being present. The R vs Python comparisons live
 outside the package, in `dev/test-cross-package.R` (see "Cross-package test
 suite" above), and only run when invoked directly with `pixi run
 test-cross`.
@@ -187,7 +211,7 @@ source file.
 rhub v2 runs on the R-Consortium runners from a locally built tarball, so the
 monorepo stays intact (no need to move the R package to a repo root, which would
 fork the shared `model_source` symlink). `dev/rhub-submit.sh` wraps the whole
-flow: it assembles a clean package tree (symlinks materialized, renv and stale
+flow: it assembles a clean package tree (symlinks materialized, `rv` and stale
 artifacts stripped), runs `R CMD build`, and submits the tarball:
 
 ```bash
@@ -209,3 +233,19 @@ rhub::rc_new_token()   # email token; the submit email defaults to the
 Results and the tarball become public on the `r-hub2` GitHub org; allow at least
 five minutes between submissions. The script prompts before submitting for this
 reason (pass `--yes` to skip).
+
+## Minting DOIs with Zenodo and GitHub Releases
+
+Repository-level Zenodo metadata lives in `.zenodo.json` at the repo root (authors,
+ORCIDs, license, and links to the 2026 JAWRA article and sample calibration dataset).
+Once the repository is linked in Zenodo, each published GitHub Release automatically
+mints a versioned DOI and updates the concept DOI.
+
+One-time link setup (requires GitHub org admin permissions for `NOAA-NWRFC`):
+
+1. Sign in at <https://zenodo.org> with GitHub.
+2. Open **GitHub** under account settings (<https://zenodo.org/account/settings/github/>),
+   flip the toggle on for `NOAA-NWRFC/nwsrfs-hydro-models`, and click **Sync now**.
+3. Publish a GitHub Release from a version tag (for example `v1.1.0`). Zenodo archives
+   the release tarball using `.zenodo.json` and assigns a DOI; add the resulting
+   concept DOI badge to `README.md` after the first archived release.
