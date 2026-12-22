@@ -25,13 +25,9 @@ test_that("adjustq with simulation runs without error (data.frame and nwsrfs_run
 })
 
 
-test_that("adjustq without simulation requires explicit dt_hours", {
+test_that("adjustq without simulation requires explicit dt_hours and example defaults to 6L", {
   expect_error(
     adjustq(daily_flow = nrkw1_daily_flow, inst_flow = nrkw1_inst_flow, sim = NULL),
-    "dt_hours.*required"
-  )
-  expect_error(
-    adjustq_load_example(sim = FALSE),
     "dt_hours.*required"
   )
 
@@ -41,13 +37,17 @@ test_that("adjustq without simulation requires explicit dt_hours", {
     sim = NULL,
     dt_hours = 6L
   )
-  result_ex = adjustq_load_example(sim = FALSE, dt_hours = 6L)
+  result_ex_default = adjustq_load_example(sim = FALSE)
+  result_ex_explicit = adjustq_load_example(sim = FALSE, dt_hours = 6L)
+  result_ex_3hr = adjustq_load_example(sim = FALSE, dt_hours = 3L)
 
   expect_true(is.data.frame(result))
   expect_equal(nrow(result), 62820L)
   expect_false(anyNA(result$flow_cfs))
   expect_true(all(result$flow_cfs >= 0))
-  expect_equal(result, result_ex)
+  expect_equal(result, result_ex_default)
+  expect_equal(result, result_ex_explicit)
+  expect_equal(unique(as.numeric(diff(result_ex_3hr$datetime), units = "hours")), 3)
 })
 
 

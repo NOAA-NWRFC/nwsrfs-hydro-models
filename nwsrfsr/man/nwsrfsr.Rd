@@ -34,7 +34,7 @@ flow timeseries from observed and simulated data.
 Useful links:
 \itemize{
   \item \url{https://github.com/NOAA-NWRFC/nwsrfs-hydro-models}
-  \item \url{https://noaa-nwrfc.github.io/nwsrfs-hydro-models/}
+  \item \url{https://noaa-nwrfc.github.io/nwsrfs-hydro-models/r/}
   \item Report bugs at \url{https://github.com/NOAA-NWRFC/nwsrfs-hydro-models/issues}
 }
 

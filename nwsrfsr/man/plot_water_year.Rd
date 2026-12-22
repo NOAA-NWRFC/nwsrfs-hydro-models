@@ -43,8 +43,9 @@ decomposing intermediate channel-loss and consumptive-use stages (\code{stages =
 if (requireNamespace("ggplot2", quietly = TRUE)) {
   run_nrkw1 = load_example("NRKW1")
   plot_water_year(run_nrkw1, log = TRUE)
-
+\donttest{
   run_sfln2 = load_example("SFLN2")
   plot_water_year(run_sfln2, stages = TRUE)
+}
 }
 }

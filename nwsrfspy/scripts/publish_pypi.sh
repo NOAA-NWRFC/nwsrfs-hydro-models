@@ -115,7 +115,7 @@ if [ "$TARGET" = "pypi" ]; then
   read -r -p "Type 'PUBLISH' to confirm production release: " response
   if [ "$response" = "PUBLISH" ]; then
     twine upload "$STAGE_DIR"/*
-    echo "!!! CONGRATULATIONS 'nwsrfspy' as been uploaded to PyPi !!!"
+    echo "!!! CONGRATULATIONS 'nwsrfspy' has been uploaded to PyPI !!!"
   else
     echo "Production PyPI release aborted."
     exit 1
@@ -124,10 +124,10 @@ elif [ "$TARGET" = "testpypi" ]; then
   read -r -p "Upload these artifacts to TestPyPI? (y/N): " response
   if [[ "$response" =~ ^[yY] ]]; then
     twine upload --repository testpypi "$STAGE_DIR"/*
-    echo "!!! CONGRATULATIONS 'nwsrfspy' as been uploaded to TestPyPI !!!"
+    echo "!!! CONGRATULATIONS 'nwsrfspy' has been uploaded to TestPyPI !!!"
     echo "" 
     echo "Next Steps:"
-    echo "Verify TestPyPI installation of nwsrfspy. Run 'pixi run publish-py-testpypi'"
+    echo "Verify TestPyPI installation of nwsrfspy. Run 'pixi run verify-py-testpypi'"
   else
     echo "TestPyPI upload cancelled."
     exit 1

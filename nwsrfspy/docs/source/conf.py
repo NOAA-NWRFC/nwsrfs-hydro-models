@@ -11,7 +11,7 @@ sys.path.insert(0, os.path.abspath('../../'))
 # https://www.sphinx-doc.org/en/master/usage/configuration.html#project-information
 
 project = 'NWSRFSpy'
-copyright = 'Copyright 2025 U.S. Federal Government (in countries where recognized)'
+copyright = 'Copyright 2026 U.S. Federal Government (in countries where recognized)'
 author = 'Geoffrey Walters PE, Cameron Bracken PhD'
 release = '1.1.0'
 

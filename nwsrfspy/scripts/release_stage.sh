@@ -129,7 +129,7 @@ echo "Committing staged materialization for meson dist"
   git config user.email "release-stage@local"
   git add -A src LICENSE NOTICE
   if ! git diff --cached --quiet; then
-    git commit -q -m "Temporary release materialization"
+    git -c commit.gpgsign=false commit -q -m "Temporary release materialization"
   fi
 )
 

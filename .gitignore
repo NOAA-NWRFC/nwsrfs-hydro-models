@@ -74,7 +74,6 @@ setup_*.sh
 *_checklist.md
 *_response.md
 *-notes.md
-nwsrfsr/LICENSE.md
 nwsrfspy/build/
 .pytest_cache/
 

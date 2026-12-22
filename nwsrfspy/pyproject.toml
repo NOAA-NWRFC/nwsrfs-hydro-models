@@ -37,7 +37,7 @@ keywords = [
 ]
 
 classifiers = [
-    "Development Status :: 3 - Alpha",                  # Change to 4 - Beta or 5 - Production/Stable later
+    "Development Status :: 5 - Production/Stable",
     "Intended Audience :: Science/Research",
     "Topic :: Scientific/Engineering :: Hydrology",
     "Programming Language :: Python :: 3",

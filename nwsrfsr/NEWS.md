@@ -84,11 +84,13 @@
 * Validate area-elevation curve dimensions, monotonic area/elevation values,
   and positive temperature lapse rates (`talr > 0`) in `rsnwelev()`, matching
   the Python `RSnwElevPars` checks.
-* **Breaking change in `adjustq()` and `adjustq_load_example()`:** `dt_hours`
-  is now required whenever `sim = NULL` (or `sim = FALSE` in
-  `adjustq_load_example()`), rather than defaulting silently to `6L`. Update
+* **Breaking change in `adjustq()`:** `dt_hours` is now required whenever
+  `sim = NULL`, rather than defaulting silently to `6L`. Update direct
   observation-only calls to pass `dt_hours` explicitly, e.g.
-  `adjustq_load_example(sim = FALSE, dt_hours = 6L)`.
+  `adjustq(daily_flow = ..., inst_flow = ..., dt_hours = 6L)`. The bundled
+  helper `adjustq_load_example(sim = FALSE)` continues to default to the NRKW1
+  example's 6-hour timestep (`dt_hours = 6L`, overridable via `...`), matching
+  Python's `AdjustQ.load_example(sim=False)`.
 * Refactor `adjustq()` to match `nwsrfspy` 1.1.0:
   - Make `daily_flow`, `inst_flow`, and `sim` all optional (requiring at least
     one) and unify all seven non-empty combinations onto one calculation path.

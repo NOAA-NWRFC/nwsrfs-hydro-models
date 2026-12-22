@@ -243,19 +243,21 @@ adjustq = function(
 #' observations, and (optionally) model simulation.
 #'
 #' @details
-#' **Breaking changes in 1.1.0:**
-#' - When `sim = FALSE`, you must supply `dt_hours` explicitly (for example,
-#'   `adjustq_load_example(sim = FALSE, dt_hours = 6L)`), matching [adjustq()]
-#'   and the Python `AdjustQ.load_example()` interface. Previously `sim = FALSE`
-#'   defaulted silently to a 6-hour timestep.
-#' - When `sim = TRUE`, the bundled NRKW1 simulation inherits `load_example()`'s
-#'   new `shift_sf = FALSE` default (matching `nwsrfspy` 1.1.0). Pass a run from
-#'   `load_example("NRKW1", shift_sf = TRUE)` to [adjustq()] directly if you
-#'   need the historical NWRFC autocalibration shift.
+#' **Breaking change in 1.1.0:** when `sim = TRUE`, the bundled NRKW1
+#' simulation inherits `load_example()`'s new `shift_sf = FALSE` default
+#' (matching `nwsrfspy` 1.1.0). Pass a run from
+#' `load_example("NRKW1", shift_sf = TRUE)` to [adjustq()] directly if you
+#' need the historical NWRFC autocalibration shift.
+#'
+#' When `sim = FALSE`, the bundled NRKW1 example supplies its 6-hour timestep
+#' (`dt_hours = 6L`) by default unless a different `dt_hours` is passed via
+#' `...`, matching Python's `AdjustQ.load_example(sim=False)`. Direct calls to
+#' [adjustq()] with `sim = NULL` still require `dt_hours` explicitly.
 #'
 #' @param sim Logical; include the bundled NRKW1 simulation (`TRUE`) or run an
-#'   observation-only merge (`FALSE`). Default `TRUE`. When `FALSE`, pass
-#'   `dt_hours` via `...` (the bundled NRKW1 observations are 6-hourly).
+#'   observation-only merge (`FALSE`). Default `TRUE`. When `FALSE`, `dt_hours`
+#'   defaults to `6L` (the bundled NRKW1 observation timestep) unless overridden
+#'   via `...`.
 #' @param ... Additional arguments passed to [adjustq()] (such as `dt_hours`,
 #'   `blend`, `interp_type`, `error_tol`, or `max_iterations`).
 #'
@@ -265,8 +267,8 @@ adjustq = function(
 #' aq_sim = adjustq_load_example(sim = TRUE)
 #' head(aq_sim)
 #'
-#' # Without simulation: supply dt_hours explicitly (breaking change in 1.1.0)
-#' aq_obs = adjustq_load_example(sim = FALSE, dt_hours = 6L)
+#' # Without simulation (defaults to dt_hours = 6L for the bundled NRKW1 example)
+#' aq_obs = adjustq_load_example(sim = FALSE)
 #' head(aq_obs)
 #' @export
 adjustq_load_example = function(sim = TRUE, ...) {
@@ -274,6 +276,7 @@ adjustq_load_example = function(sim = TRUE, ...) {
     stop("adjustq_load_example(): 'sim' must be TRUE or FALSE.", call. = FALSE)
   }
 
+  dots = list(...)
   if (sim) {
     run = load_example("NRKW1")
     sim_df = data.frame(
@@ -282,13 +285,21 @@ adjustq_load_example = function(sim = TRUE, ...) {
     )
   } else {
     sim_df = NULL
+    if (is.null(dots[["dt_hours"]])) {
+      dots[["dt_hours"]] = 6L
+    }
   }
 
-  adjustq(
-    daily_flow = nrkw1_daily_flow,
-    inst_flow = nrkw1_inst_flow,
-    sim = sim_df,
-    ...
+  do.call(
+    adjustq,
+    c(
+      list(
+        daily_flow = nrkw1_daily_flow,
+        inst_flow = nrkw1_inst_flow,
+        sim = sim_df
+      ),
+      dots
+    )
   )
 }
 

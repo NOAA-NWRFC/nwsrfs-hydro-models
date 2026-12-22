@@ -218,7 +218,7 @@ local_piped =
   nrkw1_forcing |>
   fa_nwrfc(dt_hours = 6, pars = nrkw1_pars) |>
   sac_snow(dt_hours = 6, pars = nrkw1_pars) |>
-  uh(dt_hours = 6, pars = nrkw1_pars)
+  uh(dt_hours = 6, pars = nrkw1_pars, start_of_timestep = FALSE)
 ```
 
 See the API reference for each function:
@@ -316,8 +316,8 @@ head(aq)
 #> 5 1979-10-02 00:00:00 1015.121
 #> 6 1979-10-02 06:00:00 1032.590
 
-# Without simulation (observation-only merge; dt_hours is required in 1.1.0+)
-aq2 = adjustq_load_example(sim = FALSE, dt_hours = 6L)
+# Without simulation (observation-only merge; defaults to 6L for bundled NRKW1)
+aq2 = adjustq_load_example(sim = FALSE)
 ```
 
 To call [`adjustq()`](https://noaa-nwrfc.github.io/nwsrfs-hydro-models/r/reference/adjustq.html)
@@ -369,7 +369,7 @@ citation("nwsrfsr")
 ```
 
 This includes the software citation and the published 2026 JAWRA paper reference.
-Repository-level citation metadata is in `/CITATION.cff` (repo root).
+Repository-level citation metadata is in [`CITATION.cff`](https://github.com/NOAA-NWRFC/nwsrfs-hydro-models/blob/main/CITATION.cff) (repo root).
 
 ## Testing & Building
 
@@ -405,5 +405,5 @@ pkgdown::build_site(pkg = "nwsrfsr", install = FALSE, preview = FALSE)
 
 ## Legal
 
-- Package license: `LICENSE`
-- Package notice: `NOTICE`
+- Package license: [`LICENSE`](https://github.com/NOAA-NWRFC/nwsrfs-hydro-models/blob/main/LICENSE)
+- Package notice: [`NOTICE`](https://github.com/NOAA-NWRFC/nwsrfs-hydro-models/blob/main/NOTICE)

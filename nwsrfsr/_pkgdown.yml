@@ -1,4 +1,11 @@
-url: https://noaa-nwrfc.github.io/nwsrfs-hydro-models/
+url: https://noaa-nwrfc.github.io/nwsrfs-hydro-models/r/
+repo:
+  url:
+    home: https://github.com/NOAA-NWRFC/nwsrfs-hydro-models/
+    source: https://github.com/NOAA-NWRFC/nwsrfs-hydro-models/blob/main/nwsrfsr/
+    issue: https://github.com/NOAA-NWRFC/nwsrfs-hydro-models/issues/
+    user: https://github.com/
 template:
   bootstrap: 5
   bootswatch: darkly
+  theme: github-dark

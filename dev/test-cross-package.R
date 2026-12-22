@@ -133,7 +133,7 @@ test_that("adjustq with identical NRKW1 simulation matches live Python to machin
 
 
 test_that("adjustq without sim matches live Python exactly", {
-  r_result = adjustq_load_example(sim = FALSE, dt_hours = 6L)
+  r_result = adjustq_load_example(sim = FALSE)
   py = read_py_baseline(file.path(adjq_dir, "nrkw1_wout_sim.csv"))
 
   expect_equal(nrow(r_result), nrow(py))

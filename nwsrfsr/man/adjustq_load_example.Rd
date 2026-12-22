@@ -8,8 +8,9 @@ adjustq_load_example(sim = TRUE, ...)
 }
 \arguments{
 \item{sim}{Logical; include the bundled NRKW1 simulation (\code{TRUE}) or run an
-observation-only merge (\code{FALSE}). Default \code{TRUE}. When \code{FALSE}, pass
-\code{dt_hours} via \code{...} (the bundled NRKW1 observations are 6-hourly).}
+observation-only merge (\code{FALSE}). Default \code{TRUE}. When \code{FALSE}, \code{dt_hours}
+defaults to \code{6L} (the bundled NRKW1 observation timestep) unless overridden
+via \code{...}.}
 
 \item{...}{Additional arguments passed to \code{\link[=adjustq]{adjustq()}} (such as \code{dt_hours},
 \code{blend}, \code{interp_type}, \code{error_tol}, or \code{max_iterations}).}
@@ -22,24 +23,23 @@ Runs \code{\link[=adjustq]{adjustq()}} using the bundled NRKW1 daily observation
 observations, and (optionally) model simulation.
 }
 \details{
-\strong{Breaking changes in 1.1.0:}
-\itemize{
-\item When \code{sim = FALSE}, you must supply \code{dt_hours} explicitly (for example,
-\code{adjustq_load_example(sim = FALSE, dt_hours = 6L)}), matching \code{\link[=adjustq]{adjustq()}}
-and the Python \code{AdjustQ.load_example()} interface. Previously \code{sim = FALSE}
-defaulted silently to a 6-hour timestep.
-\item When \code{sim = TRUE}, the bundled NRKW1 simulation inherits \code{load_example()}'s
-new \code{shift_sf = FALSE} default (matching \code{nwsrfspy} 1.1.0). Pass a run from
+\strong{Breaking change in 1.1.0:} when \code{sim = TRUE}, the bundled NRKW1
+simulation inherits \code{load_example()}'s new \code{shift_sf = FALSE} default
+(matching \code{nwsrfspy} 1.1.0). Pass a run from
 \code{load_example("NRKW1", shift_sf = TRUE)} to \code{\link[=adjustq]{adjustq()}} directly if you
 need the historical NWRFC autocalibration shift.
-}
+
+When \code{sim = FALSE}, the bundled NRKW1 example supplies its 6-hour timestep
+(\code{dt_hours = 6L}) by default unless a different \code{dt_hours} is passed via
+\code{...}, matching Python's \code{AdjustQ.load_example(sim=False)}. Direct calls to
+\code{\link[=adjustq]{adjustq()}} with \code{sim = NULL} still require \code{dt_hours} explicitly.
 }
 \examples{
 # With simulation (dt_hours inferred as 6L)
 aq_sim = adjustq_load_example(sim = TRUE)
 head(aq_sim)
 
-# Without simulation: supply dt_hours explicitly (breaking change in 1.1.0)
-aq_obs = adjustq_load_example(sim = FALSE, dt_hours = 6L)
+# Without simulation (defaults to dt_hours = 6L for the bundled NRKW1 example)
+aq_obs = adjustq_load_example(sim = FALSE)
 head(aq_obs)
 }

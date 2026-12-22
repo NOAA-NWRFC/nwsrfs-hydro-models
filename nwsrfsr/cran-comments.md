@@ -1,36 +1,68 @@
 ## Submission
 
-* This is version 1.0.4, a bug fix release for version 1.0.3.
+* This is version 1.1.0, a feature and housekeeping release updating
+  version 1.0.4.
 
-## Fixes in this version
+## Changes in this version
 
-* `load_example()` and `nwsrfs_run()` accepted a `forcing_adj` argument and then
-  ignored it. The model chain always applied the calibrated monthly
-  climatological forcing adjustments, so `forcing_adj = FALSE` returned the
-  adjusted simulation. The argument is now honoured.
-
-* `forcing_adj` also accepts a character vector naming a subset of the forcings
-  to adjust, and `load_example()`, `nwsrfs_run()` and `uh()` gained a
-  `return_inst` argument for period average rather than instantaneous flow.
-  Both match the interface of the companion Python package.
-
-* The `n_clmods` bookkeeping row is dropped from the parameter table carried on
-  the returned object. `chanloss()` infers the module count from the parameter
-  rows when that row is absent, and still uses it when present.
-
-* No changes to the Fortran sources, the `configure` script, or the package
-  dependencies.
+* **Multi-timestep and routing support:** Generalized `nwsrfs_run()`,
+  `sac_snow()`, `uh()`, `lagk()`, `chanloss()`, `consuse()`, and `adjustq()`
+  across 1, 2, 3, 4, 6, 8, 12, and 24-hour timesteps (1–12 hours for
+  `fa_nwrfc()`). Added unit hydrographs with supplied ordinates (`uh_0`, `uh_1`, ...),
+  shared multi-zone unit hydrographs, `uh_ordinates()` resampling, optional
+  SNOW-17 (rain-only) runs, routing-only runs, and integrated `rsnwelev()`
+  precipitation typing from area-elevation curves.
+* **Fortran updates:** Updated Lag-K routines (`pin7.f`, `pina7.f`, `flag7.f`,
+  `fka7.f`, `lagk_run.f90`) for multi-timestep routing, expanded carryover/table
+  capacity, and zero attenuation pass-through; updated gamma unit hydrograph
+  routines (`duamel.f`, `uh_optim.f90`, `uh2p_get_scale.f90`) to preserve
+  leading zeros on delayed peak hydrographs and guard against premature
+  truncation before the peak. No changes to `configure`, `cleanup`, or the
+  `Makevars` build flags.
+* **AdjustQ refactor:** Made `daily_flow`, `inst_flow`, and `sim` optional
+  (requiring at least one), added `Date`/`POSIXct` input column support,
+  strengthened input validation, and aligned output grid construction and
+  gap-filling with the companion Python package (`nwsrfspy` 1.1.0).
+* **Diagnostics, vignette, and examples:** Added `sim_to_daily()`,
+  `flow_metrics()`, `plot.nwsrfs_run()`, and `ggplot2` hydrological diagnostic
+  plots (with `ggplot2` in `Suggests`), a Quarto introductory vignette
+  (`vignettes/nwsrfsr.qmd`, with `knitr` and `quarto` in `Suggests`), and four
+  additional calibrated example basins (`DSBT2`, `FSSO3`, `WCHW1`, `WGCM8`)
+  alongside `NRKW1` and `SFLN2`.
+* **Breaking changes:** `nwsrfs_run()` and `load_example()` now default to
+  `shift_sf = FALSE` (matching `nwsrfspy` 1.1.0; set `shift_sf = TRUE` for the
+  historical NWRFC autocalibration timing shift), and direct calls to
+  `adjustq()` with `sim = NULL` now require `dt_hours` explicitly.
 
 ## R CMD check results
 
-0 errors | 0 warnings | 0 notes
+0 errors | 0 warnings | 0 notes (see platform and size notes below)
 
-* Checked with `R CMD check --as-cran` on macOS (R 4.6.1, aarch64). The only
-  local finding is that the `checkbashisms` script is not installed on the
-  check machine, which is a missing local tool rather than a package issue.
+* Checked locally with `R CMD check --as-cran` on macOS Tahoe 26.5
+  (R 4.6.2, `aarch64-apple-darwin23`, `gfortran 14.2.0`): 0 errors; all 634
+  `testthat` assertions, examples (including `--run-donttest`), and Quarto
+  vignette rebuilds pass. The only local finding is the missing `checkbashisms`
+  script on macOS (`configure` and `cleanup` are unchanged POSIX `sh` scripts
+  and pass cleanly on Linux).
+* Checked on GitHub Actions across `ubuntu-latest` (R-devel, R-release,
+  R-oldrel-1, plus non-executable `GNU_STACK` and parallel `make -j` Fortran
+  module-ordering checks), `macos-latest` (R-release), and `windows-latest`
+  (R-release), as well as CRAN-style instrumented checks (`R CMD INSTALL
+  --use-LTO` with zero `-Wlto-type-mismatch` warnings and `R CMD check` with
+  `gfortran -fcheck=all`).
+* Installed package size is 6.3 Mb (`data` 4.1 Mb, `doc` 1.5 Mb; source tarball
+  4.6 Mb). The `data` directory contains `xz`-compressed multi-decade forcing,
+  parameter, and gauge datasets for six calibrated operational basins covering
+  all supported model configurations (3-hour rain-only ordinate UH, `rsnwelev`,
+  multi-reach Lag-K, channel loss/consumptive use, and shared gamma/ordinate
+  UHs); `doc` contains the rendered Quarto walkthrough vignette with diagnostic
+  figures.
 
 ## Previous submissions
 
+* Version 1.0.4 fixed `forcing_adj` being ignored by `load_example()` and
+  `nwsrfs_run()`, added subset character-vector `forcing_adj` and `return_inst`,
+  and dropped the `n_clmods` bookkeeping row from `pars`.
 * Version 1.0.3 fixed the memory issues found by the additional CRAN checks
   (r-devel gcc and valgrind) on version 1.0.2: a segfault (`memory not mapped`)
   from an example that passed zero-length parameter vectors to a Fortran routine
@@ -40,21 +72,13 @@
   GitHub CI build with valgrind was added to catch similar issues before
   submission. That version also added the `configure` script, which probes
   whether the Fortran compiler accepts `-ffp-contract=off` and generates
-  `src/Makevars` from `src/Makevars.in` with the result. It was needed because a
-  compiler-dependent fused multiply-add contraction caused different results on
-  Linux and Mac; with contraction off the model results agree across macOS,
-  Linux and Windows, on both x86-64 and arm64.
+  `src/Makevars` from `src/Makevars.in` with the result.
 * Version 1.0.2 declared the missing Fortran module dependencies explicitly in
-  `src/Makevars` and `src/Makevars.win` (as recommended in the manual) to fix a
-  parallel-make (`make -j`) install failure on the CRAN build machines, and
-  added a CI step that installs under a parallel make so this cannot regress.
-* The initial submission (1.0.0) credited every contributor whose code is included in
-  the package with ctb roles (Eric Anderson, George F. Smith, and Janice M.
-  Lewis for the legacy NWSRFS SAC-SMA/SNOW-17/LAG-K Fortran code; John E. Pask
-  and Ondřej Čertík for the MIT-licensed sorting/types modules from the
-  fortran-utils project), and the copyright holders as cph (NOAA for
+  `src/Makevars` and `src/Makevars.win` to fix a parallel-make (`make -j`)
+  install failure on the CRAN build machines, and added a CI step that installs
+  under a parallel make so this cannot regress.
+* The initial submission (1.0.0) credited every contributor whose code is included
+  in the package with `ctb` roles and the copyright holders as `cph` (NOAA for
   USG-authored legacy code, Battelle Memorial Institute for the PNNL-authored
   wrapper). A file-by-file breakdown with upstream license notices is in
-  inst/COPYRIGHTS. All included code in the package is Apache-2 compatible.
-* The package wraps legacy Fortran hydrologic models from the U.S. National
-  Weather Service (via `.Fortran()`).
+  `inst/COPYRIGHTS`. All included code in the package is Apache-2 compatible.

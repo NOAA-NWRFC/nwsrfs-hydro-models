@@ -72,8 +72,9 @@ Several optional modules may be used when they are applicable:
    subsurface return flows from `-CU` demand zones in irrigated basins and maps
    the net adjustment back onto 6-hour discharge.
 
-The package bundles two NWRFC calibration basins that demonstrate how to use all of the
-modules:
+The package bundles six calibrated basins (`DSBT2`, `FSSO3`, `NRKW1`, `SFLN2`,
+`WCHW1`, and `WGCM8`); this walkthrough focuses on two NWRFC calibration basins
+that exercise all of the modules:
 
 - **NRKW1** (Nooksack River at North Cedarville, WA; USGS `12210700`): A maritime
   Cascade basin driven by winter atmospheric rivers, rain-on-snow events, and
@@ -370,7 +371,7 @@ local_1yr =
   sub_1yr |>
   fa_nwrfc(dt_hours = 6L, pars = nrkw1_pars) |>
   sac_snow(dt_hours = 6L, pars = nrkw1_pars) |>
-  uh(dt_hours = 6L, pars = nrkw1_pars)
+  uh(dt_hours = 6L, pars = nrkw1_pars, start_of_timestep = FALSE)
 head(local_1yr, 4)
 ```
 

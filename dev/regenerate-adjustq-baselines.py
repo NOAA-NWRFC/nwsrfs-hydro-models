@@ -24,6 +24,7 @@ import sys
 
 from nwsrfspy import _utils
 from nwsrfspy.adjustq import AdjustQ
+from nwsrfspy.simulation import NwsrfsRun
 
 OUTPUT_FILES = {
     True: "NRKW1_w_sim.csv",
@@ -32,10 +33,23 @@ OUTPUT_FILES = {
 
 
 def regenerate(sim: bool, example_dir: str) -> str:
-    """Run AdjustQ.load_example(sim=...) and write its result as a baseline CSV."""
-    kwargs = {} if sim else {"dt_hours": 6}
-    print(f"Running AdjustQ.load_example(sim={sim}, **{kwargs}) ...")
-    adjq = AdjustQ.load_example(sim=sim, **kwargs)
+    """Write the NRKW1 AdjustQ baseline CSV matching tests/test_adjustq.py.
+
+    When ``sim=True``, uses the historical NWRFC ``shift_sf=True`` convention
+    expected by ``test_example_interior_matches_historical_baseline``.
+    """
+    if sim:
+        print("Running NRKW1 AdjustQ with historical shifted simulation (shift_sf=True) ...")
+        example = AdjustQ.load_example(sim=False)
+        shifted = NwsrfsRun.load_example("NRKW1", shift_sf=True)
+        adjq = AdjustQ(
+            daily_flow=example.obs_daily.to_frame(),
+            inst_flow=example.obs_inst.to_frame(),
+            nwsrfs_sim=shifted.sim.to_frame(),
+        )
+    else:
+        print("Running AdjustQ.load_example(sim=False) ...")
+        adjq = AdjustQ.load_example(sim=False)
 
     series = adjq.adjustq.rename("Inst_Streamflow_cfs")
     series.index = series.index.rename("datetime_local_tz")

@@ -61,7 +61,7 @@ Suggests:
     quarto,
     testthat
 VignetteBuilder: quarto
-URL: https://github.com/NOAA-NWRFC/nwsrfs-hydro-models, https://noaa-nwrfc.github.io/nwsrfs-hydro-models/
+URL: https://github.com/NOAA-NWRFC/nwsrfs-hydro-models, https://noaa-nwrfc.github.io/nwsrfs-hydro-models/r/
 BugReports: https://github.com/NOAA-NWRFC/nwsrfs-hydro-models/issues
 Config/testthat/edition: 3
 Depends:
