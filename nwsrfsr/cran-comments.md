@@ -55,6 +55,11 @@
   all `< 0.6s`), URL checks, and Quarto vignette rebuilds pass. The only local
   finding is the missing `checkbashisms` script on macOS (`configure` and
   `cleanup` are unchanged POSIX `sh` scripts and pass cleanly on Linux).
+* Checked on `win-builder.r-project.org` (Windows Server 2022 `x86_64-w64-mingw32`,
+  GCC/GFortran 14.3.0) with both `R-devel` (`2026-12-21 r91136 ucrt`: examples
+  `29s`, tests `51s`, vignette `16s`) and `R-release` (`4.6.2 ucrt`: examples
+  `32s`, tests `49s`, vignette `18s`): **`Status: OK`** (`0 errors | 0 warnings
+  | 0 notes` on both).
 * Checked on GitHub Actions across `ubuntu-latest` (R-devel, R-release,
   R-oldrel-1, plus non-executable `GNU_STACK` and parallel `make -j` Fortran
   module-ordering checks), `macos-latest` (R-release), and `windows-latest`
