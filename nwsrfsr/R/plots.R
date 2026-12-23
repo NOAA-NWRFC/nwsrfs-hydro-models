@@ -106,7 +106,7 @@ utils::globalVariables(".data")
   }
 
   has_hour = "hour" %in% names(ts_df)
-  dates_utc = as.Date(sprintf("%04d-%02d-%02d", ts_df$year, ts_df$month, ts_df$day))
+  dates_utc = .ymd_to_date(ts_df$year, ts_df$month, ts_df$day)
   if (anyNA(dates_utc)) {
     stop("Timestamp columns year, month, day contain invalid calendar dates.", call. = FALSE)
   }
@@ -224,7 +224,7 @@ utils::globalVariables(".data")
 }
 
 .wy_day_index = function(date, year, month, day, wy) {
-  wy_start = as.Date(sprintf("%04d-10-01", wy - 1L))
+  wy_start = .ymd_to_date(wy - 1L, 10L, 1L)
   leap_after_feb = ((wy %% 4L == 0L & wy %% 100L != 0L) | (wy %% 400L == 0L)) &
     month >= 3L & month <= 9L
   as.integer(date - wy_start) + 1L - as.integer(leap_after_feb)
@@ -392,7 +392,7 @@ sim_to_daily = function(x, obs = NULL, ts = NULL, spinup_years = 1L) {
   }
 
   out$date = if (nrow(out) > 0L) {
-    as.Date(sprintf("%04d-%02d-%02d", out$year, out$month, out$day))
+    .ymd_to_date(out$year, out$month, out$day)
   } else {
     as.Date(character(0))
   }
@@ -1233,7 +1233,7 @@ plot_states = function(
     areas / sum(areas)
   }
 
-  st$date = as.Date(sprintf("%04d-%02d-%02d", st$year, st$month, st$day))
+  st$date = .ymd_to_date(st$year, st$month, st$day)
   st$wy = ifelse(st$month >= 10L, st$year + 1L, st$year)
   if (spinup_years > 0L) {
     st = st[st$wy >= (min(st$wy, na.rm = TRUE) + spinup_years), , drop = FALSE]
@@ -1426,7 +1426,7 @@ plot_runoff_regime = function(
   zones = all_zones[keep_idx]
   z_labs = .zone_labels(pars, zones)
 
-  st$date = as.Date(sprintf("%04d-%02d-%02d", st$year, st$month, st$day))
+  st$date = .ymd_to_date(st$year, st$month, st$day)
   st$wy = ifelse(st$month >= 10L, st$year + 1L, st$year)
   if (spinup_years > 0L) {
     st = st[st$wy >= (min(st$wy, na.rm = TRUE) + spinup_years), , drop = FALSE]

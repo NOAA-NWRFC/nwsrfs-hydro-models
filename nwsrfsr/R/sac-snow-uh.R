@@ -116,6 +116,42 @@ sac_snow_states <- function(dt_hours, forcing, pars) {
   val
 }
 
+.ymd_to_date = function(yr, mo, dy) {
+  yr = as.integer(yr)
+  mo = as.integer(mo)
+  dy = as.integer(dy)
+  if (length(yr) == 0L || length(mo) == 0L || length(dy) == 0L) {
+    return(structure(numeric(0), class = "Date"))
+  }
+  n = max(length(yr), length(mo), length(dy))
+  if (length(yr) == 1L && n > 1L) yr = rep.int(yr, n)
+  if (length(mo) == 1L && n > 1L) mo = rep.int(mo, n)
+  if (length(dy) == 1L && n > 1L) dy = rep.int(dy, n)
+
+  dim = c(31L, 28L, 31L, 30L, 31L, 30L, 31L, 31L, 30L, 31L, 30L, 31L)
+  ok_mo = !is.na(mo) & mo >= 1L & mo <= 12L
+  is_leap = (yr %% 4L == 0L) & ((yr %% 100L != 0L) | (yr %% 400L == 0L))
+  if (all(ok_mo)) {
+    max_dy = dim[mo] + as.integer(mo == 2L & is_leap)
+  } else {
+    max_dy = rep.int(NA_integer_, n)
+    max_dy[ok_mo] = dim[mo[ok_mo]] + as.integer(mo[ok_mo] == 2L & is_leap[ok_mo])
+  }
+  valid = !is.na(yr) & ok_mo & !is.na(dy) & dy >= 1L & dy <= max_dy
+
+  m_le2 = mo <= 2L
+  y = yr - as.integer(m_le2)
+  era = y %/% 400L
+  yoe = y - era * 400L
+  doy = (153L * (mo + (12L * as.integer(m_le2) - 3L)) + 2L) %/% 5L + dy - 1L
+  doe = yoe * 365L + yoe %/% 4L - yoe %/% 100L + doy
+  days = as.numeric(era) * 146097 + doe - 719468
+  if (!all(valid)) {
+    days[!valid] = NA_real_
+  }
+  structure(days, class = "Date")
+}
+
 .infer_and_validate_ts = function(
   df,
   dt_hours = NULL,
@@ -153,7 +189,7 @@ sac_snow_states <- function(dt_hours, forcing, pars) {
   if (any(mo < 1L | mo > 12L) || any(dy < 1L | dy > 31L) || any(hr < 0L | hr > 23L)) {
     stop(label, " contains out-of-range calendar date/hour values.", call. = FALSE)
   }
-  dates = as.Date(sprintf("%04d-%02d-%02d", yr, mo, dy))
+  dates = .ymd_to_date(yr, mo, dy)
   if (anyNA(dates)) {
     stop(label, " contains invalid calendar dates.", call. = FALSE)
   }

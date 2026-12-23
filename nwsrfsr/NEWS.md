@@ -1,3 +1,11 @@
+# nwsrfsr 1.1.1
+
+* Replace `as.Date(sprintf(...))` (`strptime`) calls in timestamp validation,
+  daily aggregation, `adjustq()`, and plotting helpers with a vectorized integer
+  Gregorian calendar helper (`.ymd_to_date()`). This speeds up `load_example()`,
+  `nwsrfs_run()`, and low-level wrapper validation by ~8--12x on macOS and
+  eliminates Windows `R CMD check` example timing notes.
+
 # nwsrfsr 1.1.0
 
 * **Breaking change (streamflow timing default):** `nwsrfs_run()` and

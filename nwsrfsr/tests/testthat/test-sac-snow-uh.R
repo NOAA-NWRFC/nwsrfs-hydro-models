@@ -434,3 +434,43 @@ test_that("uh2p() and uh_ordinates() preserve delayed rising-limb ordinates befo
   expect_equal(which.max(sf_gamma), which.max(u_f))
   expect_equal(sf_gamma, sf_ord, tolerance = 1e-4)
 })
+
+test_that(".ymd_to_date matches as.Date across leap years, pre-1970, and invalid dates", {
+  ymd_to_date = get(".ymd_to_date", envir = asNamespace("nwsrfsr"))
+
+  # Full range across century boundaries (1899-2101)
+  seq_dates = seq.Date(as.Date("1899-01-01"), as.Date("2101-12-31"), by = "day")
+  lt = as.POSIXlt(seq_dates)
+  expect_identical(
+    ymd_to_date(lt$year + 1900L, lt$mon + 1L, lt$mday),
+    structure(as.numeric(seq_dates), class = "Date")
+  )
+
+  # Leap-year edge cases and invalid calendar dates
+  yr = c(1900L, 2000L, 2020L, 2021L, 2020L, 2021L, 1969L, 1970L, 2024L, 2024L, 2024L, NA_integer_)
+  mo = c(2L,    2L,    2L,    2L,    4L,    4L,    12L,   1L,    0L,    13L,   2L,    1L)
+  dy = c(29L,   29L,   29L,   29L,   31L,   30L,   31L,   1L,    1L,    1L,    30L,   1L)
+  got = ymd_to_date(yr, mo, dy)
+  expected = as.Date(c(
+    NA, "2000-02-29", "2020-02-29", NA, NA, "2021-04-30",
+    "1969-12-31", "1970-01-01", NA, NA, NA, NA
+  ))
+  expect_identical(got, expected)
+
+  # Scalar recycling and empty input
+  expect_identical(
+    ymd_to_date(c(1999L, 2000L, 2023L), 10L, 1L),
+    as.Date(c("1999-10-01", "2000-10-01", "2023-10-01"))
+  )
+  expect_identical(ymd_to_date(integer(0), integer(0), integer(0)), as.Date(character(0)))
+
+  # Invalid calendar date rejected cleanly by .infer_and_validate_ts
+  infer_ts = get(".infer_and_validate_ts", envir = asNamespace("nwsrfsr"))
+  bad_df = data.frame(
+    year = c(2021L, 2021L),
+    month = c(2L, 2L),
+    day = c(28L, 29L),
+    hour = c(0L, 0L)
+  )
+  expect_error(infer_ts(bad_df), "invalid calendar dates")
+})

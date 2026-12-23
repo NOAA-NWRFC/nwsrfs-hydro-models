@@ -347,7 +347,7 @@ adjustq_load_example = function(sim = TRUE, ...) {
     structure(floor(t_sec / 86400), class = "Date")
   } else {
     lt = as.POSIXlt(as.POSIXct(t_sec, origin = "1970-01-01", tz = tz), tz = tz)
-    as.Date(sprintf("%04d-%02d-%02d", lt$year + 1900L, lt$mon + 1L, lt$mday), format = "%Y-%m-%d")
+    .ymd_to_date(lt$year + 1900L, lt$mon + 1L, lt$mday)
   }
 }
 
@@ -462,7 +462,7 @@ adjustq_load_example = function(sim = TRUE, ...) {
   if (any(mo < 1L | mo > 12L) || any(dy < 1L | dy > 31L) || any(hr < 0L | hr > 23L)) {
     stop("adjustq(): '", label, "' contains out-of-range calendar date/hour values.", call. = FALSE)
   }
-  dates = as.Date(sprintf("%04d-%02d-%02d", yr, mo, dy), format = "%Y-%m-%d")
+  dates = .ymd_to_date(yr, mo, dy)
   if (anyNA(dates)) {
     stop("adjustq(): '", label, "' contains invalid calendar dates.", call. = FALSE)
   }

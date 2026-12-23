@@ -1,9 +1,16 @@
 ## Submission
 
-* This is version 1.1.0, a feature and housekeeping release updating
-  version 1.0.4.
+* This is version 1.1.1, a feature and housekeeping release updating
+  version 1.0.3 on CRAN (incorporating the unreleased 1.0.4 and 1.1.0 changes
+  plus a vectorized calendar-date parsing optimization in 1.1.1).
 
 ## Changes in this version
+
+* **Calendar-date parsing optimization (1.1.1):** Replaced `as.Date(sprintf(...))`
+  (`strptime`) calls in timestamp validation, daily aggregation, `adjustq()`, and
+  plotting helpers with a vectorized integer Gregorian calendar conversion,
+  reducing full-record simulation and check times by roughly an order of
+  magnitude (particularly on Windows).
 
 * **Multi-timestep and routing support:** Generalized `nwsrfs_run()`,
   `sac_snow()`, `uh()`, `lagk()`, `chanloss()`, `consuse()`, and `adjustq()`
@@ -12,6 +19,10 @@
   shared multi-zone unit hydrographs, `uh_ordinates()` resampling, optional
   SNOW-17 (rain-only) runs, routing-only runs, and integrated `rsnwelev()`
   precipitation typing from area-elevation curves.
+* **Forcing-adjustment and simulation fixes (from unreleased 1.0.4):** Fixed
+  `forcing_adj` being ignored by `load_example()` and `nwsrfs_run()`, added
+  subset character-vector `forcing_adj` and `return_inst`, and dropped the
+  `n_clmods` bookkeeping row from `pars`.
 * **Fortran updates:** Updated Lag-K routines (`pin7.f`, `pina7.f`, `flag7.f`,
   `fka7.f`, `lagk_run.f90`) for multi-timestep routing, expanded carryover/table
   capacity, and zero attenuation pass-through; updated gamma unit hydrograph
@@ -39,17 +50,17 @@
 0 errors | 0 warnings | 0 notes (see platform and size notes below)
 
 * Checked locally with `R CMD check --as-cran` on macOS Tahoe 26.5
-  (R 4.6.2, `aarch64-apple-darwin23`, `gfortran 14.2.0`): 0 errors; all 634
-  `testthat` assertions, examples (including `--run-donttest`), and Quarto
-  vignette rebuilds pass. The only local finding is the missing `checkbashisms`
-  script on macOS (`configure` and `cleanup` are unchanged POSIX `sh` scripts
-  and pass cleanly on Linux).
+  (R 4.6.2, `aarch64-apple-darwin23`, `gfortran 14.2.0`): 0 errors, 0 notes;
+  all 639 `testthat` assertions (`11s`), examples (including `--run-donttest`,
+  all `< 0.6s`), URL checks, and Quarto vignette rebuilds pass. The only local
+  finding is the missing `checkbashisms` script on macOS (`configure` and
+  `cleanup` are unchanged POSIX `sh` scripts and pass cleanly on Linux).
 * Checked on GitHub Actions across `ubuntu-latest` (R-devel, R-release,
   R-oldrel-1, plus non-executable `GNU_STACK` and parallel `make -j` Fortran
   module-ordering checks), `macos-latest` (R-release), and `windows-latest`
   (R-release), as well as CRAN-style instrumented checks (`R CMD INSTALL
-  --use-LTO` with zero `-Wlto-type-mismatch` warnings and `R CMD check` with
-  `gfortran -fcheck=all`).
+  --use-LTO` with zero `-Wlto-type-mismatch` warnings, `gfortran -fcheck=all`,
+  `gcc-asan`, and Valgrind `CRAN memtest`).
 * Installed package size is 6.3 Mb (`data` 4.1 Mb, `doc` 1.5 Mb; source tarball
   4.6 Mb). The `data` directory contains `xz`-compressed multi-decade forcing,
   parameter, and gauge datasets for six calibrated operational basins covering
@@ -58,11 +69,12 @@
   UHs); `doc` contains the rendered Quarto walkthrough vignette with diagnostic
   figures.
 
+## Downstream dependencies
+
+There are currently no downstream dependencies for this package on CRAN.
+
 ## Previous submissions
 
-* Version 1.0.4 fixed `forcing_adj` being ignored by `load_example()` and
-  `nwsrfs_run()`, added subset character-vector `forcing_adj` and `return_inst`,
-  and dropped the `n_clmods` bookkeeping row from `pars`.
 * Version 1.0.3 fixed the memory issues found by the additional CRAN checks
   (r-devel gcc and valgrind) on version 1.0.2: a segfault (`memory not mapped`)
   from an example that passed zero-length parameter vectors to a Fortran routine
