@@ -2,11 +2,11 @@
 
 * This is version 1.1.1, a feature and housekeeping release updating
   version 1.0.3 on CRAN (incorporating the unreleased 1.0.4 and 1.1.0 changes
-  plus a vectorized calendar-date parsing optimization in 1.1.1).
+  plus a CRAN optimization in 1.1.1).
 
 ## Changes in this version
 
-* **Calendar-date parsing optimization (1.1.1):** Replaced `as.Date(sprintf(...))`
+* **Calendar date parsing optimization (1.1.1):** Replaced `as.Date(sprintf(...))`
   (`strptime`) calls in timestamp validation, daily aggregation, `adjustq()`, and
   plotting helpers with a vectorized integer Gregorian calendar conversion,
   reducing full-record simulation and check times by roughly an order of
@@ -21,7 +21,7 @@
   precipitation typing from area-elevation curves.
 * **Forcing-adjustment and simulation fixes (from unreleased 1.0.4):** Fixed
   `forcing_adj` being ignored by `load_example()` and `nwsrfs_run()`, added
-  subset character-vector `forcing_adj` and `return_inst`, and dropped the
+  subset character vector `forcing_adj` and `return_inst`, and dropped the
   `n_clmods` bookkeeping row from `pars`.
 * **Fortran updates:** Updated Lag-K routines (`pin7.f`, `pina7.f`, `flag7.f`,
   `fka7.f`, `lagk_run.f90`) for multi-timestep routing, expanded carryover/table
