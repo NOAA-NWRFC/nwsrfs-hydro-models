@@ -874,7 +874,7 @@ update_pars = function(run, new_pars) {
     consuse_peadj_table = .build_peadj_table(pars, cu_zones, par_type = "consuse", prefix = "peadj_cu_")
 
     ts_ref = forcings_adj[[1L]]
-    dates_utc = as.Date(sprintf("%04d-%02d-%02d", ts_ref$year, ts_ref$month, ts_ref$day))
+    dates_utc = .ymd_to_date(ts_ref$year, ts_ref$month, ts_ref$day)
     day_int = as.integer(dates_utc)
 
     # Complete-day mean matching Python utils._daily_mean(): half-weight shared
@@ -1013,7 +1013,7 @@ update_pars = function(run, new_pars) {
 # Internal: helper to make date index from a forcing data.frame
 
 .make_date_index = function(df) {
-  as.Date(paste(df$year, df$month, df$day, sep = "-"))
+  .ymd_to_date(df$year, df$month, df$day)
 }
 
 

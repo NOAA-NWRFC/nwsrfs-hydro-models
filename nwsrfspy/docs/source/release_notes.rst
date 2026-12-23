@@ -1,6 +1,13 @@
 Release notes
 =============
 
+1.1.1
+-----
+
+Version-synchronization release aligning ``nwsrfspy`` with ``nwsrfsr`` 1.1.1
+(which vectorized calendar-date parsing to satisfy CRAN check timing limits).
+No functional changes to ``nwsrfspy``.
+
 1.1.0
 -----
 
